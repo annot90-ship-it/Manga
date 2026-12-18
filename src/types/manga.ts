@@ -1,6 +1,6 @@
 import type { EmotionTone, SpeakerGender } from '../utils/voiceAi';
 
-export type AppTab = 'reader' | 'library' | 'browser' | 'saved' | 'settings';
+export type AppTab = 'reader' | 'library' | 'browser' | 'training' | 'saved' | 'settings';
 
 export type ComicOrigin = 'manhwa' | 'manga' | 'manhua' | 'custom';
 export type ReadingDirection = 'vertical' | 'rtl' | 'ltr';

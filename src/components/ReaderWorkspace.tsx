@@ -4,17 +4,21 @@ import {
   ArrowDownToLine,
   AudioLines,
   Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   CircleDot,
   Crop,
+  Download,
   Film,
+  GraduationCap,
   Library,
   Maximize2,
   Mic,
   Minimize2,
   Music,
   Pause,
+  Pencil,
   Play,
   Plus,
   ScanText,
@@ -69,10 +73,22 @@ import {
   warmUpAllVoices,
   type TtsProgressInfo,
 } from '../utils/ttsEngine';
+import {
+  applyCorrectionsToText,
+  clearCorrectionsDb,
+  exportCorrectionsJsonFile,
+  importCorrectionsJsonText,
+  loadCorrectionsDb,
+  recordMissedBubble,
+  recordTextCorrection,
+  subscribeCorrections,
+  type OcrCorrectionsDatabase,
+} from '../utils/ocrCorrectionsStore';
 import type { SpeakerGender } from '../utils/voiceAi';
 import type { VoiceProfilesMap } from '../utils/voiceProfiles';
 
 interface ReaderWorkspaceProps {
+  mode?: 'reader' | 'training';
   leftSidebarSlot: HTMLDivElement | null;
   sidebarSlot: HTMLDivElement | null;
   seriesList: ComicSeries[];
@@ -225,6 +241,7 @@ let persistedFullPageOcr: {
 let persistedSeriesSignature: string | null = null;
 
 export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
+  mode = 'reader',
   leftSidebarSlot,
   sidebarSlot,
   seriesList,
@@ -239,6 +256,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   voiceProfiles,
   onSaveMediaItem,
 }) => {
+  const isTrainingMode = mode === 'training';
   const activeSeries =
     seriesList.find((s) => s.id === selectedSeriesId) || seriesList[0] || null;
   const safePageIdx = activeSeries
@@ -315,6 +333,31 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   // Snipping crop on page canvas
   const [snippingActive, setSnippingActive] = useState(false);
   const [cropRect, setCropRect] = useState<CropSelection | null>(null);
+
+  // Training Mode state: inline queue editing, manual missed-bubble insertion & corrections DB
+  const [correctionsDb, setCorrectionsDb] = useState<OcrCorrectionsDatabase>(() =>
+    loadCorrectionsDb()
+  );
+  const correctionsImportRef = useRef<HTMLInputElement | null>(null);
+  const [trainingDrawActive, setTrainingDrawActive] = useState(false);
+  const [trainingStatus, setTrainingStatus] = useState('');
+  const [editingBlockId, setEditingBlockId] = useState<number | null>(null);
+  const [editDraftText, setEditDraftText] = useState('');
+  const [editDraftGender, setEditDraftGender] = useState<SpeakerGender>('neutral');
+  const [editDraftPosition, setEditDraftPosition] = useState('1');
+  const [addFormOpen, setAddFormOpen] = useState(false);
+  const [addDraftText, setAddDraftText] = useState('');
+  const [addDraftGender, setAddDraftGender] = useState<SpeakerGender>('male');
+  const [addDraftPosition, setAddDraftPosition] = useState('1');
+  const [addDraftBbox, setAddDraftBbox] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const [resynthesizingId, setResynthesizingId] = useState<number | null>(null);
+
+  useEffect(() => subscribeCorrections(() => setCorrectionsDb(loadCorrectionsDb())), []);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -850,10 +893,19 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               return (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0);
             });
 
-            const reindexedBlocks = nextBlocks.map((b, idx) => ({
-              ...b,
-              id: idx + 1,
-            }));
+            const reindexedBlocks = nextBlocks.map((b, idx) => {
+              const corrected = applyCorrectionsToText(b.text);
+              const nextGender = corrected.genderOverride ?? b.gender;
+              return {
+                ...b,
+                id: idx + 1,
+                text: corrected.text,
+                gender: nextGender,
+                genderReason: corrected.applied
+                  ? `${b.genderReason} · автоправка`
+                  : b.genderReason,
+              };
+            });
 
             const nextLines = [...mergedResult.lines];
             for (const ln of stripRes.lines) {
@@ -1441,7 +1493,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
         if (vp.scrollTop < maxScroll - 1.5) {
           bottomReachedAt = null;
-          const baseSpeed = Math.max(10, Math.min(180, settingsRef.current.autoScrollSpeed || 48));
+          const baseSpeed = Math.max(10, Math.min(500, settingsRef.current.autoScrollSpeed || 48));
           const pausePct = Math.max(0, Math.min(100, settingsRef.current.autoScrollPausePct ?? 80));
           let speed = baseSpeed;
           if (isSpeakingNowRef.current) {
@@ -1752,18 +1804,213 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         : nextGender === 'male'
           ? 'Мужской голос (вручную)'
           : 'Рассказчик (вручную)';
-    setOcrResult((prev) =>
-      prev
-        ? {
-            ...prev,
-            groupedBlocks: prev.groupedBlocks.map((b) =>
-              b.id === blockId
-                ? { ...b, gender: nextGender, genderReason: label }
-                : b
-            ),
-          }
-        : prev
-    );
+    setOcrResult((prev) => {
+      if (!prev) return prev;
+      const nextResult: OcrRunResult = {
+        ...prev,
+        groupedBlocks: prev.groupedBlocks.map((b) =>
+          b.id === blockId ? { ...b, gender: nextGender, genderReason: label } : b
+        ),
+      };
+      if (activePage) {
+        const cacheKey = `${activePage.id}:${ocrLang}:${contrastPreview}`;
+        ocrCacheRef.current.set(cacheKey, nextResult);
+        if (fullPageOcrRef.current?.pageId === activePage.id) {
+          fullPageOcrRef.current = { ...fullPageOcrRef.current, result: nextResult };
+          persistedFullPageOcr = fullPageOcrRef.current;
+        }
+      }
+      return nextResult;
+    });
+  };
+
+  const persistOcrResultNow = (nextResult: OcrRunResult) => {
+    ocrResultRef.current = nextResult;
+    setOcrResult(nextResult);
+    if (activePageRef.current) {
+      const cacheKey = `${activePageRef.current.id}:${ocrLangRef.current}:${contrastRef.current}`;
+      touchOcrCacheKey(cacheKey);
+      ocrCacheRef.current.set(cacheKey, nextResult);
+      if (
+        !fullPageOcrRef.current ||
+        fullPageOcrRef.current.pageId === activePageRef.current.id
+      ) {
+        const fullKey = `${activePageRef.current.id}:${ocrLangRef.current}:${contrastRef.current}:${settingsRef.current.pipelineMode}`;
+        fullPageOcrRef.current = {
+          pageId: activePageRef.current.id,
+          cacheKey: fullKey,
+          result: nextResult,
+        };
+        persistedFullPageOcr = fullPageOcrRef.current;
+      }
+    }
+  };
+
+  const openEditBlock = (block: OcrGroupedBlock) => {
+    setEditingBlockId(block.id);
+    setEditDraftText(block.text);
+    setEditDraftGender(block.gender);
+    setEditDraftPosition(String(block.id));
+    setAddFormOpen(false);
+    setSelectedBlockId(block.id);
+  };
+
+  const handleSaveEditedBlock = async (blockId: number) => {
+    const prev = ocrResultRef.current;
+    if (!prev) return;
+    const oldIndex = prev.groupedBlocks.findIndex((b) => b.id === blockId);
+    if (oldIndex === -1) return;
+    const oldBlock = prev.groupedBlocks[oldIndex];
+    const nextText = editDraftText.trim();
+    if (!nextText) return;
+
+    const total = prev.groupedBlocks.length;
+    const parsedPos = parseInt(editDraftPosition, 10);
+    const targetIdx = Number.isFinite(parsedPos)
+      ? Math.max(0, Math.min(total - 1, parsedPos - 1))
+      : oldIndex;
+
+    const roleLabel =
+      editDraftGender === 'female'
+        ? 'Женский голос (обучение)'
+        : editDraftGender === 'male'
+          ? 'Мужской голос (обучение)'
+          : 'Рассказчик (обучение)';
+
+    const updatedBlock: OcrGroupedBlock = {
+      ...oldBlock,
+      text: nextText,
+      gender: editDraftGender,
+      genderReason: roleLabel,
+    };
+
+    const reordered = [...prev.groupedBlocks];
+    reordered.splice(oldIndex, 1);
+    reordered.splice(targetIdx, 0, updatedBlock);
+    const reindexed = reordered.map((b, i) => ({ ...b, id: i + 1 }));
+    const nextResult: OcrRunResult = { ...prev, groupedBlocks: reindexed };
+    persistOcrResultNow(nextResult);
+
+    // Record correction rule for future scans ("было -> стало")
+    if (oldBlock.text.trim() !== nextText) {
+      recordTextCorrection({
+        from: oldBlock.text.trim(),
+        to: nextText,
+        gender: editDraftGender,
+        note: `Обучение (${activePageRef.current?.title || 'страница'})`,
+      });
+    }
+
+    const newId = targetIdx + 1;
+    setEditingBlockId(null);
+    setSelectedBlockId(newId);
+    setResynthesizingId(newId);
+    setTrainingStatus(`Пересчёт аудио #${newId}...`);
+
+    try {
+      await warmUpAllVoices({ voiceProfiles: voiceProfilesRef.current });
+      await prefetchBlockWav({
+        block: reindexed[targetIdx],
+        lang: ocrLangRef.current,
+        voiceMode: voiceModeRef.current,
+        rate: settingsRef.current.speechRate,
+        voiceProfiles: voiceProfilesRef.current,
+        expressiveMode: settingsRef.current.expressiveMode,
+      });
+      setTrainingStatus(`Сохранено и озвучено: #${newId}`);
+    } catch {
+      setTrainingStatus(`Текст #${newId} сохранён (аудио пересчитается при запуске)`);
+    } finally {
+      setResynthesizingId(null);
+    }
+  };
+
+  const openAddBlockForm = (
+    bbox: { x0: number; y0: number; x1: number; y1: number } | null = null
+  ) => {
+    const count = ocrResultRef.current?.groupedBlocks.length ?? 0;
+    setEditingBlockId(null);
+    setAddDraftBbox(bbox);
+    setAddDraftText('');
+    setAddDraftGender('male');
+    setAddDraftPosition(String(count + 1));
+    setAddFormOpen(true);
+  };
+
+  const handleInsertNewBlock = async () => {
+    const nextText = addDraftText.trim();
+    if (!nextText) return;
+    const prev: OcrRunResult = ocrResultRef.current || {
+      modeUsed: settingsRef.current.pipelineMode,
+      lines: [],
+      groupedBlocks: [],
+      warnings: [],
+      elapsedMs: 0,
+    };
+
+    const total = prev.groupedBlocks.length;
+    const parsedPos = parseInt(addDraftPosition, 10);
+    // Insert at 1-based position: e.g. entering 56 puts new block at #56 and shifts old #56 -> #57
+    const targetIdx = Number.isFinite(parsedPos)
+      ? Math.max(0, Math.min(total, parsedPos - 1))
+      : total;
+
+    const roleLabel =
+      addDraftGender === 'female'
+        ? 'Женский голос (добавлено)'
+        : addDraftGender === 'male'
+          ? 'Мужской голос (добавлено)'
+          : 'Рассказчик (добавлено)';
+
+    const newBlock: OcrGroupedBlock = {
+      id: targetIdx + 1,
+      text: nextText,
+      gender: addDraftGender,
+      genderReason: roleLabel,
+      emotion: addDraftGender === 'neutral' ? 'narration' : 'calm',
+      aiConfidence: 100,
+      confidence: 100,
+      bbox: addDraftBbox ?? undefined,
+    };
+
+    const nextList = [...prev.groupedBlocks];
+    nextList.splice(targetIdx, 0, newBlock);
+    const reindexed = nextList.map((b, i) => ({ ...b, id: i + 1 }));
+    const nextResult: OcrRunResult = { ...prev, groupedBlocks: reindexed };
+    persistOcrResultNow(nextResult);
+
+    // Log missed bubble sample into exportable JSON database
+    recordMissedBubble({
+      pageTitle: activePageRef.current?.title,
+      text: nextText,
+      gender: addDraftGender,
+      bbox: addDraftBbox ?? undefined,
+    });
+
+    const insertedId = targetIdx + 1;
+    setAddFormOpen(false);
+    setAddDraftText('');
+    setAddDraftBbox(null);
+    setSelectedBlockId(insertedId);
+    setResynthesizingId(insertedId);
+    setTrainingStatus(`Синтез добавленной реплики #${insertedId}...`);
+
+    try {
+      await warmUpAllVoices({ voiceProfiles: voiceProfilesRef.current });
+      await prefetchBlockWav({
+        block: reindexed[targetIdx],
+        lang: ocrLangRef.current,
+        voiceMode: voiceModeRef.current,
+        rate: settingsRef.current.speechRate,
+        voiceProfiles: voiceProfilesRef.current,
+        expressiveMode: settingsRef.current.expressiveMode,
+      });
+      setTrainingStatus(`Добавлено на #${insertedId} и готово к озвучке`);
+    } catch {
+      setTrainingStatus(`Добавлено на #${insertedId} (аудио создастся при запуске)`);
+    } finally {
+      setResynthesizingId(null);
+    }
   };
 
   const handleSaveSnapshot = async (subCrop?: {
@@ -1948,12 +2195,98 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   // LEFT SIDEBAR CONTROLS (portaled into App left sidebar)
   const leftControls = (
     <div className="space-y-3">
-      {/* Запись видео */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-2.5 py-1.5 text-xs font-semibold text-white">
-          <Video className="h-3.5 w-3.5 text-[#3B82F6]" />
-          <span>Запись видео</span>
+      {isTrainingMode ? (
+        <div className="space-y-2 rounded-xl border border-[#2563EB]/40 bg-[#161E2E] p-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+            <GraduationCap className="h-3.5 w-3.5 text-[#3B82F6]" />
+            <span>База правок</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5">
+              <div className="text-[#64748B]">Замены слов</div>
+              <div className="font-mono-tabular text-sm font-semibold text-white">
+                {correctionsDb.textRules.length}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5">
+              <div className="text-[#64748B]">Добавлено рамок</div>
+              <div className="font-mono-tabular text-sm font-semibold text-white">
+                {correctionsDb.missedBubbles.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                exportCorrectionsJsonFile();
+                setTrainingStatus('Файл ocr-corrections.json скачан');
+              }}
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#2563EB] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+            >
+              <Download className="h-3 w-3" />
+              <span>Экспорт</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => correctionsImportRef.current?.click()}
+              className="flex items-center justify-center gap-1 rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5 text-[11px] font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
+            >
+              <Upload className="h-3 w-3" />
+              <span>Импорт</span>
+            </button>
+            <input
+              ref={correctionsImportRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                void file.text().then((raw) => {
+                  try {
+                    const next = importCorrectionsJsonText(raw);
+                    setCorrectionsDb(next);
+                    setTrainingStatus(
+                      `Загружено: ${next.textRules.length} правил`
+                    );
+                  } catch {
+                    setTrainingStatus('Ошибка чтения JSON файла');
+                  }
+                });
+                e.target.value = '';
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            disabled={
+              correctionsDb.textRules.length === 0 &&
+              correctionsDb.missedBubbles.length === 0
+            }
+            onClick={() => {
+              clearCorrectionsDb();
+              setTrainingStatus('Локальная база правок очищена');
+            }}
+            className="w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1 text-[10.5px] text-[#94A3B8] hover:border-[#EF4444]/50 hover:text-[#FCA5A5] disabled:opacity-40"
+          >
+            Сбросить базу правок
+          </button>
+
+          <p className="text-[10px] leading-snug text-[#64748B]">
+            Экспортированный JSON можно положить в папку <span className="text-[#94A3B8]">public/ocr-corrections.json</span> репозитория — новые сборки применят правки автоматически.
+          </p>
         </div>
+      ) : (
+        /* Запись видео */
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-2.5 py-1.5 text-xs font-semibold text-white">
+            <Video className="h-3.5 w-3.5 text-[#3B82F6]" />
+            <span>Запись видео</span>
+          </div>
 
         <button
           type="button"
@@ -2074,6 +2407,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Голос озвучки */}
       <div className="space-y-2">
@@ -2210,15 +2544,155 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     </div>
   );
 
-  // RIGHT SIDEBAR CONTROLS (Параметры диалогов + Озвучивание + Очистить очередь)
+  // RIGHT SIDEBAR CONTROLS (Reader: Параметры диалогов | Training: Инструменты выделения и правки)
   const rightSidebarControls = (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      {/* Card 1: Параметры диалогов */}
-      <div className="shrink-0 rounded-xl border border-[#243044] bg-[#161E2E] p-2.5">
-        <div className="flex items-center gap-2 border-b border-[#243044] pb-1.5 text-xs font-semibold text-white">
-          <SlidersHorizontal className="h-3.5 w-3.5 text-[#3B82F6]" />
-          <span>Параметры диалогов</span>
+      {isTrainingMode ? (
+        <div className="shrink-0 space-y-2 rounded-xl border border-[#2563EB]/40 bg-[#161E2E] p-2.5">
+          <div className="flex items-center gap-2 border-b border-[#243044] pb-1.5 text-xs font-semibold text-white">
+            <Crop className="h-3.5 w-3.5 text-[#3B82F6]" />
+            <span>Инструменты обучения</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!activePage}
+              onClick={() => {
+                setSnippingActive(false);
+                setCropRect(null);
+                setTrainingDrawActive((v) => !v);
+              }}
+              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors disabled:opacity-45 ${
+                trainingDrawActive
+                  ? 'border-[#F59E0B] bg-[#F59E0B]/20 text-[#FCD34D]'
+                  : 'border-[#2563EB] bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+              }`}
+            >
+              <Crop className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {trainingDrawActive ? 'Отмена рамки' : 'Выделить окно'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!activePage}
+              onClick={() => openAddBlockForm(null)}
+              className="flex items-center justify-center gap-1 rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5 text-[11px] font-semibold text-[#E2E8F0] hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-45"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Добавить</span>
+            </button>
+          </div>
+
+          {trainingDrawActive && (
+            <div className="rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-2 py-1.5 text-[10.5px] text-[#FCD34D]">
+              Протяните мышью рамку вокруг пропущенного облачка на странице слева.
+            </div>
+          )}
+
+          {addFormOpen && (
+            <div className="space-y-2 rounded-lg border border-[#2563EB]/60 bg-[#0B0F17] p-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-white">
+                <span>Новая реплика</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddFormOpen(false);
+                    setAddDraftBbox(null);
+                  }}
+                  aria-label="Закрыть добавление реплики"
+                  className="text-[#64748B] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {addDraftBbox && (
+                <div className="flex items-center justify-between rounded bg-[#2563EB]/15 px-2 py-1 text-[10px] text-[#93C5FD]">
+                  <span>
+                    Рамка: {Math.round(addDraftBbox.x1 - addDraftBbox.x0)}×
+                    {Math.round(addDraftBbox.y1 - addDraftBbox.y0)} px
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAddDraftBbox(null)}
+                    className="text-[#CBD5E1] hover:text-white"
+                  >
+                    Сбросить
+                  </button>
+                </div>
+              )}
+
+              <textarea
+                rows={2}
+                value={addDraftText}
+                onChange={(e) => setAddDraftText(e.target.value)}
+                placeholder="Введите текст пропущенной реплики..."
+                className="w-full resize-none rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white placeholder:text-[#64748B] focus:border-[#2563EB] focus:outline-none"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex gap-1">
+                  {ROLE_ORDER.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setAddDraftGender(r)}
+                      className={`rounded px-2 py-1 text-[10.5px] font-semibold transition-colors ${
+                        addDraftGender === r
+                          ? r === 'female'
+                            ? 'bg-[#EC4899] text-white'
+                            : r === 'neutral'
+                              ? 'bg-[#F59E0B] text-white'
+                              : 'bg-[#2563EB] text-white'
+                          : 'bg-[#161E2E] text-[#94A3B8] hover:text-white'
+                      }`}
+                    >
+                      {SHORT_ROLE_LABELS[r]}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="flex items-center gap-1 text-[10.5px] text-[#94A3B8]">
+                  <span>№</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={(ocrResult?.groupedBlocks.length ?? 0) + 1}
+                    value={addDraftPosition}
+                    onChange={(e) => setAddDraftPosition(e.target.value)}
+                    className="w-12 rounded border border-[#243044] bg-[#161E2E] px-1.5 py-0.5 text-center font-mono-tabular text-xs text-white focus:border-[#2563EB] focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="button"
+                disabled={!addDraftText.trim()}
+                onClick={() => void handleInsertNewBlock()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Добавить и озвучить</span>
+              </button>
+            </div>
+          )}
+
+          {trainingStatus && (
+            <div className="truncate font-mono-tabular text-[10px] text-[#93C5FD]">
+              {trainingStatus}
+            </div>
+          )}
         </div>
+      ) : (
+        /* Card 1: Параметры диалогов */
+        <div className="shrink-0 rounded-xl border border-[#243044] bg-[#161E2E] p-2.5">
+          <div className="flex items-center gap-2 border-b border-[#243044] pb-1.5 text-xs font-semibold text-white">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#3B82F6]" />
+            <span>Параметры диалогов</span>
+          </div>
 
         <button
           type="button"
@@ -2315,8 +2789,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 type="range"
                 aria-label="Скорость автоскролла"
                 min="10"
-                max="180"
-                step="2"
+                max="500"
+                step="5"
                 value={settings.autoScrollSpeed}
                 onChange={(e) =>
                   onUpdateSettings({
@@ -2407,6 +2881,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Card 2: Озвучивание Queue */}
       <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden rounded-xl border border-[#243044] bg-[#161E2E] p-3">
@@ -2422,6 +2897,17 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-1">
+            {isTrainingMode && (
+              <button
+                type="button"
+                onClick={() => openAddBlockForm(null)}
+                title="Добавить пропущенную реплику"
+                className="flex items-center gap-0.5 rounded border border-[#2563EB]/60 bg-[#2563EB]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#93C5FD] hover:bg-[#2563EB]/30"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Добавить</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleRecordAudio}
@@ -2452,15 +2938,100 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               </p>
             </div>
           ) : (
-            ocrResult.groupedBlocks.map((block) => {
+            ocrResult.groupedBlocks.map((block, blockIdx) => {
               const isSpeaking = speakingBlockId === block.id;
               const isSelected = selectedBlockId === block.id && !isSpeaking;
+              const isEditingThis = isTrainingMode && editingBlockId === block.id;
+              const isResynthThis = resynthesizingId === block.id;
               const roleBadgeColor =
                 block.gender === 'female'
                   ? 'bg-[#EC4899]/20 text-[#F472B6]'
                   : block.gender === 'neutral'
                     ? 'bg-[#F59E0B]/20 text-[#FBBF24]'
                     : 'bg-[#38BDF8]/20 text-[#7DD3FC]';
+
+              if (isEditingThis) {
+                return (
+                  <div
+                    key={block.id}
+                    className="space-y-2 rounded-lg border border-[#2563EB] bg-[#0B0F17] p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#93C5FD]">
+                      <span>Редактирование #{blockIdx + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingBlockId(null)}
+                        aria-label="Отменить редактирование"
+                        className="text-[#64748B] hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      value={editDraftText}
+                      onChange={(e) => setEditDraftText(e.target.value)}
+                      autoFocus
+                      className="w-full resize-none rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white focus:border-[#2563EB] focus:outline-none"
+                    />
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex gap-1">
+                        {ROLE_ORDER.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setEditDraftGender(r)}
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              editDraftGender === r
+                                ? r === 'female'
+                                  ? 'bg-[#EC4899] text-white'
+                                  : r === 'neutral'
+                                    ? 'bg-[#F59E0B] text-white'
+                                    : 'bg-[#2563EB] text-white'
+                                : 'bg-[#161E2E] text-[#94A3B8] hover:text-white'
+                            }`}
+                          >
+                            {SHORT_ROLE_LABELS[r]}
+                          </button>
+                        ))}
+                      </div>
+
+                      <label className="flex items-center gap-1 text-[10.5px] text-[#94A3B8]">
+                        <span>№</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={ocrResult.groupedBlocks.length}
+                          value={editDraftPosition}
+                          onChange={(e) => setEditDraftPosition(e.target.value)}
+                          className="w-12 rounded border border-[#243044] bg-[#161E2E] px-1 py-0.5 text-center font-mono-tabular text-xs text-white focus:border-[#2563EB] focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!editDraftText.trim()}
+                        onClick={() => void handleSaveEditedBlock(block.id)}
+                        className="flex flex-1 items-center justify-center gap-1 rounded-md bg-[#2563EB] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Сохранить и озвучить</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingBlockId(null)}
+                        className="rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white"
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <div
@@ -2478,7 +3049,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                       handleSpeakSingleBlock(block);
                     }
                   }}
-                  className={`group flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                  className={`group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-2 text-xs transition-colors ${
                     isSpeaking
                       ? 'bg-[#2563EB] text-white shadow-sm'
                       : isSelected
@@ -2486,19 +3057,50 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                         : 'border border-transparent bg-[#111722] text-[#E2E8F0] hover:bg-[#1B2436]'
                   }`}
                 >
+                  <span
+                    className={`font-mono-tabular w-6 shrink-0 text-right text-[10px] font-semibold ${
+                      isSpeaking ? 'text-white/85' : 'text-[#64748B]'
+                    }`}
+                  >
+                    #{blockIdx + 1}
+                  </span>
+
                   <span className="shrink-0">
                     {isSpeaking ? (
                       <AudioLines className="h-3.5 w-3.5 text-white" />
                     ) : (
-                      <Play className="h-3.5 w-3.5 fill-current text-[#64748B] group-hover:text-white" />
+                      <Play className="h-3 w-3 fill-current text-[#64748B] group-hover:text-white" />
                     )}
                   </span>
 
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium">
-                      {isSpeaking ? `Сейчас: ${block.text}` : block.text}
+                      {isResynthThis
+                        ? `Пересчёт: ${block.text}`
+                        : isSpeaking
+                          ? `Сейчас: ${block.text}`
+                          : block.text}
                     </div>
                   </div>
+
+                  {isTrainingMode && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditBlock(block);
+                      }}
+                      aria-label={`Редактировать озвучку ${blockIdx + 1}`}
+                      title="Редактировать текст, голос и номер"
+                      className={`shrink-0 rounded p-1 transition-colors ${
+                        isSpeaking
+                          ? 'text-white/85 hover:bg-white/20 hover:text-white'
+                          : 'text-[#60A5FA] hover:bg-[#2563EB]/20 hover:text-white'
+                      }`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2516,7 +3118,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                   </button>
 
                   <span
-                    className={`font-mono-tabular shrink-0 text-[11px] ${
+                    className={`font-mono-tabular shrink-0 text-[10.5px] ${
                       isSpeaking ? 'text-white/90' : 'text-[#64748B]'
                     }`}
                   >
@@ -2714,9 +3316,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 });
               })()}
 
-              {/* Active Bubble / Line Highlight Overlay */}
-              {settings.highlightCurrentLine &&
-                liveReadingActive &&
+              {/* Active Bubble / Line Highlight Overlay (always visible with # badges in Training mode) */}
+              {(isTrainingMode || (settings.highlightCurrentLine && liveReadingActive)) &&
                 ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
@@ -2725,43 +3326,77 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     preserveAspectRatio="none"
                     className="pointer-events-none absolute inset-0 h-full w-full"
                   >
-                    {ocrResult.groupedBlocks.map((block) => {
+                    {ocrResult.groupedBlocks.map((block, idx) => {
                       if (!block.bbox) return null;
                       const isActive =
                         speakingBlockId === block.id || selectedBlockId === block.id;
                       const strokeColor = isActive
                         ? '#2563EB'
                         : block.gender === 'female'
-                          ? 'rgba(236, 72, 153, 0.45)'
+                          ? 'rgba(236, 72, 153, 0.72)'
                           : block.gender === 'neutral'
-                            ? 'rgba(245, 158, 11, 0.45)'
-                            : 'rgba(59, 130, 246, 0.45)';
+                            ? 'rgba(245, 158, 11, 0.72)'
+                            : 'rgba(59, 130, 246, 0.72)';
+                      const badgeBg = isActive
+                        ? '#2563EB'
+                        : block.gender === 'female'
+                          ? '#DB2777'
+                          : block.gender === 'neutral'
+                            ? '#D97706'
+                            : '#2563EB';
+                      const bx = Math.max(0, block.bbox.x0 - 4);
+                      const by = Math.max(0, block.bbox.y0 - 4);
                       return (
-                        <rect
-                          key={block.id}
-                          x={Math.max(0, block.bbox.x0 - 4)}
-                          y={Math.max(0, block.bbox.y0 - 4)}
-                          width={Math.max(12, block.bbox.x1 - block.bbox.x0 + 8)}
-                          height={Math.max(12, block.bbox.y1 - block.bbox.y0 + 8)}
-                          rx={6}
-                          fill={
-                            isActive
-                              ? 'rgba(37, 99, 235, 0.18)'
-                              : 'transparent'
-                          }
-                          stroke={strokeColor}
-                          strokeWidth={isActive ? 3 : 1.25}
-                          strokeDasharray={
-                            !isActive && block.gender === 'neutral' ? '6 3' : undefined
-                          }
-                        />
+                        <g key={block.id}>
+                          <rect
+                            x={bx}
+                            y={by}
+                            width={Math.max(12, block.bbox.x1 - block.bbox.x0 + 8)}
+                            height={Math.max(12, block.bbox.y1 - block.bbox.y0 + 8)}
+                            rx={6}
+                            fill={
+                              isActive
+                                ? 'rgba(37, 99, 235, 0.22)'
+                                : isTrainingMode
+                                  ? 'rgba(15, 23, 42, 0.08)'
+                                  : 'transparent'
+                            }
+                            stroke={strokeColor}
+                            strokeWidth={isActive ? 3.5 : isTrainingMode ? 2.2 : 1.25}
+                            strokeDasharray={
+                              !isActive && block.gender === 'neutral' ? '6 3' : undefined
+                            }
+                          />
+                          {isTrainingMode && (
+                            <>
+                              <rect
+                                x={bx}
+                                y={Math.max(0, by - 22)}
+                                width={idx + 1 >= 100 ? 44 : idx + 1 >= 10 ? 36 : 28}
+                                height={20}
+                                rx={4}
+                                fill={badgeBg}
+                              />
+                              <text
+                                x={bx + 6}
+                                y={Math.max(14, by - 7)}
+                                fill="#FFFFFF"
+                                fontSize="13"
+                                fontWeight="700"
+                                fontFamily="monospace"
+                              >
+                                #{idx + 1}
+                              </text>
+                            </>
+                          )}
+                        </g>
                       );
                     })}
                   </svg>
                 )}
 
-              {/* Snipping Crop Overlay */}
-              {snippingActive && (
+              {/* Snipping Crop Overlay OR Training Missed-Bubble Drawing Overlay */}
+              {(snippingActive || trainingDrawActive) && (
                 <div
                   onMouseDown={(e) => {
                     e.stopPropagation();
@@ -2789,13 +3424,23 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                       const y = Math.min(cropRect.startY, cropRect.endY);
                       const w = Math.abs(cropRect.endX - cropRect.startX);
                       const h = Math.abs(cropRect.endY - cropRect.startY);
-                      if (w > 20 && h > 20) {
-                        await handleSaveSnapshot({
+                      if (w > 16 && h > 16) {
+                        const norm = {
                           x: Math.max(0, x / box.width),
                           y: Math.max(0, y / box.height),
                           w: Math.min(1, w / box.width),
                           h: Math.min(1, h / box.height),
-                        });
+                        };
+                        if (trainingDrawActive) {
+                          const x0 = Math.round(norm.x * canvasDims.w);
+                          const y0 = Math.round(norm.y * canvasDims.h);
+                          const x1 = Math.round((norm.x + norm.w) * canvasDims.w);
+                          const y1 = Math.round((norm.y + norm.h) * canvasDims.h);
+                          openAddBlockForm({ x0, y0, x1, y1 });
+                          setTrainingDrawActive(false);
+                        } else {
+                          await handleSaveSnapshot(norm);
+                        }
                       }
                     }
                     setCropRect(null);
@@ -2805,7 +3450,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 >
                   {cropRect && (
                     <div
-                      className="pointer-events-none absolute border-2 border-[#2563EB] bg-[#2563EB]/20"
+                      className={`pointer-events-none absolute border-2 ${
+                        trainingDrawActive
+                          ? 'border-[#F59E0B] bg-[#F59E0B]/20'
+                          : 'border-[#2563EB] bg-[#2563EB]/20'
+                      }`}
                       style={{
                         left: Math.min(cropRect.startX, cropRect.endX),
                         top: Math.min(cropRect.startY, cropRect.endY),

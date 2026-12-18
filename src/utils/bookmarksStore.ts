@@ -1,8 +1,18 @@
 import type { BrowserBookmark } from '../types/manga';
 
 const BOOKMARKS_STORAGE_KEY = 'mangareader_browser_bookmarks_v1';
+const MANGALIB_BOOKMARK_MIGRATION_KEY = 'mangareader_bookmarks_mangalib_v1';
+
+export const DEFAULT_START_URL = 'https://mangalib.me/';
 
 export const DEFAULT_BOOKMARKS: BrowserBookmark[] = [
+  {
+    id: 'bm-mangalib',
+    title: 'MangaLib',
+    url: DEFAULT_START_URL,
+    category: 'manga',
+    createdAt: 1734000003000,
+  },
   {
     id: 'bm-demo-manga',
     title: 'Демо-манга (встроенная, офлайн)',
@@ -33,10 +43,24 @@ export function loadBookmarks(): BrowserBookmark[] {
     if (!raw) return [...DEFAULT_BOOKMARKS];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...DEFAULT_BOOKMARKS];
-    return parsed.filter(
+    const list = parsed.filter(
       (b): b is BrowserBookmark =>
         Boolean(b && typeof b.id === 'string' && typeof b.url === 'string' && typeof b.title === 'string')
     );
+
+    if (!window.localStorage.getItem(MANGALIB_BOOKMARK_MIGRATION_KEY)) {
+      window.localStorage.setItem(MANGALIB_BOOKMARK_MIGRATION_KEY, '1');
+      const hasMangalib = list.some((b) =>
+        b.url.replace(/\/+$/, '').toLowerCase() === 'https://mangalib.me'
+      );
+      if (!hasMangalib) {
+        const updated = [DEFAULT_BOOKMARKS[0], ...list];
+        saveBookmarks(updated);
+        return updated;
+      }
+    }
+
+    return list;
   } catch {
     return [...DEFAULT_BOOKMARKS];
   }

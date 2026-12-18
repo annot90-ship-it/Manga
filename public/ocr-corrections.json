@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "updatedAt": 1734523200000,
+  "textRules": [
+    {
+      "id": "seed-fu-0dollar",
+      "from": "0$",
+      "to": "ФУ",
+      "note": "Частая ошибка распознавания жирного заголовка ФУ",
+      "createdAt": 1734523200000
+    }
+  ],
+  "missedBubbles": []
+}

@@ -1447,9 +1447,9 @@ function prepareCleanBubbleCrop(
 
       if (isEnclosingRing || isEdgeFrameOrSpikeWall) {
         eraseCompIds.add(c.id);
-        if (c.horizEdgeRun > 0.45 && c.vertEdgeRun > 0.35) {
+        if (c.horizEdgeRun > 0.30 && c.vertEdgeRun > 0.25) {
           frameKind = 'rect_box';
-        } else if (c.area / Math.max(1, cw + ch) > 5.2 && isEnclosingRing) {
+        } else if (c.area / Math.max(1, cw + ch) > 3.8 && isEnclosingRing) {
           frameKind = 'spiky';
         } else {
           frameKind = 'speech';
@@ -1458,11 +1458,13 @@ function prepareCleanBubbleCrop(
     }
   }
 
-  // If inner crop didn't clip the outer oval ring (e.g. padded bubbles like "АХ..."), check radial rays on normalCanvas
+  // If inner crop didn't clip the outer oval ring or rectangular narration frame, check radial rays on normalCanvas
   if (frameKind === 'floating_caption') {
     const radialRing = detectEnclosingBubbleRing(normalCanvas, roi);
     if (radialRing === 'speech') {
       frameKind = 'speech';
+    } else if (radialRing === 'rect_box') {
+      frameKind = 'rect_box';
     }
   }
 

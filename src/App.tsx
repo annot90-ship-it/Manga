@@ -5,6 +5,7 @@ import {
   FolderHeart,
   FolderOpen,
   Globe,
+  GraduationCap,
   Info,
   Link2,
   Settings as SettingsIcon,
@@ -32,6 +33,7 @@ import type {
   SavedMediaKind,
 } from './types/manga';
 import { loadAppSettings, saveAppSettings } from './utils/appSettings';
+import { loadBundledCorrectionsOnce } from './utils/ocrCorrectionsStore';
 import {
   addLibraryFiles,
   buildComicSeriesFromLibraryFolder,
@@ -109,6 +111,10 @@ export function App() {
 
   const [showAddMangaModal, setShowAddMangaModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
+
+  useEffect(() => {
+    void loadBundledCorrectionsOnce();
+  }, []);
   const [addMangaUrl, setAddMangaUrl] = useState('');
   const [externalBrowserUrl, setExternalBrowserUrl] = useState<string | null>(null);
 
@@ -487,13 +493,15 @@ export function App() {
   const contextLabel =
     activeTab === 'reader'
       ? activeSeries?.title || 'Читалка'
-      : activeTab === 'library'
-        ? `Проводник библиотеки (${libraryFiles.length} стр.)`
-        : activeTab === 'browser'
-          ? 'Браузерный режим'
-          : activeTab === 'saved'
-            ? `Сохранённые (${savedItems.length})`
-            : 'Настройки';
+      : activeTab === 'training'
+        ? `Обучение · ${activeSeries?.title || 'страница'}`
+        : activeTab === 'library'
+          ? `Проводник библиотеки (${libraryFiles.length} стр.)`
+          : activeTab === 'browser'
+            ? 'Браузерный режим'
+            : activeTab === 'saved'
+              ? `Сохранённые (${savedItems.length})`
+              : 'Настройки';
 
   const totalSavedMb = (
     savedItems.reduce((acc, i) => acc + i.sizeBytes, 0) /
@@ -588,6 +596,23 @@ export function App() {
               </button>
             </div>
 
+            {/* Training / Self-correction tab directly under Library */}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab !== 'training') stopAllSpeech();
+                setActiveTab('training');
+              }}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                activeTab === 'training'
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white shadow-sm'
+                  : 'border-[#1E293B] bg-[#0B0F17] text-[#CBD5E1] hover:border-[#3B82F6]/60 hover:bg-[#161E2E] hover:text-white'
+              }`}
+            >
+              <GraduationCap className="h-3.5 w-3.5 shrink-0" />
+              <span>Обучение</span>
+            </button>
+
             {/* File Open + Add Manga Actions */}
             <div className="space-y-2">
               <button
@@ -681,8 +706,9 @@ export function App() {
             </div>
           )}
 
-          {activeTab === 'reader' && (
+          {(activeTab === 'reader' || activeTab === 'training') && (
             <ReaderWorkspace
+              mode={activeTab === 'training' ? 'training' : 'reader'}
               leftSidebarSlot={leftSidebarSlot}
               sidebarSlot={rightSidebarSlot}
               seriesList={seriesList}
@@ -785,9 +811,10 @@ export function App() {
           )}
         </main>
 
-        {/* RIGHT STUDIO SIDEBAR */}
-        <aside className="flex w-full shrink-0 flex-col gap-3 border-t border-[#1E293B] bg-[#111722] p-3 md:w-[254px] md:overflow-y-auto md:border-t-0 md:border-l lg:w-[296px] xl:w-[344px]">
-          <div ref={setRightSidebarSlot} className="flex min-h-0 flex-1 flex-col gap-3.5" />
+        {/* RIGHT STUDIO SIDEBAR (hidden in Browser mode for a clean full-width browser) */}
+        {activeTab !== 'browser' && (
+          <aside className="flex w-full shrink-0 flex-col gap-3 border-t border-[#1E293B] bg-[#111722] p-3 md:w-[254px] md:overflow-y-auto md:border-t-0 md:border-l lg:w-[296px] xl:w-[344px]">
+            <div ref={setRightSidebarSlot} className="flex min-h-0 flex-1 flex-col gap-3.5" />
 
           {activeTab === 'saved' && (
             <div className="space-y-4 rounded-xl border border-[#243044] bg-[#161E2E] p-3.5">
@@ -896,7 +923,8 @@ export function App() {
               </button>
             </div>
           )}
-        </aside>
+          </aside>
+        )}
       </div>
 
       {/* Add Manga / Library Modal */}
