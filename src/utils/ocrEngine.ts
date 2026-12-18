@@ -227,6 +227,15 @@ function isValidComicText(text: string): boolean {
     return false;
   }
 
+  // Reject tiny circular comment icon artifacts ("оо", "оэ", "эо") when there is no sentence punctuation
+  if (
+    !/[!?…]/.test(trimmed) &&
+    cyrillicLetters.length <= 3 &&
+    /^(?:о{2,3}|оэ|эо)$/iu.test(withoutPunct)
+  ) {
+    return false;
+  }
+
   // Reject short consonant-only gibberish from fingers/clothing folds/hangul SFX (e.g. "ГТ", "КВ", "РП")
   const tokens = trimmed
     .toLowerCase()
@@ -263,12 +272,19 @@ function rejoinSpacedCharacters(text: string): string {
 
 function cleanLine(raw: string, mode: PipelineMode): string {
   let s = rejoinSpacedCharacters(raw.replace(/\s+/g, ' ').trim());
+  // Fix common Cyrillic/symbol OCR misreads on bold uppercase manga letters (e.g. "ФУ" -> "0$" / "O$" / "О$" / "Ф$")
+  // IMPORTANT: run these BEFORE stripping stray $ next to Cyrillic letters!
+  s = s
+    .replace(/(?<![\p{L}\d])[ФОO0][\$§](?![\p{L}\d])/gu, 'ФУ')
+    .replace(/(?<![\p{L}\d])[фоo][\$§](?![\p{L}\d])/gu, 'фу')
+    .replace(/([\p{Script=Cyrillic}])[\$§]+/gu, '$1')
+    .replace(/[\$§]+([\p{Script=Cyrillic}])/gu, '$1');
   s = s.replace(/^(?:[БВГДЖЗЙКЛМНПРСТФХЦЧШЩЪЬ]{4,}|[АЕЁИОУЫЭЮЯ][БВГДЖЗЙКЛМНПРСТФХЦЧШЩЪЬ]{3,})\s+(?=\p{L})/u, '');
 
   const meaningfulShortTokens = new Set([
     'я', 'и', 'а', 'в', 'к', 'с', 'о', 'у', 'не', 'ни', 'но', 'на', 'по',
     'за', 'из', 'от', 'до', 'то', 'ли', 'же', 'он', 'мы', 'ты', 'вы',
-    'да', 'нет', 'ну', 'ах', 'ох', 'эх', 'ух', 'ой', 'ай', 'хм', 'эй',
+    'да', 'нет', 'ну', 'ах', 'ох', 'эх', 'ух', 'ой', 'ай', 'хм', 'эй', 'фу', 'оу',
   ]);
 
   const rawTokens = s.split(/\s+/).filter(Boolean);
@@ -281,6 +297,8 @@ function cleanLine(raw: string, mode: PipelineMode): string {
     value
       .split(/\s+/)
       .filter((token) => {
+        // Reject stray "0$" / "$0" currency OCR glitches that aren't real amounts
+        if (/^[\$§€£¥]*0[\$§€£¥]+$|^[\$§€£¥]+0[\$§€£¥]*$/.test(token)) return false;
         const normalized = token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
         const cyrCount = (normalized.match(/[а-яё]/gi) ?? []).length;
         const digitCount = (normalized.match(/\d/g) ?? []).length;
@@ -781,9 +799,73 @@ function isLikelyIllustrationRegion(
 }
 
 /**
- * Detects semi-transparent / faded comment blocks and tiny low-contrast blue/gray UI labels
- * (which lack crisp dark ink strokes lum < 95) so they do not pollute the dialogue queue.
+ * Detects semi-transparent / faded comment blocks and tiny low-contrast blue/gray UI labels.
+ * Clean monochrome gray-on-white text blocks (e.g. reader comments) are allowed through
+ * and enhanced via contrast stretching as narrator text.
  */
+function isFadedGrayTextBlock(
+  canvas: HTMLCanvasElement,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): boolean {
+  const left = Math.max(0, Math.floor(x0));
+  const top = Math.max(0, Math.floor(y0));
+  const right = Math.min(canvas.width, Math.ceil(x1));
+  const bottom = Math.min(canvas.height, Math.ceil(y1));
+  const cw = right - left;
+  const ch = bottom - top;
+  if (cw < 48 || ch < 16) return false;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  const pixels = ctx.getImageData(left, top, cw, ch).data;
+  const stepX = cw > 240 ? 2 : 1;
+  const stepY = ch > 240 ? 2 : 1;
+
+  let minLum = 255;
+  let maxLum = 0;
+  let dark95 = 0;
+  let midGrayInk = 0;
+  let whitePx = 0;
+  let chromaPx = 0;
+  let samples = 0;
+
+  for (let y = 0; y < ch; y += stepY) {
+    for (let x = 0; x < cw; x += stepX) {
+      const idx = (y * cw + x) * 4;
+      const r = pixels[idx];
+      const g = pixels[idx + 1];
+      const b = pixels[idx + 2];
+      const lum = r * 0.3 + g * 0.59 + b * 0.11;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum < minLum) minLum = lum;
+      if (lum > maxLum) maxLum = lum;
+      if (lum < 95) dark95++;
+      if (lum >= 95 && lum < 212) midGrayInk++;
+      if (lum >= 224) whitePx++;
+      if (chroma >= 26) chromaPx++;
+      samples++;
+    }
+  }
+
+  if (samples < 20) return false;
+  const dark95Frac = dark95 / samples;
+  const midGrayInkFrac = midGrayInk / samples;
+  const whiteFrac = whitePx / samples;
+  const chromaFrac = chromaPx / samples;
+
+  // Must be predominantly gray-on-white without crisp black ink
+  return (
+    dark95Frac < 0.012 &&
+    whiteFrac >= 0.38 &&
+    chromaFrac < 0.12 &&
+    maxLum - minLum >= 32 &&
+    ((cw >= 90 && ch >= 20 && midGrayInkFrac >= 0.025) || midGrayInkFrac >= 0.045)
+  );
+}
+
 function isFadedLowContrastRegion(
   canvas: HTMLCanvasElement,
   x0: number,
@@ -806,25 +888,52 @@ function isFadedLowContrastRegion(
   const stepY = ch > 180 ? 2 : 1;
 
   let minLum = 255;
+  let maxLum = 0;
   let dark95 = 0;
   let paleGrayInk = 0;
+  let whitePx = 0;
+  let chromaPx = 0;
   let samples = 0;
 
   for (let y = 0; y < ch; y += stepY) {
     for (let x = 0; x < cw; x += stepX) {
       const idx = (y * cw + x) * 4;
-      const lum = pixels[idx] * 0.3 + pixels[idx + 1] * 0.59 + pixels[idx + 2] * 0.11;
+      const r = pixels[idx];
+      const g = pixels[idx + 1];
+      const b = pixels[idx + 2];
+      const lum = r * 0.3 + g * 0.59 + b * 0.11;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
       if (lum < minLum) minLum = lum;
+      if (lum > maxLum) maxLum = lum;
       if (lum < 95) dark95++;
-      if (lum >= 95 && lum < 185) paleGrayInk++;
+      if (lum >= 95 && lum < 210) paleGrayInk++;
+      if (lum >= 224) whitePx++;
+      if (chroma >= 26) chromaPx++;
       samples++;
     }
   }
 
   if (samples < 10) return false;
   const dark95Frac = dark95 / samples;
+  const paleGrayFrac = paleGrayInk / samples;
+  const whiteFrac = whitePx / samples;
+  const chromaFrac = chromaPx / samples;
+
+  // Reject ultra-faint ghosts regardless of color
+  if (maxLum - minLum < 32) return true;
+
+  // Allow clean monochrome gray-on-white text blocks (comments, disclaimers, footnotes)
+  if (
+    whiteFrac >= 0.38 &&
+    chromaFrac < 0.12 &&
+    maxLum - minLum >= 36 &&
+    ((cw >= 90 && ch >= 20 && paleGrayFrac >= 0.025) || paleGrayFrac >= 0.045)
+  ) {
+    return false;
+  }
+
   if (minLum >= 66 && dark95Frac < 0.008) return true;
-  if (dark95Frac < 0.004 && paleGrayInk / samples >= 0.03) return true;
+  if (dark95Frac < 0.004 && paleGrayFrac >= 0.03) return true;
   return false;
 }
 
@@ -935,7 +1044,14 @@ function detectTextRoiCandidates(
   imgData: ImageData,
   outW: number,
   outH: number
-): { lightRois: TextRoiCandidate[]; darkCellMask: Uint8Array; darkCellHits: number; cols: number; rows: number } {
+): {
+  lightRois: TextRoiCandidate[];
+  darkRois: TextRoiCandidate[];
+  darkCellMask: Uint8Array;
+  darkCellHits: number;
+  cols: number;
+  rows: number;
+} {
   const d = imgData.data;
   const cell = 8;
   const cols = Math.ceil(outW / cell);
@@ -943,6 +1059,7 @@ function detectTextRoiCandidates(
 
   const lightTextMask = new Uint8Array(cols * rows);
   const darkBoxMask = new Uint8Array(cols * rows);
+  const pureDarkBoxMask = new Uint8Array(cols * rows);
   let darkCellHits = 0;
 
   for (let cy = 0; cy < rows; cy++) {
@@ -953,8 +1070,10 @@ function detectTextRoiCandidates(
       const pxEnd = Math.min(outW, pxStart + cell);
 
       let darkPx = 0;
+      let neutralDarkPx = 0;
       let textInkPx = 0;
       let brightPx = 0;
+      let neutralBrightPx = 0;
       let veryBrightPx = 0;
       let minLum = 255;
       let maxLum = 0;
@@ -964,12 +1083,18 @@ function detectTextRoiCandidates(
         const rowOff = y * outW * 4;
         for (let x = pxStart; x < pxEnd; x += 2) {
           const idx = rowOff + x * 4;
-          const lum = d[idx] * 0.3 + d[idx + 1] * 0.59 + d[idx + 2] * 0.11;
+          const r = d[idx];
+          const g = d[idx + 1];
+          const b = d[idx + 2];
+          const lum = r * 0.3 + g * 0.59 + b * 0.11;
+          const chroma = Math.max(r, g, b) - Math.min(r, g, b);
           if (lum < minLum) minLum = lum;
           if (lum > maxLum) maxLum = lum;
           if (lum < 120) darkPx++;
-          if (lum < 175) textInkPx++;
+          if (lum < 65 && chroma < 32) neutralDarkPx++;
+          if (lum < 200) textInkPx++;
           if (lum > 175) brightPx++;
+          if (lum > 180 && chroma < 38) neutralBrightPx++;
           if (lum > 205) veryBrightPx++;
           samples++;
         }
@@ -980,13 +1105,13 @@ function detectTextRoiCandidates(
       const textInkFrac = textInkPx / samples;
       const brightFrac = brightPx / samples;
 
-      // Light-paper text stroke cell (dark ink on bright paper, allowing bold glyphs)
+      // Light-paper text stroke cell (dark or faded gray ink on bright paper, allowing bold glyphs)
       if (
         brightFrac >= 0.14 &&
         veryBrightPx >= 1 &&
         textInkFrac >= 0.06 &&
         textInkFrac <= 0.92 &&
-        maxLum - minLum >= 60
+        maxLum - minLum >= 42
       ) {
         lightTextMask[cy * cols + cx] = 1;
       }
@@ -996,102 +1121,127 @@ function detectTextRoiCandidates(
         darkBoxMask[cy * cols + cx] = 1;
         darkCellHits++;
       }
+
+      // Clean achromatic white-on-black cell (avoids warm/golden artwork highlights)
+      if (neutralDarkPx >= 1 && neutralBrightPx >= 1 && maxLum - minLum >= 120) {
+        pureDarkBoxMask[cy * cols + cx] = 1;
+      }
     }
   }
 
-  // Group nearby light text cells into cohesive bubble/caption ROIs via horizontal/vertical gap bridging
-  const visited = new Uint8Array(cols * rows);
-  const lightRois: TextRoiCandidate[] = [];
+  const groupMaskIntoRois = (
+    mask: Uint8Array,
+    isDarkBox: boolean,
+    minActiveCells: number,
+    padX: number,
+    padY: number,
+    limit: number,
+    bridgeX = 4,
+    bridgeY = 3
+  ): TextRoiCandidate[] => {
+    const visited = new Uint8Array(cols * rows);
+    const rawRois: TextRoiCandidate[] = [];
 
-  for (let cy = 0; cy < rows; cy++) {
-    for (let cx = 0; cx < cols; cx++) {
-      const startIdx = cy * cols + cx;
-      if (!lightTextMask[startIdx] || visited[startIdx]) continue;
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        const startIdx = cy * cols + cx;
+        if (!mask[startIdx] || visited[startIdx]) continue;
 
-      const queueX: number[] = [cx];
-      const queueY: number[] = [cy];
-      visited[startIdx] = 1;
+        const queueX: number[] = [cx];
+        const queueY: number[] = [cy];
+        visited[startIdx] = 1;
 
-      let minCx = cx;
-      let maxCx = cx;
-      let minCy = cy;
-      let maxCy = cy;
-      let activeCells = 0;
+        let minCx = cx;
+        let maxCx = cx;
+        let minCy = cy;
+        let maxCy = cy;
+        let activeCells = 0;
 
-      let qHead = 0;
-      while (qHead < queueX.length) {
-        const x = queueX[qHead];
-        const y = queueY[qHead];
-        qHead++;
-        activeCells++;
+        let qHead = 0;
+        while (qHead < queueX.length) {
+          const x = queueX[qHead];
+          const y = queueY[qHead];
+          qHead++;
+          activeCells++;
 
-        if (x < minCx) minCx = x;
-        if (x > maxCx) maxCx = x;
-        if (y < minCy) minCy = y;
-        if (y > maxCy) maxCy = y;
+          if (x < minCx) minCx = x;
+          if (x > maxCx) maxCx = x;
+          if (y < minCy) minCy = y;
+          if (y > maxCy) maxCy = y;
 
-        // Bridge up to 4 cells horizontally (32px) and 3 cells vertically (24px)
-        const ny0 = Math.max(0, y - 3);
-        const ny1 = Math.min(rows - 1, y + 3);
-        const nx0 = Math.max(0, x - 4);
-        const nx1 = Math.min(cols - 1, x + 4);
+          const ny0 = Math.max(0, y - bridgeY);
+          const ny1 = Math.min(rows - 1, y + bridgeY);
+          const nx0 = Math.max(0, x - bridgeX);
+          const nx1 = Math.min(cols - 1, x + bridgeX);
 
-        for (let ny = ny0; ny <= ny1; ny++) {
-          for (let nx = nx0; nx <= nx1; nx++) {
-            const nIdx = ny * cols + nx;
-            if (lightTextMask[nIdx] && !visited[nIdx]) {
-              visited[nIdx] = 1;
-              queueX.push(nx);
-              queueY.push(ny);
+          for (let ny = ny0; ny <= ny1; ny++) {
+            for (let nx = nx0; nx <= nx1; nx++) {
+              const nIdx = ny * cols + nx;
+              if (mask[nIdx] && !visited[nIdx]) {
+                visited[nIdx] = 1;
+                queueX.push(nx);
+                queueY.push(ny);
+              }
             }
           }
         }
+
+        if (activeCells < minActiveCells) continue;
+
+        const x0 = Math.max(0, minCx * cell - padX);
+        const y0 = Math.max(0, minCy * cell - padY);
+        const x1 = Math.min(outW, (maxCx + 1) * cell + padX);
+        const y1 = Math.min(outH, (maxCy + 1) * cell + padY);
+        const w = x1 - x0;
+        const h = y1 - y0;
+
+        if (w < 24 || h < 16) continue;
+        // Skip huge sparse full-page artwork meshes
+        const gridArea = (maxCx - minCx + 1) * (maxCy - minCy + 1);
+        if (w > outW * 0.94 && h > outH * 0.65 && activeCells / Math.max(1, gridArea) < 0.14) {
+          continue;
+        }
+
+        rawRois.push({ x0, y0, x1, y1, isDarkBox });
       }
+    }
 
-      if (activeCells < 2) continue;
-
-      const padPx = 24;
-      const x0 = Math.max(0, minCx * cell - padPx);
-      const y0 = Math.max(0, minCy * cell - padPx);
-      const x1 = Math.min(outW, (maxCx + 1) * cell + padPx);
-      const y1 = Math.min(outH, (maxCy + 1) * cell + padPx);
-      const w = x1 - x0;
-      const h = y1 - y0;
-
-      if (w < 24 || h < 16) continue;
-      // Skip huge sparse full-page artwork meshes
-      const gridArea = (maxCx - minCx + 1) * (maxCy - minCy + 1);
-      if (w > outW * 0.94 && h > outH * 0.65 && activeCells / Math.max(1, gridArea) < 0.14) {
-        continue;
+    const mergedRois: TextRoiCandidate[] = [];
+    for (const r of rawRois.sort((a, b) => a.y0 - b.y0)) {
+      const overlap = mergedRois.find((m) => {
+        const ix = Math.max(0, Math.min(m.x1, r.x1) - Math.max(m.x0, r.x0));
+        const iy = Math.max(0, Math.min(m.y1, r.y1) - Math.max(m.y0, r.y0));
+        if (ix <= 0 || iy <= 0) return false;
+        const inter = ix * iy;
+        const minA = Math.min((m.x1 - m.x0) * (m.y1 - m.y0), (r.x1 - r.x0) * (r.y1 - r.y0));
+        return inter / Math.max(1, minA) > 0.35;
+      });
+      if (overlap) {
+        overlap.x0 = Math.min(overlap.x0, r.x0);
+        overlap.y0 = Math.min(overlap.y0, r.y0);
+        overlap.x1 = Math.max(overlap.x1, r.x1);
+        overlap.y1 = Math.max(overlap.y1, r.y1);
+      } else {
+        mergedRois.push({ ...r });
       }
-
-      lightRois.push({ x0, y0, x1, y1, isDarkBox: false });
     }
-  }
+    return mergedRois.slice(0, limit);
+  };
 
-  // Merge ROIs that overlap closely (e.g. thick bubble ring wrapping an inner block)
-  const mergedRois: TextRoiCandidate[] = [];
-  for (const r of lightRois.sort((a, b) => a.y0 - b.y0)) {
-    const overlap = mergedRois.find((m) => {
-      const ix = Math.max(0, Math.min(m.x1, r.x1) - Math.max(m.x0, r.x0));
-      const iy = Math.max(0, Math.min(m.y1, r.y1) - Math.max(m.y0, r.y0));
-      if (ix <= 0 || iy <= 0) return false;
-      const inter = ix * iy;
-      const minA = Math.min((m.x1 - m.x0) * (m.y1 - m.y0), (r.x1 - r.x0) * (r.y1 - r.y0));
-      return inter / Math.max(1, minA) > 0.35;
-    });
-    if (overlap) {
-      overlap.x0 = Math.min(overlap.x0, r.x0);
-      overlap.y0 = Math.min(overlap.y0, r.y0);
-      overlap.x1 = Math.max(overlap.x1, r.x1);
-      overlap.y1 = Math.max(overlap.y1, r.y1);
-    } else {
-      mergedRois.push({ ...r });
-    }
+  // Prioritize clean achromatic white-on-black ROIs (like "КОНЕЧНО...") with generous horizontal pad
+  // so thick trailing letters ("О...") are never clipped by cell rounding
+  const pureDarkRois = groupMaskIntoRois(pureDarkBoxMask, true, 3, 48, 14, 16, 5, 2);
+  const broadDarkRois = groupMaskIntoRois(darkBoxMask, true, 3, 36, 16, 12, 5, 3);
+  const combinedDarkRois: TextRoiCandidate[] = [...pureDarkRois];
+  for (const br of broadDarkRois) {
+    if (combinedDarkRois.length >= 16) break;
+    const dup = combinedDarkRois.some((pr) => boxIoU(pr, br) > 0.35);
+    if (!dup) combinedDarkRois.push(br);
   }
 
   return {
-    lightRois: mergedRois.slice(0, 28),
+    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 24, 24, 28, 4, 3),
+    darkRois: combinedDarkRois,
     darkCellMask: darkBoxMask,
     darkCellHits,
     cols,
@@ -1618,6 +1768,264 @@ function prepareThinDotFilteredBubbleCrop(
  * Prepares a high-contrast canvas, detects bubble ROIs, AND detects
  * dark narration/caption boxes (white text on black background).
  */
+/**
+ * Enhances faded monochrome gray-on-white text blocks (comments, disclaimers)
+ * via linear contrast stretching into crisp black ink on pure white paper.
+ */
+function enhanceFadedGrayCrop(
+  normalCanvas: HTMLCanvasElement,
+  roi: TextRoiCandidate
+): {
+  canvas: HTMLCanvasElement;
+  cropX0: number;
+  cropY0: number;
+  cropScale: number;
+} {
+  const nCtx = normalCanvas.getContext('2d');
+  const padIn = 8;
+  const x0 = Math.max(0, Math.floor(roi.x0 - padIn));
+  const y0 = Math.max(0, Math.floor(roi.y0 - padIn));
+  const x1 = Math.min(normalCanvas.width, Math.ceil(roi.x1 + padIn));
+  const y1 = Math.min(normalCanvas.height, Math.ceil(roi.y1 + padIn));
+  const w = Math.max(16, x1 - x0);
+  const h = Math.max(16, y1 - y0);
+
+  const outPad = 24;
+  const cropScale = w < 520 ? Math.min(1.5, 760 / Math.max(1, w)) : 1.0;
+  const outW = Math.max(24, Math.round(w * cropScale));
+  const outH = Math.max(20, Math.round(h * cropScale));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW + outPad * 2;
+  outCanvas.height = outH + outPad * 2;
+  const oCtx = outCanvas.getContext('2d');
+  if (!nCtx || !oCtx) {
+    return { canvas: outCanvas, cropX0: x0, cropY0: y0, cropScale: 1 };
+  }
+
+  const raw = document.createElement('canvas');
+  raw.width = w;
+  raw.height = h;
+  const rCtx = raw.getContext('2d');
+  if (!rCtx) {
+    return { canvas: outCanvas, cropX0: x0, cropY0: y0, cropScale: 1 };
+  }
+  rCtx.drawImage(normalCanvas, x0, y0, w, h, 0, 0, w, h);
+  const imgData = rCtx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  // Estimate ink floor and paper ceiling from histogram (robust to sparse noise)
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = Math.min(255, Math.max(0, Math.round(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11)));
+    hist[lum]++;
+  }
+  const totalPx = w * h;
+  let acc = 0;
+  let p02 = 120;
+  for (let l = 0; l < 256; l++) {
+    acc += hist[l];
+    if (acc >= totalPx * 0.015) {
+      p02 = l;
+      break;
+    }
+  }
+  const lowCut = Math.min(185, Math.max(60, p02 + 8));
+  const highCut = Math.max(lowCut + 28, Math.min(238, 226));
+  const span = Math.max(1, highCut - lowCut);
+
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    let v = ((lum - lowCut) / span) * 255;
+    if (v <= 0) v = 0;
+    else if (v >= 255) v = 255;
+    // Slight gamma darkening on gray strokes so letters stay bold and unbroken
+    const norm = v / 255;
+    const out = Math.round(Math.pow(norm, 1.45) * 255);
+    d[i] = out;
+    d[i + 1] = out;
+    d[i + 2] = out;
+    d[i + 3] = 255;
+  }
+  rCtx.putImageData(imgData, 0, 0);
+
+  oCtx.fillStyle = '#FFFFFF';
+  oCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  oCtx.imageSmoothingEnabled = true;
+  oCtx.imageSmoothingQuality = 'high';
+  oCtx.drawImage(raw, 0, 0, w, h, outPad, outPad, outW, outH);
+
+  return {
+    canvas: outCanvas,
+    cropX0: x0 - outPad / cropScale,
+    cropY0: y0 - outPad / cropScale,
+    cropScale,
+  };
+}
+
+/**
+ * Extracts a white-on-black dark caption / title ROI (e.g. "КОНЕЧНО..."),
+ * validates that the background is dark & low-chroma (avoiding golden artwork highlights),
+ * produces crisp inverted black-on-white glyphs, and downscales giant bold headers.
+ */
+function prepareDarkBoxRoiCrop(
+  normalCanvas: HTMLCanvasElement,
+  roi: TextRoiCandidate
+): {
+  canvas: HTMLCanvasElement;
+  cropX0: number;
+  cropY0: number;
+  cropScale: number;
+  isSingleLineBanner: boolean;
+} | null {
+  const nCtx = normalCanvas.getContext('2d');
+  if (!nCtx) return null;
+
+  const x0 = Math.max(0, Math.floor(roi.x0));
+  const y0 = Math.max(0, Math.floor(roi.y0));
+  const x1 = Math.min(normalCanvas.width, Math.ceil(roi.x1));
+  const y1 = Math.min(normalCanvas.height, Math.ceil(roi.y1));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 32 || h < 18) return null;
+
+  const imgData = nCtx.getImageData(x0, y0, w, h);
+  const d = imgData.data;
+  const totalPx = w * h;
+
+  let darkBgPx = 0;
+  let darkBgChromaSum = 0;
+  let brightWhitePx = 0;
+  let brightChromaSum = 0;
+  let lumMin = 255;
+  let lumMax = 0;
+
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    const lum = r * 0.3 + g * 0.59 + b * 0.11;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    if (lum < lumMin) lumMin = lum;
+    if (lum > lumMax) lumMax = lum;
+    if (lum < 85) {
+      darkBgPx++;
+      darkBgChromaSum += chroma;
+    } else if (lum >= 180) {
+      brightWhitePx++;
+      brightChromaSum += chroma;
+    }
+  }
+
+  const darkBgFrac = darkBgPx / totalPx;
+  const brightFrac = brightWhitePx / totalPx;
+  if (darkBgFrac < 0.22 || brightFrac < 0.03 || brightFrac > 0.78) return null;
+
+  const avgDarkChroma = darkBgChromaSum / Math.max(1, darkBgPx);
+  const avgBrightChroma = brightChromaSum / Math.max(1, brightWhitePx);
+  // Reject warm/saturated illustration highlights (e.g. golden swords)
+  if (avgDarkChroma > 40 || avgBrightChroma > 46 || lumMax - lumMin < 105) return null;
+
+  const thresh = Math.max(132, Math.min(200, Math.round(lumMin + (lumMax - lumMin) * 0.48)));
+
+  const binCanvas = document.createElement('canvas');
+  binCanvas.width = w;
+  binCanvas.height = h;
+  const bCtx = binCanvas.getContext('2d');
+  if (!bCtx) return null;
+  const binImg = bCtx.createImageData(w, h);
+  const out = binImg.data;
+
+  // First pass: binarize white-on-black text and count ink per row to drop solid white gradient bands
+  const rowInk = new Uint32Array(h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const r = d[idx];
+      const g = d[idx + 1];
+      const b = d[idx + 2];
+      const lum = r * 0.3 + g * 0.59 + b * 0.11;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      const isInk = lum >= thresh && chroma < 62;
+      const val = isInk ? 0 : 255;
+      out[idx] = val;
+      out[idx + 1] = val;
+      out[idx + 2] = val;
+      out[idx + 3] = 255;
+      if (isInk) rowInk[y]++;
+    }
+  }
+
+  let tx0 = w;
+  let ty0 = h;
+  let tx1 = 0;
+  let ty1 = 0;
+  for (let y = 0; y < h; y++) {
+    // Strip full-width white fade-out bands (e.g. gradient right below a black banner)
+    if (rowInk[y] > w * 0.72) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        out[idx] = 255;
+        out[idx + 1] = 255;
+        out[idx + 2] = 255;
+      }
+      continue;
+    }
+    if (rowInk[y] === 0) continue;
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (out[idx] === 0) {
+        if (x < tx0) tx0 = x;
+        if (x > tx1) tx1 = x;
+        if (y < ty0) ty0 = y;
+        if (y > ty1) ty1 = y;
+      }
+    }
+  }
+  bCtx.putImageData(binImg, 0, 0);
+
+  if (tx1 <= tx0 + 8 || ty1 <= ty0 + 8) return null;
+
+  const tightX0 = Math.max(0, tx0 - 6);
+  const tightY0 = Math.max(0, ty0 - 6);
+  const tightW = Math.min(w - tightX0, tx1 - tx0 + 12);
+  const tightH = Math.min(h - tightY0, ty1 - ty0 + 12);
+  const isSingleLineBanner = tightW / Math.max(1, tightH) >= 1.9 && tightH <= 185;
+
+  // Downscale isolated giant bold display words (like "КОНЕЧНО..." ~70-140px tall)
+  // down to ~42px cap-height so Tesseract reads condensed white-on-black letters accurately
+  let cropScale = 1.0;
+  if (tightH >= 56 && tightH <= 190 && tightW / tightH >= 1.65) {
+    cropScale = Math.max(0.38, Math.min(0.75, 42 / tightH));
+  } else if (tightH < 30) {
+    cropScale = Math.min(1.6, 42 / Math.max(12, tightH));
+  }
+
+  const outPad = 30;
+  const drawW = Math.max(24, Math.round(tightW * cropScale));
+  const drawH = Math.max(18, Math.round(tightH * cropScale));
+
+  const finalCanvas = document.createElement('canvas');
+  finalCanvas.width = drawW + outPad * 2;
+  finalCanvas.height = drawH + outPad * 2;
+  const fCtx = finalCanvas.getContext('2d');
+  if (!fCtx) return null;
+
+  fCtx.fillStyle = '#FFFFFF';
+  fCtx.fillRect(0, 0, finalCanvas.width, finalCanvas.height);
+  fCtx.imageSmoothingEnabled = true;
+  fCtx.imageSmoothingQuality = 'high';
+  fCtx.drawImage(binCanvas, tightX0, tightY0, tightW, tightH, outPad, outPad, drawW, drawH);
+
+  return {
+    canvas: finalCanvas,
+    cropX0: x0 + tightX0 - outPad / cropScale,
+    cropY0: y0 + tightY0 - outPad / cropScale,
+    cropScale,
+    isSingleLineBanner,
+  };
+}
+
 function prepareUpscaledSliceForOcr(
   source: OcrCanvasSource,
   ry0: number,
@@ -1626,6 +2034,7 @@ function prepareUpscaledSliceForOcr(
   normalCanvas: HTMLCanvasElement;
   invertedDarkBoxCanvas: HTMLCanvasElement | null;
   lightRois: TextRoiCandidate[];
+  darkRois: TextRoiCandidate[];
   scale: number;
   offsetY: number;
 } {
@@ -1648,6 +2057,7 @@ function prepareUpscaledSliceForOcr(
       normalCanvas,
       invertedDarkBoxCanvas: null,
       lightRois: [],
+      darkRois: [],
       scale,
       offsetY: clampedY0,
     };
@@ -1660,7 +2070,7 @@ function prepareUpscaledSliceForOcr(
   const imgData = nCtx.getImageData(0, 0, outW, outH);
   const d = imgData.data;
 
-  const { lightRois, darkCellMask, darkCellHits, cols, rows } = detectTextRoiCandidates(
+  const { lightRois, darkRois, darkCellMask, darkCellHits, cols, rows } = detectTextRoiCandidates(
     imgData,
     outW,
     outH
@@ -1721,6 +2131,7 @@ function prepareUpscaledSliceForOcr(
     normalCanvas,
     invertedDarkBoxCanvas,
     lightRois,
+    darkRois,
     scale,
     offsetY: clampedY0,
   };
@@ -1898,6 +2309,7 @@ export async function runComicOcr(params: {
               normalCanvas,
               invertedDarkBoxCanvas,
               lightRois,
+              darkRois,
               scale,
               offsetY,
             } = prepareUpscaledSliceForOcr(source, reg.y0, reg.y1);
@@ -2144,6 +2556,25 @@ export async function runComicOcr(params: {
                 x1: Math.round(roi.x1 / scale),
                 y1: offsetY + Math.round(roi.y1 / scale),
               };
+              const isTallGrayBlock =
+                roi.y1 - roi.y0 >= 110 &&
+                isFadedGrayTextBlock(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1);
+              if (isTallGrayBlock) {
+                const matchingHeight = passA.reduce((acc, pb) => {
+                  const cx = (pb.bbox.x0 + pb.bbox.x1) / 2;
+                  const cy = (pb.bbox.y0 + pb.bbox.y1) / 2;
+                  if (
+                    cx >= roiDocBox.x0 - 8 &&
+                    cx <= roiDocBox.x1 + 8 &&
+                    cy >= roiDocBox.y0 - 8 &&
+                    cy <= roiDocBox.y1 + 8
+                  ) {
+                    return acc + Math.max(0, pb.bbox.y1 - pb.bbox.y0);
+                  }
+                  return acc;
+                }, 0);
+                return matchingHeight < (roiDocBox.y1 - roiDocBox.y0) * 0.52;
+              }
               const covered = passA.some((pb) => {
                 if (boxIoU(pb.bbox, roiDocBox) > 0.16) return true;
                 const cx = (pb.bbox.x0 + pb.bbox.x1) / 2;
@@ -2163,19 +2594,41 @@ export async function runComicOcr(params: {
                 throwIfAborted();
                 const roi = uncoveredRois[k];
 
-                const prepared = prepareCleanBubbleCrop(
+                const isGrayBlock = isFadedGrayTextBlock(
                   normalCanvas,
-                  roi,
-                  normalCanvas.width,
-                  normalCanvas.height,
-                  offsetY,
-                  srcH
+                  roi.x0,
+                  roi.y0,
+                  roi.x1,
+                  roi.y1
                 );
+                const prepared = isGrayBlock
+                  ? (() => {
+                      const enhanced = enhanceFadedGrayCrop(normalCanvas, roi);
+                      return {
+                        canvas: enhanced.canvas,
+                        cropX0: enhanced.cropX0,
+                        cropY0: enhanced.cropY0,
+                        cropScale: enhanced.cropScale,
+                        frameKind: 'floating_caption' as BubbleFrameKind,
+                        isHeaderCandidate: false,
+                      };
+                    })()
+                  : prepareCleanBubbleCrop(
+                      normalCanvas,
+                      roi,
+                      normalCanvas.width,
+                      normalCanvas.height,
+                      offsetY,
+                      srcH
+                    );
 
-                await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+                await worker.setParameters({
+                  tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+                  user_defined_dpi: '150',
+                });
                 let roiRes = await Promise.race([
                   worker.recognize(prepared.canvas, {}, { blocks: true }),
-                  timeoutPromise(18000),
+                  timeoutPromise(isGrayBlock ? 28000 : 18000),
                 ]);
 
                 const collectValidLines = (
@@ -2197,6 +2650,7 @@ export async function runComicOcr(params: {
                     roiCenterY >= normalCanvas.height * 0.12 &&
                     roiCenterY <= normalCanvas.height * 0.88;
                   const isNonBubble =
+                    isGrayBlock ||
                     prepared.frameKind === 'rect_box' ||
                     prepared.frameKind === 'title_banner' ||
                     prepared.frameKind === 'floating_caption';
@@ -2238,12 +2692,13 @@ export async function runComicOcr(params: {
                   prepared.cropX0,
                   prepared.cropY0,
                   prepared.cropScale,
-                  44
+                  isGrayBlock ? 48 : 44
                 );
 
                 // If an enclosed speech bubble returned empty (e.g. thick brush SFX like "АХ..."),
                 // retry with 1px ink thinning + tight trim (keeping ellipsis dots first, then without dots)
                 if (
+                  !isGrayBlock &&
                   foundLines.length === 0 &&
                   (prepared.frameKind === 'speech' || prepared.frameKind === 'spiky') &&
                   roi.x1 - roi.x0 <= normalCanvas.width * 0.55 &&
@@ -2278,7 +2733,73 @@ export async function runComicOcr(params: {
 
             throwIfAborted();
 
-            // Pass 3: Dark narration boxes (white lettering on black rectangles)
+            // Pass 3a: Targeted dark narration / bold white-on-black title ROIs (e.g. "КОНЕЧНО...")
+            const darkRoiBoxes: RawBox[] = [];
+            for (let dk = 0; dk < Math.min(darkRois.length, 16); dk++) {
+              throwIfAborted();
+              const dRoi = darkRois[dk];
+              const dDocBox = {
+                x0: Math.round(dRoi.x0 / scale),
+                y0: offsetY + Math.round(dRoi.y0 / scale),
+                x1: Math.round(dRoi.x1 / scale),
+                y1: offsetY + Math.round(dRoi.y1 / scale),
+              };
+              const alreadyCovered = combined.some((cb) => boxIoU(cb.bbox, dDocBox) > 0.45);
+              if (alreadyCovered) continue;
+
+              const dPrep = prepareDarkBoxRoiCrop(normalCanvas, dRoi);
+              if (!dPrep) continue;
+
+              const modesToTry = dPrep.isSingleLineBanner
+                ? [PSM.SINGLE_LINE, PSM.SINGLE_BLOCK]
+                : [PSM.SINGLE_BLOCK, PSM.SINGLE_LINE];
+              let foundDarkLines: RawBox[] = [];
+              for (const psmMode of modesToTry) {
+                await worker.setParameters({
+                  tessedit_pageseg_mode: psmMode,
+                  user_defined_dpi: '150',
+                });
+                const dRes = await Promise.race([
+                  worker.recognize(dPrep.canvas, {}, { blocks: true }),
+                  timeoutPromise(14000),
+                ]);
+                for (const block of dRes.data.blocks ?? []) {
+                  for (const para of block.paragraphs) {
+                    for (const line of para.lines) {
+                      const cleaned = cleanLine(line.text, mode);
+                      if (!isValidComicText(cleaned)) continue;
+                      if (line.confidence < 42) continue;
+                      foundDarkLines.push({
+                        text: cleaned,
+                        confidence: line.confidence,
+                        isNarrationBox: true,
+                        frameKind: 'dark_box',
+                        roiGroupId: `dark-roi-${rIdx}-${dk}`,
+                        bbox: {
+                          x0: Math.max(0, Math.round((dPrep.cropX0 + line.bbox.x0 / dPrep.cropScale) / scale)),
+                          y0: Math.max(
+                            0,
+                            offsetY + Math.round((dPrep.cropY0 + line.bbox.y0 / dPrep.cropScale) / scale)
+                          ),
+                          x1: Math.min(srcW, Math.round((dPrep.cropX0 + line.bbox.x1 / dPrep.cropScale) / scale)),
+                          y1: Math.min(
+                            srcH,
+                            offsetY + Math.round((dPrep.cropY0 + line.bbox.y1 / dPrep.cropScale) / scale)
+                          ),
+                        },
+                      });
+                    }
+                  }
+                }
+                if (foundDarkLines.length > 0) break;
+              }
+              darkRoiBoxes.push(...foundDarkLines);
+            }
+            if (darkRoiBoxes.length > 0) {
+              combined = mergeDualPassBoxes(combined, darkRoiBoxes);
+            }
+
+            // Pass 3b: Dark narration boxes fallback (full inverted slice for smaller multi-line dark captions)
             if (invertedDarkBoxCanvas) {
               await worker.setParameters({
                 tessedit_pageseg_mode: PSM.SPARSE_TEXT,

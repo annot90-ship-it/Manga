@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   AudioLines,
-  BookOpen,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -14,15 +13,19 @@ import {
   Maximize2,
   Mic,
   Minimize2,
+  Music,
   Pause,
   Play,
+  Plus,
   ScanText,
   Search,
   SlidersHorizontal,
   Square,
   Trash2,
   Upload,
+  Video,
   Volume2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -43,7 +46,12 @@ import {
   renderPageToTiles,
   type CanvasTileSet,
 } from '../utils/canvasCompositor';
-import { LiveSessionRecorder } from '../utils/liveSessionRecorder';
+import { bgmPlayer, type BgmTrack } from '../utils/bgmPlayer';
+import {
+  LiveSessionRecorder,
+  convertRecordingToMp4,
+  resolveVideoDimensions,
+} from '../utils/liveSessionRecorder';
 import {
   exportNarratedAudioWav,
   exportNarratedVideoWebm,
@@ -87,10 +95,12 @@ interface ReaderWorkspaceProps {
   onSaveMediaItem: (item: SavedMediaItem) => Promise<void>;
 }
 
-const SCROLL_SPEED_PX_PER_SEC: Record<'slow' | 'medium' | 'fast', number> = {
-  slow: 32,
-  medium: 64,
-  fast: 112,
+const VIDEO_PRESET_LABELS: Record<AppSettings['videoQuality'], string> = {
+  '720p': '1280×720',
+  '1080p': '1920×1080',
+  '720p_vertical': '720×1280',
+  '1080p_vertical': '1080×1920',
+  viewport: 'Экран',
 };
 
 interface CropSelection {
@@ -202,6 +212,18 @@ const TileCanvasView: React.FC<{
   );
 };
 
+// Persisted across tab switches (ReaderWorkspace unmounts on other tabs) so the scanned queue stays intact.
+const persistedOcrCache = new Map<string, OcrRunResult>();
+const persistedScannedBands = new Map<string, { y0: number; y1: number }[]>();
+const persistedOcrCacheOrder = new Map<string, true>();
+const persistedReadBlockKeys = new Set<string>();
+let persistedFullPageOcr: {
+  pageId: string;
+  cacheKey: string;
+  result: OcrRunResult;
+} | null = null;
+let persistedSeriesSignature: string | null = null;
+
 export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   leftSidebarSlot,
   sidebarSlot,
@@ -259,15 +281,22 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   // Reading & Playback State — strictly OFF on initial launch (no auto-start!)
   const [liveReadingActive, setLiveReadingActive] = useState(false);
   const [isPreparingReading, setIsPreparingReading] = useState(false);
-  const [readMemoryCount, setReadMemoryCount] = useState(0);
+  const [readMemoryCount, setReadMemoryCount] = useState(() => persistedReadBlockKeys.size);
   const [autoScrollActive, setAutoScrollActive] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isRecordingArmed, setIsRecordingArmed] = useState(false);
   const [isRecordingSession, setIsRecordingSession] = useState(false);
+  const [isRecordingPaused, setIsRecordingPaused] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
+  const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>(() => [...bgmPlayer.getTracks()]);
+  const [bgmActiveIdx, setBgmActiveIdx] = useState<number>(() => bgmPlayer.getCurrentTrackIndex());
+  const [bgmVolumePct, setBgmVolumePct] = useState<number>(() => Math.round(bgmPlayer.getVolume() * 100));
+  const bgmInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
-  const [scanStatus, setScanStatus] = useState('Готово к распознаванию');
+  const [scanStatus, setScanStatus] = useState('Готово к сканированию');
+  const [playbackStatus, setPlaybackStatus] = useState('');
   const [ttsError, setTtsError] = useState<string | null>(null);
   const [synthesizingBlockId, setSynthesizingBlockId] = useState<number | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<TtsProgressInfo | null>(null);
@@ -294,6 +323,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   const magnifierCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
+  const playbackStartSessionRef = useRef(0);
+  const isScanningRef = useRef(isScanning);
+  isScanningRef.current = isScanning;
   const queueItemRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   // Mutable refs for async loops
@@ -323,15 +356,17 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   const isSpeakingNowRef = useRef(false);
   const activeLiveBlockRef = useRef<OcrGroupedBlock | null>(null);
   const pageTurnCooldownRef = useRef<number>(0);
+  const isRecordingArmedRef = useRef(isRecordingArmed);
+  isRecordingArmedRef.current = isRecordingArmed;
   const fullPageOcrRef = useRef<{
     pageId: string;
     cacheKey: string;
     result: OcrRunResult;
-  } | null>(null);
+  } | null>(persistedFullPageOcr);
 
-  const ocrCacheRef = useRef<Map<string, OcrRunResult>>(new Map());
-  const scannedBandsRef = useRef<Map<string, { y0: number; y1: number }[]>>(new Map());
-  const ocrCacheOrderRef = useRef<Map<string, true>>(new Map());
+  const ocrCacheRef = useRef<Map<string, OcrRunResult>>(persistedOcrCache);
+  const scannedBandsRef = useRef<Map<string, { y0: number; y1: number }[]>>(persistedScannedBands);
+  const ocrCacheOrderRef = useRef<Map<string, true>>(persistedOcrCacheOrder);
   const touchOcrCacheKey = (key: string) => {
     const order = ocrCacheOrderRef.current;
     order.delete(key);
@@ -345,7 +380,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     }
   };
   const bandInFlightRef = useRef<Map<string, Promise<OcrGroupedBlock[]>>>(new Map());
-  const readBlockKeysRef = useRef<Set<string>>(new Set());
+  const readBlockKeysRef = useRef<Set<string>>(persistedReadBlockKeys);
   const pageVersionsRef = useRef<Map<string, ComicPage>>(new Map());
   const liveLoopSessionRef = useRef(0);
   const liveLoopActiveIdRef = useRef(0);
@@ -388,10 +423,18 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     }
   }, [seriesList]);
 
-  // Changing series resets playback/OCR state — NEVER starts automatically
+  // Changing series resets playback/OCR state — preserves cache when simply remounting on tab switch
   useEffect(() => {
+    const nextSignature = `${activeSeries?.id ?? ''}:${activeSeries?.pages.length ?? 0}`;
+    const seriesChanged =
+      persistedSeriesSignature !== null && persistedSeriesSignature !== nextSignature;
+    persistedSeriesSignature = nextSignature;
+
     scanAbortRef.current?.abort();
     scanAbortRef.current = null;
+    prefetchAbortRef.current?.abort();
+    prefetchAbortRef.current = null;
+    playbackStartSessionRef.current += 1;
     liveLoopSessionRef.current += 1;
     setLiveReadingActive(false);
     liveReadingRef.current = false;
@@ -402,22 +445,30 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     stopAllSpeech();
     activeLiveBlockRef.current = null;
     isSpeakingNowRef.current = false;
-    fullPageOcrRef.current = null;
-    ocrCacheRef.current.clear();
-    scannedBandsRef.current.clear();
-    ocrCacheOrderRef.current.clear();
     bandInFlightRef.current.clear();
-    readBlockKeysRef.current.clear();
     pageVersionsRef.current.clear();
-    setReadMemoryCount(0);
-    setOcrResult(null);
     setSpeakingBlockId(null);
     setSelectedBlockId(null);
     setSynthesizingBlockId(null);
     setDownloadProgress(null);
     setIsScanning(false);
     setScanProgress(0);
-    setScanStatus('Готово к распознаванию');
+
+    if (seriesChanged) {
+      fullPageOcrRef.current = null;
+      persistedFullPageOcr = null;
+      ocrCacheRef.current.clear();
+      scannedBandsRef.current.clear();
+      ocrCacheOrderRef.current.clear();
+      readBlockKeysRef.current.clear();
+      setReadMemoryCount(0);
+      setOcrResult(null);
+      setScanStatus('Готово к распознаванию');
+    } else if (fullPageOcrRef.current?.result) {
+      const count = fullPageOcrRef.current.result.groupedBlocks.length;
+      setReadMemoryCount(readBlockKeysRef.current.size);
+      setScanStatus(count > 0 ? `Готово: ${count} реплик` : 'Готово к распознаванию');
+    }
   }, [activeSeries?.id, activeSeries?.pages.length]);
 
   useEffect(() => {
@@ -450,6 +501,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       liveReadingRef.current = false;
       autoScrollRef.current = false;
       scanAbortRef.current?.abort();
+      prefetchAbortRef.current?.abort();
       liveWakeupRef.current?.();
       stopAllSpeech();
       exportAbortRef.current?.abort();
@@ -473,15 +525,25 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   };
 
   useEffect(() => {
+    return bgmPlayer.subscribe(() => {
+      setBgmTracks([...bgmPlayer.getTracks()]);
+      setBgmActiveIdx(bgmPlayer.getCurrentTrackIndex());
+      setBgmVolumePct(Math.round(bgmPlayer.getVolume() * 100));
+    });
+  }, []);
+
+  useEffect(() => {
     if (!isRecordingSession) {
       setRecordingSec(0);
+      setIsRecordingPaused(false);
       return;
     }
+    if (isRecordingPaused) return;
     const id = window.setInterval(() => {
       setRecordingSec((s) => s + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isRecordingSession]);
+  }, [isRecordingSession, isRecordingPaused]);
 
   // Paint page tiles when page changes — never auto-starts OCR or TTS
   useEffect(() => {
@@ -502,7 +564,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     if (cached) touchOcrCacheKey(cacheKey);
     setOcrResult(cached);
     setScanStatus(
-      liveReadingRef.current ? 'Чтение активной страницы...' : 'Готово к распознаванию'
+      liveReadingRef.current
+        ? 'Чтение активной страницы...'
+        : cached && cached.groupedBlocks.length > 0
+          ? `Готово: ${cached.groupedBlocks.length} реплик`
+          : 'Готово к распознаванию'
     );
 
     async function paint() {
@@ -610,9 +676,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     const atBottom =
       scrollHeight > clientHeight + 20 && scrollTop + clientHeight >= scrollHeight - 28;
 
-    // Initial top reads upper/middle part; while scrolling, triggers strictly inside the middle band (14%..68%)
-    const triggerY0 = atTop ? visY0 : visY0 + visH * 0.14;
-    const triggerY1 = atBottom ? visY1 : visY0 + visH * 0.68;
+    // Initial top reads upper/middle part; while scrolling, trigger right at screen center (~50%)
+    const triggerY0 = atTop ? visY0 : visY0 + visH * 0.16;
+    const triggerY1 = atBottom ? visY1 : visY0 + visH * 0.50;
 
     return { visY0, visY1, triggerY0, triggerY1, atTop, atBottom };
   }, [getVisibleCanvasYRange]);
@@ -839,6 +905,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             cacheKey: fullKey,
             result: mergedResult,
           };
+          persistedFullPageOcr = fullPageOcrRef.current;
           setScanProgress(1);
         }
 
@@ -891,7 +958,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               (block) =>
                 block.id > nextBlock.id && !readBlockKeysRef.current.has(makeBlockKey(pageId, block))
             )
-            .slice(0, 2)
+            .slice(0, 3)
         : [];
 
       return { current: nextBlock, upcoming };
@@ -921,18 +988,26 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     const runLoop = async () => {
       try {
         while (liveReadingRef.current && liveLoopSessionRef.current === sessionId) {
-          if (settingsRef.current.readingMode === 'read_only') {
-            setLiveReadingActive(false);
-            liveReadingRef.current = false;
-            break;
-          }
-
           const tileSet = tileSetRef.current;
           const page = activePageRef.current;
           if (!tileSet || !page) {
             await new Promise<void>((resolve) => {
               liveWakeupRef.current = resolve;
-              window.setTimeout(resolve, 140);
+              window.setTimeout(resolve, 100);
+            });
+            liveWakeupRef.current = null;
+            continue;
+          }
+
+          // Wait cleanly if automatic reading of lines is unchecked
+          if (!settingsRef.current.autoReadLines) {
+            setPlaybackStatus('Авточтение отключено');
+            await new Promise<void>((resolve) => {
+              const timer = window.setTimeout(resolve, 120);
+              liveWakeupRef.current = () => {
+                window.clearTimeout(timer);
+                resolve();
+              };
             });
             liveWakeupRef.current = null;
             continue;
@@ -950,15 +1025,15 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
           if (!nextBlock) {
             const fullDone = fullPageOcrRef.current?.pageId === page.id;
-            setScanStatus(
+            setPlaybackStatus(
               !fullDone
-                ? 'Подготовка очереди реплик (полное сканирование)...'
+                ? 'Ожидание сканирования очереди...'
                 : blocks.length === 0
                   ? 'Текст на странице не найден'
-                  : 'Прокрутите реплику в срединную зону экрана'
+                  : 'Ожидание реплики в зоне чтения'
             );
             await new Promise<void>((resolve) => {
-              const timer = window.setTimeout(resolve, 220);
+              const timer = window.setTimeout(resolve, 50);
               liveWakeupRef.current = () => {
                 window.clearTimeout(timer);
                 resolve();
@@ -968,24 +1043,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             continue;
           }
 
-          for (const up of upcoming) {
-            prefetchBlockWav({
-              block: up,
-              lang: ocrLangRef.current,
-              voiceMode: voiceModeRef.current,
-              rate: settingsRef.current.speechRate,
-              voiceProfiles: voiceProfilesRef.current,
-              expressiveMode: settingsRef.current.expressiveMode,
-            });
-          }
-
           const blockKey = makeBlockKey(page.id, nextBlock);
           isSpeakingNowRef.current = true;
           activeLiveBlockRef.current = nextBlock;
           setSpeakingBlockId(nextBlock.id);
           setSelectedBlockId(nextBlock.id);
           setTtsError(null);
-          setScanStatus(`Озвучиваю #${nextBlock.id}: ${nextBlock.text.slice(0, 32)}...`);
+          setPlaybackStatus(`Озвучиваю #${nextBlock.id}: ${nextBlock.text.slice(0, 28)}...`);
 
           try {
             const { completed } = await speakSingleBlockAwaitable({
@@ -1006,8 +1070,27 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 }
               },
               onStartSpeaking: () => {
-                if (liveLoopSessionRef.current === sessionId) {
-                  setSpeakingBlockId(nextBlock.id);
+                if (liveLoopSessionRef.current !== sessionId) return;
+                setSpeakingBlockId(nextBlock.id);
+                // Prefetch upcoming blocks sequentially at low priority ONLY after current audio starts!
+                if (upcoming.length > 0 && liveReadingRef.current) {
+                  prefetchAbortRef.current?.abort();
+                  const pCtrl = new AbortController();
+                  prefetchAbortRef.current = pCtrl;
+                  void (async () => {
+                    for (const up of upcoming) {
+                      if (pCtrl.signal.aborted || liveLoopSessionRef.current !== sessionId || !liveReadingRef.current) break;
+                      await prefetchBlockWav({
+                        block: up,
+                        lang: ocrLangRef.current,
+                        voiceMode: voiceModeRef.current,
+                        rate: settingsRef.current.speechRate,
+                        voiceProfiles: voiceProfilesRef.current,
+                        expressiveMode: settingsRef.current.expressiveMode,
+                        signal: pCtrl.signal,
+                      });
+                    }
+                  })();
                 }
               },
             });
@@ -1077,14 +1160,15 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     void runLoop();
   }, [getMiddleReadingWindow, pickNextVisibleUnreadBlock]);
 
-  const handlePauseReading = () => {
+  // Pause ONLY voice playback — never aborts an active full-page OCR scan
+  const handlePausePlaybackOnly = () => {
+    playbackStartSessionRef.current += 1;
     liveLoopSessionRef.current += 1;
-    scanAbortRef.current?.abort();
-    scanAbortRef.current = null;
+    prefetchAbortRef.current?.abort();
+    prefetchAbortRef.current = null;
     setLiveReadingActive(false);
     liveReadingRef.current = false;
     setIsPreparingReading(false);
-    setIsScanning(false);
     liveWakeupRef.current?.();
     stopAllSpeech();
     setSpeakingBlockId(null);
@@ -1092,21 +1176,37 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     isSpeakingNowRef.current = false;
     setSynthesizingBlockId(null);
     setDownloadProgress(null);
-    setScanStatus('Озвучка остановлена');
+    // Sync background music and active video recording pause seamlessly at exact timestamp
+    bgmPlayer.pause();
+    if (liveRecorderRef.current && !liveRecorderRef.current.isPaused) {
+      liveRecorderRef.current.pause();
+      setIsRecordingPaused(true);
+    }
+    setPlaybackStatus(
+      liveRecorderRef.current ? 'Озвучка, музыка и запись на паузе' : 'Озвучка на паузе'
+    );
   };
 
+  // Stop BOTH voice playback and any active OCR scan, and clear read memory
   const handleStopReading = () => {
+    playbackStartSessionRef.current += 1;
     liveLoopSessionRef.current += 1;
+    prefetchAbortRef.current?.abort();
+    prefetchAbortRef.current = null;
     scanAbortRef.current?.abort();
     scanAbortRef.current = null;
     setLiveReadingActive(false);
     liveReadingRef.current = false;
+    setIsRecordingArmed(false);
+    isRecordingArmedRef.current = false;
     setIsPreparingReading(false);
     setIsScanning(false);
+    isScanningRef.current = false;
     setAutoScrollActive(false);
     autoScrollRef.current = false;
     liveWakeupRef.current?.();
     stopAllSpeech();
+    bgmPlayer.stopAndReset();
     setSpeakingBlockId(null);
     setSelectedBlockId(null);
     activeLiveBlockRef.current = null;
@@ -1115,36 +1215,53 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setDownloadProgress(null);
     readBlockKeysRef.current.clear();
     setReadMemoryCount(0);
+    setPlaybackStatus('');
     setScanStatus('Озвучка и сканирование остановлены');
   };
 
-  // Manual "Распознать текст (OCR)" — scans the ENTIRE loaded strip top-to-bottom and streams into queue
-  const handleRecognizePageOcr = async (forceStartVoice = false) => {
+  // LEFT sidebar scan-only control:
+  // 1) Scans ENTIRE loaded strip top-to-bottom via OCR
+  // 2) Pre-warms Silero & pre-synthesizes ALL queued blocks into memory cache (zero auto-play!)
+  const handleStartFullPageScan = async (background = false) => {
     const tileSet = tileSetRef.current;
-    const page = activePage;
-    if (!tileSet || !page || isScanning) return;
+    const page = activePageRef.current;
+    if (!tileSet || !page || isScanningRef.current) return;
 
-    scanAbortRef.current?.abort();
+    // Clear previous page's cached OCR results only when scanning a different page (memory efficiency)
+    const keepPrefix = `${page.id}:`;
+    const keepReadPrefix = `${page.id}::`;
+    for (const key of ocrCacheRef.current.keys()) {
+      if (!key.startsWith(keepPrefix)) ocrCacheRef.current.delete(key);
+    }
+    for (const key of scannedBandsRef.current.keys()) {
+      if (!key.startsWith(keepPrefix)) scannedBandsRef.current.delete(key);
+    }
+    for (const key of ocrCacheOrderRef.current.keys()) {
+      if (!key.startsWith(keepPrefix)) ocrCacheOrderRef.current.delete(key);
+    }
+    for (const key of readBlockKeysRef.current) {
+      if (!key.startsWith(keepReadPrefix)) readBlockKeysRef.current.delete(key);
+    }
+    if (persistedFullPageOcr && persistedFullPageOcr.pageId !== page.id) {
+      persistedFullPageOcr = null;
+      fullPageOcrRef.current = null;
+    }
+    setReadMemoryCount(readBlockKeysRef.current.size);
+
     const ctrl = new AbortController();
     scanAbortRef.current = ctrl;
-
-    stopAllSpeech();
-    setLiveReadingActive(false);
-    liveReadingRef.current = false;
-    setSpeakingBlockId(null);
-    activeLiveBlockRef.current = null;
-    setSynthesizingBlockId(null);
     setTtsError(null);
     setIsScanning(true);
-    setScanProgress(0.05);
+    isScanningRef.current = true;
+    setScanProgress(0.03);
 
     try {
-      setScanStatus('Полное сканирование страницы (OCR)...');
+      setScanStatus('Сканирование страницы (OCR)...');
       await warmUpOcrWorker(ocrLangRef.current);
       if (ctrl.signal.aborted) return;
 
       const blocks = await ensureOcrForRange(tileSet, page, 0, tileSet.totalHeight, {
-        background: false,
+        background,
         signal: ctrl.signal,
       });
       if (activePageRef.current?.id !== page.id || ctrl.signal.aborted) return;
@@ -1155,37 +1272,60 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         ocrResultRef.current = finalResult;
         setOcrResult(finalResult);
       }
-      setScanProgress(1);
 
       if (blocks.length === 0) {
+        setScanProgress(1);
         setScanStatus('Подходящих реплик и текста на странице не найдено.');
         return;
       }
 
-      setScanStatus(`Готово: найдено ${blocks.length} реплик по всей странице`);
-      setSelectedBlockId(blocks[0].id);
+      setSelectedBlockId((prev) => prev ?? blocks[0].id);
+      if (liveReadingRef.current) {
+        liveWakeupRef.current?.();
+      }
 
-      const shouldAutoRead =
-        forceStartVoice ||
-        (settingsRef.current.readingMode === 'read_and_voice' &&
-          settingsRef.current.autoReadLines);
-
-      if (shouldAutoRead) {
-        await warmUpAllVoices({
-          voiceProfiles: voiceProfilesRef.current,
-          onProgress: (label, percent) => {
+      // Pre-warm Silero & pre-synthesize all scanned blocks into memory so playback has 0ms stall
+      setScanProgress(0.5);
+      setScanStatus('Подготовка озвучки Silero...');
+      await warmUpAllVoices({
+        voiceProfiles: voiceProfilesRef.current,
+        onProgress: (label, percent) => {
+          if (!ctrl.signal.aborted && !background) {
             setScanStatus(label);
-            setScanProgress(percent / 100);
-          },
-        });
+            setScanProgress(0.5 + (percent / 100) * 0.1);
+          }
+        },
+      });
+      if (activePageRef.current?.id !== page.id || ctrl.signal.aborted) return;
+
+      for (let i = 0; i < blocks.length; i++) {
         if (activePageRef.current?.id !== page.id || ctrl.signal.aborted) return;
-        setLiveReadingActive(true);
-        liveReadingRef.current = true;
-        kickLiveReadingLoop();
+        const b = blocks[i];
+        if (!background) {
+          setScanStatus(`Озвучка в кэш: ${i + 1} / ${blocks.length}`);
+          setScanProgress(0.6 + ((i + 1) / blocks.length) * 0.4);
+        }
+        await prefetchBlockWav({
+          block: b,
+          lang: ocrLangRef.current,
+          voiceMode: voiceModeRef.current,
+          rate: settingsRef.current.speechRate,
+          voiceProfiles: voiceProfilesRef.current,
+          expressiveMode: settingsRef.current.expressiveMode,
+          signal: ctrl.signal,
+        });
+        await new Promise((r) => window.setTimeout(r, 0));
+      }
+
+      if (activePageRef.current?.id !== page.id || ctrl.signal.aborted) return;
+      setScanProgress(1);
+      setScanStatus(`Готово: ${blocks.length} реплик готово без задержек`);
+      if (liveReadingRef.current) {
+        liveWakeupRef.current?.();
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setScanStatus('Распознавание остановлено');
+        setScanStatus('Сканирование остановлено');
       } else {
         setTtsError(err instanceof Error ? err.message : 'Не удалось распознать страницу.');
         setScanStatus('Ошибка распознавания');
@@ -1195,90 +1335,98 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         scanAbortRef.current = null;
       }
       setIsScanning(false);
+      isScanningRef.current = false;
     }
   };
 
-  // Primary "ИИ разговорника" button: pre-scans full page if needed & plays middle-of-screen lines smoothly on scroll
-  const handleStartAiDialogue = async () => {
-    if (liveReadingActive) {
-      handlePauseReading();
+  const handleToggleFullPageScan = () => {
+    if (isScanningRef.current) {
+      scanAbortRef.current?.abort();
+      scanAbortRef.current = null;
+      setIsScanning(false);
+      isScanningRef.current = false;
+      setScanStatus('Сканирование остановлено');
       return;
     }
-    if (settings.readingMode === 'read_only') {
-      onUpdateSettings({ ...settings, readingMode: 'read_and_voice' });
+    void handleStartFullPageScan(false);
+  };
+
+  // RIGHT sidebar voice playback toggle: completely independent of left OCR scan button
+  const handleToggleVoicePlayback = async () => {
+    if (liveReadingActive) {
+      handlePausePlaybackOnly();
+      return;
     }
     if (isPreparingReading) return;
     const tileSet = tileSetRef.current;
     const page = activePage;
     if (!tileSet || !page) return;
 
-    scanAbortRef.current?.abort();
-    const ctrl = new AbortController();
-    scanAbortRef.current = ctrl;
-
+    const startSession = ++playbackStartSessionRef.current;
     setIsPreparingReading(true);
     setLiveReadingActive(true);
     liveReadingRef.current = true;
     resetReadMemoryFromViewport(page.id);
     setTtsError(null);
-    setScanProgress(0.1);
-    setScanStatus('Запуск голосов Silero и подготовка текста...');
+    setPlaybackStatus('Запуск озвучки...');
 
+    // Only kick background OCR if NO scan is currently running and the page isn't scanned yet
     const fullCacheKey = `${page.id}:${ocrLangRef.current}:${contrastRef.current}:${settingsRef.current.pipelineMode}`;
     const alreadyFullScanned =
       fullPageOcrRef.current?.pageId === page.id &&
       fullPageOcrRef.current.cacheKey === fullCacheKey;
+    const hasQueuedBlocks = (ocrResultRef.current?.groupedBlocks.length ?? 0) > 0;
 
-    if (!alreadyFullScanned) {
-      setIsScanning(true);
-      void warmUpOcrWorker(ocrLangRef.current)
-        .then(() => {
-          if (ctrl.signal.aborted || activePageRef.current?.id !== page.id) return;
-          return ensureOcrForRange(tileSet, page, 0, tileSet.totalHeight, {
-            background: true,
-            signal: ctrl.signal,
-          });
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!ctrl.signal.aborted) setIsScanning(false);
-        });
+    if (!isScanningRef.current && !alreadyFullScanned && !hasQueuedBlocks) {
+      void handleStartFullPageScan(true);
     }
 
     try {
       await warmUpAllVoices({
         voiceProfiles: voiceProfilesRef.current,
-        onProgress: (label, percent) => {
-          if (!ctrl.signal.aborted) {
-            setScanStatus(label);
-            setScanProgress(percent / 100);
+        onProgress: (label) => {
+          if (playbackStartSessionRef.current === startSession) {
+            setPlaybackStatus(label);
           }
         },
       });
       if (
         activePageRef.current?.id !== page.id ||
-        ctrl.signal.aborted ||
+        playbackStartSessionRef.current !== startSession ||
         !liveReadingRef.current
       ) {
         return;
       }
       resetReadMemoryFromViewport(page.id);
       setIsPreparingReading(false);
+      // Resume paused video recording or start armed recording right as voice playback begins
+      if (liveRecorderRef.current?.isPaused) {
+        liveRecorderRef.current.resume();
+        setIsRecordingPaused(false);
+      } else if (!liveRecorderRef.current && isRecordingArmedRef.current) {
+        startLiveRecordingNow();
+      }
+      bgmPlayer.playOrResume();
+      setPlaybackStatus('Активно: ждёт реплику в зоне чтения');
       kickLiveReadingLoop();
     } catch (err) {
+      if (playbackStartSessionRef.current !== startSession) return;
       setLiveReadingActive(false);
       liveReadingRef.current = false;
+      setPlaybackStatus('');
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         setTtsError(err instanceof Error ? err.message : 'Не удалось запустить озвучку.');
       }
     } finally {
-      setIsPreparingReading(false);
+      if (playbackStartSessionRef.current === startSession) {
+        setIsPreparingReading(false);
+      }
     }
   };
 
-  // Auto-scroll loop
+  // Auto-scroll loop (activates only while both Автоскролл с паузой AND Начать озвучку are active)
   useEffect(() => {
-    if (!autoScrollActive) return;
+    if (!autoScrollActive || !liveReadingActive) return;
     let rafId = 0;
     let lastTs = performance.now();
     let carry = 0;
@@ -1293,13 +1441,40 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
         if (vp.scrollTop < maxScroll - 1.5) {
           bottomReachedAt = null;
-          const speed = SCROLL_SPEED_PX_PER_SEC.medium;
-          carry += speed * dt;
-          const px = Math.floor(carry);
-          if (px >= 1) {
-            vp.scrollTop = Math.min(maxScroll, vp.scrollTop + px);
-            carry -= px;
-            liveWakeupRef.current?.();
+          const baseSpeed = Math.max(10, Math.min(180, settingsRef.current.autoScrollSpeed || 48));
+          const pausePct = Math.max(0, Math.min(100, settingsRef.current.autoScrollPausePct ?? 80));
+          let speed = baseSpeed;
+          if (isSpeakingNowRef.current) {
+            if (pausePct >= 100) {
+              speed = 0;
+            } else {
+              speed = baseSpeed * (1 - pausePct / 100);
+              // Smart long-block hold: keep long blocks (e.g. 50s-70s comments) on screen while still reading
+              const liveBlock = activeLiveBlockRef.current;
+              if (pausePct >= 80 && liveBlock?.bbox) {
+                const { visY0, visY1 } = getVisibleCanvasYRange();
+                const visH = Math.max(140, visY1 - visY0);
+                const blockH = Math.max(1, liveBlock.bbox.y1 - liveBlock.bbox.y0);
+                const isTallBlock = blockH >= visH * 0.45;
+                const topThreshold = isTallBlock ? visY0 + visH * 0.24 : visY0 + visH * 0.14;
+                const topNearEdge = liveBlock.bbox.y0 <= topThreshold;
+                const bottomStillBelow = liveBlock.bbox.y1 >= visY0 + visH * 0.18;
+                if (topNearEdge && bottomStillBelow) {
+                  speed = 0;
+                }
+              }
+            }
+          }
+          if (speed > 0.05) {
+            carry += speed * dt;
+            const px = Math.floor(carry);
+            if (px >= 1) {
+              vp.scrollTop = Math.min(maxScroll, vp.scrollTop + px);
+              carry -= px;
+              liveWakeupRef.current?.();
+            }
+          } else {
+            carry = 0;
           }
         } else {
           const series = activeSeriesRef.current;
@@ -1322,14 +1497,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         }
       }
 
-      if (autoScrollRef.current) {
+      if (autoScrollRef.current && liveReadingRef.current) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [autoScrollActive, onChangePage]);
+  }, [autoScrollActive, liveReadingActive, onChangePage, getVisibleCanvasYRange]);
 
   const handleToggleAutoScroll = () => {
     if (!autoScrollActive) {
@@ -1343,29 +1518,104 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     }
   };
 
+  const startLiveRecordingNow = (): boolean => {
+    try {
+      setTtsError(null);
+      const vpEl = viewportRef.current;
+      const recorder = new LiveSessionRecorder(
+        {
+          quality: settingsRef.current.videoQuality,
+          fps: settingsRef.current.videoFps,
+          bitrateMbps: settingsRef.current.videoBitrateMbps,
+          viewportWidth: vpEl?.clientWidth ?? 1280,
+          viewportHeight: vpEl?.clientHeight ?? 720,
+        },
+        () => {
+          const tileSet = tileSetRef.current;
+          const vp = viewportRef.current;
+          const wrapEl = canvasWrapperRef.current;
+          const series = activeSeriesRef.current;
+          if (!tileSet) return null;
+
+          let visibleNorm = { x: 0, y: 0, w: 1, h: 1 };
+          if (vp && wrapEl && wrapEl.clientWidth > 0 && wrapEl.clientHeight > 0) {
+            const vpRect = vp.getBoundingClientRect();
+            const wrapRect = wrapEl.getBoundingClientRect();
+            const nx = Math.max(0, (vpRect.left - wrapRect.left) / wrapRect.width);
+            const ny = Math.max(0, (vpRect.top - wrapRect.top) / wrapRect.height);
+            const nw = Math.min(1 - nx, vpRect.width / wrapRect.width);
+            const nh = Math.min(1 - ny, vpRect.height / wrapRect.height);
+            if (nw > 0.02 && nh > 0.02) {
+              visibleNorm = { x: nx, y: ny, w: nw, h: nh };
+            }
+          }
+
+          const curIdx = safePageIdxRef.current + 1;
+          const total = series?.pages.length ?? 1;
+          return {
+            tileSet,
+            visibleNorm,
+            pageLabel: `${series?.title || 'Манга'} · Стр. ${curIdx}/${total}`,
+            activeBlock: activeLiveBlockRef.current,
+            // Recorded videos stay strictly clean: never burn subtitles or bubble highlights
+            highlightBubble: false,
+            burnSubtitles: false,
+          };
+        }
+      );
+
+      recorder.start();
+      liveRecorderRef.current = recorder;
+      setIsRecordingArmed(false);
+      isRecordingArmedRef.current = false;
+      setIsRecordingSession(true);
+      setIsRecordingPaused(false);
+      const dims = resolveVideoDimensions(
+        settingsRef.current.videoQuality,
+        vpEl?.clientWidth ?? 1280,
+        vpEl?.clientHeight ?? 720
+      );
+      setScanStatus(`Запись видео ${dims.width}×${dims.height} (${settingsRef.current.videoFps} fps)`);
+      return true;
+    } catch (err) {
+      setIsRecordingArmed(false);
+      isRecordingArmedRef.current = false;
+      setTtsError(
+        err instanceof Error ? err.message : 'Не удалось запустить запись экрана.'
+      );
+      return false;
+    }
+  };
+
   const handleToggleLiveSessionRecording = async () => {
     if (isRecordingSession && liveRecorderRef.current) {
       const rec = liveRecorderRef.current;
       liveRecorderRef.current = null;
       setIsRecordingSession(false);
-      setScanStatus('Сохранение видеозаписи...');
+      setIsRecordingPaused(false);
+      setIsRecordingArmed(false);
+      isRecordingArmedRef.current = false;
+      setScanStatus('Оптимизация и сохранение MP4...');
 
       try {
         const res = await rec.stop();
+        const mp4Blob = await convertRecordingToMp4(res.blob);
+        const finalMime = mp4Blob.type || (res.mimeType.includes('mp4') ? 'video/mp4' : 'video/webm');
+        const extLabel = finalMime.includes('mp4') ? 'MP4' : 'WEBM';
         const title = `${activeSeries?.title || 'Манга'} · Запись (${res.durationSec} с)`;
         await onSaveMediaItem({
           id: `live-video-${Date.now()}`,
           kind: 'video',
           title,
           createdAt: Date.now(),
-          sizeBytes: res.blob.size,
+          sizeBytes: mp4Blob.size,
           durationSec: res.durationSec,
           transcriptText: res.transcriptText,
-          mimeType: 'video/webm',
-          blob: res.blob,
+          mimeType: finalMime,
+          blob: mp4Blob,
           thumbnailDataUrl: res.thumbnailDataUrl,
         });
-        setScanStatus(`Видеозапись (${res.durationSec} с) сохранена в «Сохранённые»`);
+        setScanStatus(`${extLabel} (${res.durationSec} с, ${(mp4Blob.size / (1024 * 1024)).toFixed(1)} МБ) сохранён в «Сохранённые»`);
       } catch (err) {
         setTtsError(
           err instanceof Error ? err.message : 'Не удалось сохранить видеозапись.'
@@ -1374,64 +1624,24 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       return;
     }
 
-    try {
-      setTtsError(null);
-      const recorder = new LiveSessionRecorder(settingsRef.current.videoQuality, () => {
-        const tileSet = tileSetRef.current;
-        const vp = viewportRef.current;
-        const wrapEl = canvasWrapperRef.current;
-        const series = activeSeriesRef.current;
-        if (!tileSet) return null;
-
-        let visibleNorm = { x: 0, y: 0, w: 1, h: 1 };
-        if (vp && wrapEl && wrapEl.clientWidth > 0 && wrapEl.clientHeight > 0) {
-          const vpRect = vp.getBoundingClientRect();
-          const wrapRect = wrapEl.getBoundingClientRect();
-          const nx = Math.max(0, (vpRect.left - wrapRect.left) / wrapRect.width);
-          const ny = Math.max(0, (vpRect.top - wrapRect.top) / wrapRect.height);
-          const nw = Math.min(1 - nx, vpRect.width / wrapRect.width);
-          const nh = Math.min(1 - ny, vpRect.height / wrapRect.height);
-          if (nw > 0.02 && nh > 0.02) {
-            visibleNorm = { x: nx, y: ny, w: nw, h: nh };
-          }
-        }
-
-        const curIdx = safePageIdxRef.current + 1;
-        const total = series?.pages.length ?? 1;
-        return {
-          tileSet,
-          visibleNorm,
-          pageLabel: `${series?.title || 'Манга'} · Стр. ${curIdx}/${total}`,
-          activeBlock: activeLiveBlockRef.current,
-          highlightBubble: settingsRef.current.highlightCurrentLine,
-          burnSubtitles: settingsRef.current.showSubtitles,
-        };
-      });
-
-      recorder.start();
-      liveRecorderRef.current = recorder;
-      setIsRecordingSession(true);
-      setScanStatus('Идёт запись экрана и звука чтения');
-    } catch (err) {
-      setTtsError(
-        err instanceof Error ? err.message : 'Не удалось запустить запись экрана.'
-      );
-    }
-  };
-
-  const handleSpeakSingleBlock = (block: OcrGroupedBlock) => {
-    if (settings.readingMode === 'read_only') {
-      setSelectedBlockId(block.id);
-      if (block.bbox && viewportRef.current && canvasWrapperRef.current && tileSetRef.current) {
-        const scaleY = canvasWrapperRef.current.clientHeight / Math.max(1, tileSetRef.current.totalHeight);
-        viewportRef.current.scrollTo({
-          top: Math.max(0, block.bbox.y0 * scaleY - 120),
-          behavior: 'smooth',
-        });
-      }
+    if (isRecordingArmedRef.current) {
+      setIsRecordingArmed(false);
+      isRecordingArmedRef.current = false;
+      setScanStatus('Запись отменена');
       return;
     }
 
+    if (liveReadingRef.current) {
+      startLiveRecordingNow();
+      return;
+    }
+
+    setIsRecordingArmed(true);
+    isRecordingArmedRef.current = true;
+    setScanStatus('Запись готова — нажмите «Начать озвучку»');
+  };
+
+  const handleSpeakSingleBlock = (block: OcrGroupedBlock) => {
     setLiveReadingActive(false);
     liveReadingRef.current = false;
     setTtsError(null);
@@ -1506,6 +1716,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         ocrCacheRef.current.set(cacheKey, nextResult);
         if (fullPageOcrRef.current?.pageId === activePage.id) {
           fullPageOcrRef.current = { ...fullPageOcrRef.current, result: nextResult };
+          persistedFullPageOcr = fullPageOcrRef.current;
         }
       }
       return nextResult;
@@ -1525,6 +1736,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setReadMemoryCount(0);
     setOcrResult((prev) => (prev ? { ...prev, lines: [], groupedBlocks: [] } : null));
     fullPageOcrRef.current = null;
+    persistedFullPageOcr = null;
     if (activePage) {
       const cacheKey = `${activePage.id}:${ocrLang}:${contrastPreview}`;
       ocrCacheRef.current.delete(cacheKey);
@@ -1671,28 +1883,34 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         voiceProfiles,
         expressiveMode: settings.expressiveMode,
         videoQuality: settings.videoQuality,
-        burnSubtitles: settings.showSubtitles,
-        highlightBubble: settings.highlightCurrentLine,
+        // Clean video export without burned subtitles or bubble highlights
+        burnSubtitles: false,
+        highlightBubble: false,
         signal: ctrl.signal,
         onStatus: (label, pct) => setExportProgress({ label, pct }),
         onDownloadProgress: (info) => setDownloadProgress(info),
       });
+
+      setScanStatus('Оптимизация экспорта MP4...');
+      const mp4Blob = await convertRecordingToMp4(res.blob);
+      const finalMime = mp4Blob.type || (res.blob.type.includes('mp4') ? 'video/mp4' : 'video/webm');
+      const extLabel = finalMime.includes('mp4') ? 'MP4' : 'WEBM';
 
       await onSaveMediaItem({
         id: `video-${Date.now()}`,
         kind: 'video',
         title: `${activeSeries.title} · ${activePage.title}`,
         createdAt: Date.now(),
-        sizeBytes: res.blob.size,
+        sizeBytes: mp4Blob.size,
         durationSec: res.durationSec,
         blocksCount: ocrResult.groupedBlocks.length,
         transcriptText: res.transcriptText,
-        mimeType: 'video/webm',
-        blob: res.blob,
+        mimeType: finalMime,
+        blob: mp4Blob,
         thumbnailDataUrl: res.thumbnailDataUrl,
       });
 
-      setScanStatus(`WEBM (${res.durationSec} с) сохранён в «Сохранённые»`);
+      setScanStatus(`${extLabel} (${res.durationSec} с) сохранён в «Сохранённые»`);
     } catch (err: unknown) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         setTtsError(err instanceof Error ? err.message : 'Ошибка экспорта видео.');
@@ -1730,58 +1948,131 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   // LEFT SIDEBAR CONTROLS (portaled into App left sidebar)
   const leftControls = (
     <div className="space-y-3">
-      {/* Режим чтения */}
+      {/* Запись видео */}
       <div className="space-y-2">
         <div className="flex items-center gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-2.5 py-1.5 text-xs font-semibold text-white">
-          <BookOpen className="h-3.5 w-3.5 text-[#3B82F6]" />
-          <span>Режим чтения</span>
-        </div>
-
-        <div className="space-y-1.5 px-1">
-          <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#E2E8F0]">
-            <input
-              type="radio"
-              name="readingMode"
-              checked={settings.readingMode === 'read_and_voice'}
-              onChange={() =>
-                onUpdateSettings({ ...settings, readingMode: 'read_and_voice' })
-              }
-              className="h-3.5 w-3.5 accent-[#2563EB]"
-            />
-            <span>Чтение + Озвучка</span>
-          </label>
-          <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#94A3B8]">
-            <input
-              type="radio"
-              name="readingMode"
-              checked={settings.readingMode === 'read_only'}
-              onChange={() => {
-                handleStopReading();
-                onUpdateSettings({ ...settings, readingMode: 'read_only' });
-              }}
-              className="h-3.5 w-3.5 accent-[#2563EB]"
-            />
-            <span>Только чтение</span>
-          </label>
-        </div>
-      </div>
-
-      {/* OCR и обработка */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-2.5 py-1.5 text-xs font-semibold text-white">
-          <ScanText className="h-3.5 w-3.5 text-[#3B82F6]" />
-          <span>OCR и обработка</span>
+          <Video className="h-3.5 w-3.5 text-[#3B82F6]" />
+          <span>Запись видео</span>
         </div>
 
         <button
           type="button"
-          disabled={!activePage || isScanning}
-          onClick={() => void handleRecognizePageOcr(false)}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs font-medium text-[#E2E8F0] whitespace-nowrap transition-colors hover:border-[#3B82F6]/60 hover:bg-[#1E293B] disabled:opacity-50"
+          disabled={!activePage}
+          onClick={() => void handleToggleLiveSessionRecording()}
+          className={`flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
+            isRecordingSession
+              ? 'border-[#EF4444] bg-[#EF4444] text-white hover:bg-[#DC2626]'
+              : isRecordingArmed
+                ? 'border-[#F59E0B] bg-[#F59E0B]/20 text-[#FCD34D] hover:bg-[#F59E0B]/30'
+                : 'border-[#243044] bg-[#161E2E] text-[#E2E8F0] hover:border-[#3B82F6]/60 hover:bg-[#1E293B]'
+          }`}
         >
-          <ScanText className="h-3.5 w-3.5 text-[#94A3B8]" />
-          <span>{isScanning ? 'Распознаю текст...' : 'Распознать текст (OCR)'}</span>
+          {isRecordingSession ? (
+            <>
+              <CircleDot className="h-3.5 w-3.5" />
+              <span className="font-mono-tabular">
+                {isRecordingPaused
+                  ? `Пауза (${formatDurationClock(recordingSec)})`
+                  : `Стоп запись (${formatDurationClock(recordingSec)})`}
+              </span>
+            </>
+          ) : isRecordingArmed ? (
+            <>
+              <CircleDot className="h-3.5 w-3.5 text-[#FBBF24]" />
+              <span>Ожидает озвучку...</span>
+            </>
+          ) : (
+            <>
+              <Film className="h-3.5 w-3.5 text-[#60A5FA]" />
+              <span>Запись видео (MP4)</span>
+            </>
+          )}
         </button>
+
+        <div className="flex items-center justify-between px-1 font-mono-tabular text-[10px] text-[#94A3B8]">
+          <span>{VIDEO_PRESET_LABELS[settings.videoQuality]}</span>
+          <span>{settings.videoFps} fps · {settings.videoBitrateMbps} Мбит/с</span>
+        </div>
+
+        {/* Фоновая музыка (до 5 треков по кругу, входит в запись видео) */}
+        <div className="space-y-1.5 rounded-lg border border-[#243044] bg-[#131A26] p-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E2E8F0]">
+              <Music className="h-3 w-3 text-[#60A5FA]" />
+              <span>Музыка ({bgmTracks.length}/5)</span>
+            </div>
+            <button
+              type="button"
+              disabled={bgmTracks.length >= 5}
+              onClick={() => bgmInputRef.current?.click()}
+              className="flex items-center gap-1 rounded border border-[#243044] bg-[#161E2E] px-1.5 py-0.5 text-[10px] font-medium text-[#CBD5E1] transition-colors hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-40"
+            >
+              <Plus className="h-2.5 w-2.5" />
+              <span>Добавить</span>
+            </button>
+            <input
+              ref={bgmInputRef}
+              type="file"
+              accept="audio/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  bgmPlayer.addFiles(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+            />
+          </div>
+
+          {bgmTracks.length > 0 && (
+            <div className="space-y-1 max-h-24 overflow-y-auto pr-0.5">
+              {bgmTracks.map((tr, idx) => (
+                <div
+                  key={tr.id}
+                  className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10.5px] ${
+                    idx === bgmActiveIdx && liveReadingActive
+                      ? 'bg-[#2563EB]/20 text-[#93C5FD]'
+                      : 'bg-[#0F1520] text-[#CBD5E1]'
+                  }`}
+                >
+                  <span className="truncate flex-1" title={tr.name}>
+                    {idx + 1}. {tr.name}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Удалить трек ${tr.name}`}
+                    onClick={() => bgmPlayer.removeTrack(tr.id)}
+                    className="shrink-0 text-[#64748B] hover:text-[#F87171]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 pt-0.5">
+            <Volume2 className="h-3 w-3 shrink-0 text-[#64748B]" />
+            <input
+              type="range"
+              aria-label="Громкость фоновой музыки"
+              min="0"
+              max="100"
+              step="1"
+              value={bgmVolumePct}
+              onChange={(e) => {
+                const v = parseInt(e.target.value, 10);
+                setBgmVolumePct(v);
+                bgmPlayer.setVolume(v / 100);
+              }}
+              className="min-w-0 flex-1 accent-[#2563EB]"
+            />
+            <span className="font-mono-tabular w-8 shrink-0 text-right text-[10px] font-semibold text-white">
+              {bgmVolumePct}%
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Голос озвучки */}
@@ -1838,23 +2129,27 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* ИИ разговорника + Пауза / Стоп */}
+      {/* Сканирование всей страницы (ИИ) + Пауза озвучки / Стоп */}
       <div className="space-y-2 pt-1">
         <button
           type="button"
-          disabled={!activePage || isPreparingReading}
-          onClick={() => void handleStartAiDialogue()}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+          disabled={!activePage}
+          onClick={handleToggleFullPageScan}
+          className={`flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors disabled:opacity-50 ${
+            isScanning
+              ? 'bg-[#EF4444] hover:bg-[#DC2626]'
+              : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+          }`}
         >
-          {liveReadingActive ? (
+          {isScanning ? (
             <>
-              <Pause className="h-3.5 w-3.5 fill-current" />
-              <span>Пауза озвучки</span>
+              <Square className="h-3.5 w-3.5 fill-current" />
+              <span>Остановить скан</span>
             </>
           ) : (
             <>
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>{isPreparingReading ? 'Подготовка...' : 'ИИ разговорника'}</span>
+              <ScanText className="h-3.5 w-3.5" />
+              <span>Сканировать страницу (ИИ)</span>
             </>
           )}
         </button>
@@ -1866,10 +2161,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               !liveReadingActive &&
               speakingBlockId === null &&
               !isPreparingReading &&
-              !isScanning &&
               synthesizingBlockId === null
             }
-            onClick={handlePauseReading}
+            onClick={handlePausePlaybackOnly}
             className="flex items-center justify-center gap-1.5 rounded-lg border border-[#243044] bg-[#161E2E] px-2.5 py-1.5 text-xs font-medium text-[#E2E8F0] whitespace-nowrap transition-colors hover:bg-[#1E293B] disabled:opacity-45"
           >
             <Pause className="h-3 w-3" />
@@ -1885,9 +2179,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </button>
         </div>
 
-        {(isScanning || isPreparingReading || liveReadingActive || downloadProgress || exportProgress) && (
+        {(isScanning || exportProgress || scanProgress === 1) && (
           <div className="space-y-1 pt-1">
-            {(isScanning || isPreparingReading || downloadProgress || exportProgress) && (
+            {(isScanning || exportProgress) && (
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1E293B]">
                 <div
                   className="h-full bg-[#2563EB] transition-all duration-150"
@@ -1895,20 +2189,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     width: `${
                       exportProgress
                         ? exportProgress.pct
-                        : downloadProgress
-                          ? downloadProgress.percent
-                          : Math.round(scanProgress * 100)
+                        : Math.round(scanProgress * 100)
                     }%`,
                   }}
                 />
               </div>
             )}
             <div className="truncate font-mono-tabular text-[10px] text-[#94A3B8]">
-              {exportProgress
-                ? exportProgress.label
-                : downloadProgress
-                  ? `Модель ${downloadProgress.voiceId}: ${downloadProgress.percent}%`
-                  : scanStatus}
+              {exportProgress ? exportProgress.label : scanStatus}
             </div>
           </div>
         )}
@@ -1924,10 +2212,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
   // RIGHT SIDEBAR CONTROLS (Параметры диалогов + Озвучивание + Очистить очередь)
   const rightSidebarControls = (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       {/* Card 1: Параметры диалогов */}
-      <div className="rounded-xl border border-[#243044] bg-[#161E2E] p-3.5">
-        <div className="flex items-center gap-2 border-b border-[#243044] pb-2.5 text-xs font-semibold text-white">
+      <div className="shrink-0 rounded-xl border border-[#243044] bg-[#161E2E] p-2.5">
+        <div className="flex items-center gap-2 border-b border-[#243044] pb-1.5 text-xs font-semibold text-white">
           <SlidersHorizontal className="h-3.5 w-3.5 text-[#3B82F6]" />
           <span>Параметры диалогов</span>
         </div>
@@ -1935,14 +2223,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         <button
           type="button"
           disabled={!activePage || isPreparingReading}
-          onClick={() => {
-            if (liveReadingActive) {
-              handlePauseReading();
-            } else {
-              void handleStartAiDialogue();
-            }
-          }}
-          className={`mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors disabled:opacity-50 ${
+          onClick={() => void handleToggleVoicePlayback()}
+          className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors disabled:opacity-50 ${
             liveReadingActive
               ? 'bg-[#EF4444] hover:bg-[#DC2626]'
               : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
@@ -1950,8 +2232,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         >
           {liveReadingActive ? (
             <>
-              <Square className="h-3.5 w-3.5 fill-current" />
-              <span>Остановить озвучку</span>
+              <Pause className="h-3.5 w-3.5 fill-current" />
+              <span>Пауза озвучки</span>
             </>
           ) : (
             <>
@@ -1961,7 +2243,15 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           )}
         </button>
 
-        <div className="mt-3 space-y-2.5 text-xs text-[#E2E8F0]">
+        {(liveReadingActive || isPreparingReading || downloadProgress || playbackStatus) && (
+          <div className="mt-1 truncate font-mono-tabular text-[10px] text-[#94A3B8]">
+            {downloadProgress
+              ? `Модель ${downloadProgress.voiceId}: ${downloadProgress.percent}%`
+              : playbackStatus}
+          </div>
+        )}
+
+        <div className="mt-2 space-y-1.5 text-xs text-[#E2E8F0]">
           <label className="flex cursor-pointer items-center gap-2.5">
             <input
               type="checkbox"
@@ -2001,7 +2291,79 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             <span>Подсвечивать текущую реплику</span>
           </label>
 
-          <div className="pt-1">
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <input
+              type="checkbox"
+              checked={autoScrollActive}
+              onChange={(e) => {
+                const next = e.target.checked;
+                if (next && zoomMode === 'fit') {
+                  setZoomMode('zoom');
+                  setZoomPercent(100);
+                }
+                setAutoScrollActive(next);
+              }}
+              className="h-4 w-4 rounded accent-[#2563EB]"
+            />
+            <span>Автоскролл с паузой</span>
+          </label>
+
+          <div className="pt-0.5">
+            <div className="text-[11px] text-[#94A3B8]">Скорость автоскролла:</div>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="range"
+                aria-label="Скорость автоскролла"
+                min="10"
+                max="180"
+                step="2"
+                value={settings.autoScrollSpeed}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    autoScrollSpeed: parseInt(e.target.value, 10),
+                  })
+                }
+                className="min-w-0 flex-1 accent-[#2563EB]"
+              />
+              <span className="font-mono-tabular shrink-0 whitespace-nowrap text-right text-xs font-semibold text-white">
+                {settings.autoScrollSpeed} px/с
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-0.5">
+            <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+              <span>Пауза / замедление:</span>
+              <span className="font-mono-tabular text-[10px] text-[#64748B] whitespace-nowrap">
+                {settings.autoScrollPausePct >= 100
+                  ? 'стоп'
+                  : `→ ${(settings.autoScrollSpeed * (1 - settings.autoScrollPausePct / 100)).toFixed(1)} px/с`}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="range"
+                aria-label="Пауза или замедление автоскролла во время речи"
+                min="0"
+                max="100"
+                step="1"
+                value={settings.autoScrollPausePct}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    autoScrollPausePct: parseInt(e.target.value, 10),
+                  })
+                }
+                className="min-w-0 flex-1 accent-[#2563EB]"
+              />
+              <span className="font-mono-tabular shrink-0 whitespace-nowrap text-right text-xs font-semibold text-white">
+                {settings.autoScrollPausePct}%
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-0.5">
             <div className="text-[11px] text-[#94A3B8]">Размер шрифта:</div>
             <div className="mt-1 flex items-center gap-2.5">
               <input
@@ -2047,8 +2409,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       </div>
 
       {/* Card 2: Озвучивание Queue */}
-      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-[#243044] bg-[#161E2E] p-3.5">
-        <div className="flex items-center justify-between gap-2 border-b border-[#243044] pb-2.5">
+      <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden rounded-xl border border-[#243044] bg-[#161E2E] p-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#243044] pb-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-white">
             <Volume2 className="h-4 w-4 text-[#3B82F6]" />
             <span>Озвучивание</span>
@@ -2081,12 +2443,12 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="mt-2.5 min-h-[160px] flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+        <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
           {!ocrResult || ocrResult.groupedBlocks.length === 0 ? (
-            <div className="flex h-full min-h-[140px] flex-col items-center justify-center rounded-lg border border-dashed border-[#243044] p-4 text-center text-xs text-[#94A3B8]">
+            <div className="flex h-full min-h-[76px] flex-col items-center justify-center rounded-lg border border-dashed border-[#243044] p-3 text-center text-xs text-[#94A3B8]">
               <p>Очередь озвучивания пуста.</p>
               <p className="mt-1 text-[11px] text-[#64748B]">
-                Нажмите «Распознать текст (OCR)» или «ИИ разговорника» слева.
+                Нажмите «Сканировать страницу (ИИ)» слева.
               </p>
             </div>
           ) : (
@@ -2354,6 +2716,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
               {/* Active Bubble / Line Highlight Overlay */}
               {settings.highlightCurrentLine &&
+                liveReadingActive &&
                 ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
@@ -2457,17 +2820,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Highlighted Middle-Screen Reading Trigger Band (visible when ИИ разговорника is ON) */}
-        {liveReadingActive && (
-          <div className="pointer-events-none absolute inset-x-10 top-[14%] z-10 h-[54%] rounded-lg border-y-2 border-dashed border-[#2563EB]/65 bg-[#2563EB]/[0.05] shadow-[inset_0_0_24px_rgba(37,99,235,0.08)]">
-            <div className="absolute right-2.5 top-2 rounded-md border border-[#2563EB]/60 bg-[#0B0F17]/90 px-2 py-0.5 text-[10px] font-medium text-[#93C5FD] backdrop-blur-xs">
-              Срединная зона чтения
-            </div>
-          </div>
-        )}
-
         {/* Live Subtitle Bar Overlay */}
-        {settings.showSubtitles && activeSubtitleBlock && (
+        {settings.showSubtitles && liveReadingActive && activeSubtitleBlock && (
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 w-[min(90%,620px)] -translate-x-1/2 rounded-xl border border-[#243044] bg-[#0B0F17]/90 px-4 py-2.5 text-center shadow-2xl backdrop-blur-xs">
             <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#60A5FA]">
               {activeSubtitleBlock.gender === 'female'
@@ -2519,18 +2873,18 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         )}
       </div>
 
-      {/* Bottom Pagination & Zoom Toolbar (matches reference screenshot) */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 overflow-x-auto border-t border-[#1E293B] bg-[#111722] px-2.5 lg:px-4">
+      {/* Bottom Pagination & Zoom Toolbar */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-t border-[#1E293B] bg-[#111722] px-1.5 sm:px-2">
         {/* Left Compact Studio Utilities */}
-        <div className="hidden shrink-0 items-center gap-1 sm:flex">
+        <div className="flex min-w-0 shrink items-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={onOpenLibraryModal}
             title="Выбрать или добавить главу"
-            className="flex shrink-0 items-center gap-1 rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1 text-[11px] font-medium text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-[#243044] bg-[#161E2E] p-1 text-[11px] font-medium text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white 2xl:px-2"
           >
-            <Library className="h-3 w-3 shrink-0 text-[#3B82F6]" />
-            <span className="hidden max-w-[110px] truncate xl:inline">{activeSeries.title}</span>
+            <Library className="h-3.5 w-3.5 shrink-0 text-[#3B82F6]" />
+            <span className="hidden max-w-[100px] truncate 2xl:inline">{activeSeries.title}</span>
           </button>
 
           <button
@@ -2540,7 +2894,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               setMagnifierPos(null);
             }}
             title="Лупа"
-            className={`rounded-md border p-1.5 transition-colors ${
+            className={`shrink-0 rounded-md border p-1 transition-colors ${
               magnifierActive
                 ? 'border-[#2563EB] bg-[#2563EB] text-white'
                 : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
@@ -2553,7 +2907,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             type="button"
             onClick={() => setSnippingActive((v) => !v)}
             title="Вырезать фрагмент в «Сохранённые»"
-            className={`rounded-md border p-1.5 transition-colors ${
+            className={`shrink-0 rounded-md border p-1 transition-colors ${
               snippingActive
                 ? 'border-[#2563EB] bg-[#2563EB] text-white'
                 : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
@@ -2566,7 +2920,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             type="button"
             onClick={() => void handleSaveSnapshot()}
             title="Снимок страницы PNG"
-            className="rounded-md border border-[#243044] bg-[#161E2E] p-1.5 text-[#94A3B8] hover:text-white"
+            className="shrink-0 rounded-md border border-[#243044] bg-[#161E2E] p-1 text-[#94A3B8] hover:text-white"
           >
             <Camera className="h-3.5 w-3.5" />
           </button>
@@ -2574,8 +2928,12 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           <button
             type="button"
             onClick={handleToggleAutoScroll}
-            title="Автопрокрутка"
-            className={`rounded-md border p-1.5 transition-colors ${
+            title={
+              autoScrollActive && !liveReadingActive
+                ? 'Автоскролл включён — запустится при нажатии «Начать озвучку»'
+                : 'Автопрокрутка с паузой'
+            }
+            className={`shrink-0 rounded-md border p-1 transition-colors ${
               autoScrollActive
                 ? 'border-[#2563EB] bg-[#2563EB] text-white'
                 : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
@@ -2590,18 +2948,30 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             title={
               isRecordingSession
                 ? `Остановить запись (${formatDurationClock(recordingSec)})`
-                : 'Запись видео + звук'
+                : isRecordingArmed
+                  ? 'Ожидает запуск озвучки (нажмите для отмены)'
+                  : 'Запись видео + звук'
             }
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-md border p-1 text-[11px] font-medium transition-colors ${
               isRecordingSession
-                ? 'border-[#EF4444] bg-[#EF4444] text-white'
-                : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
+                ? 'border-[#EF4444] bg-[#EF4444] px-1.5 text-white'
+                : isRecordingArmed
+                  ? 'border-[#F59E0B] bg-[#F59E0B]/20 px-1.5 text-[#FCD34D]'
+                  : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
             }`}
           >
             {isRecordingSession ? (
               <>
                 <CircleDot className="h-3 w-3" />
-                <span className="font-mono-tabular">{formatDurationClock(recordingSec)}</span>
+                <span className="font-mono-tabular">
+                  {isRecordingPaused ? 'Пауза ' : ''}
+                  {formatDurationClock(recordingSec)}
+                </span>
+              </>
+            ) : isRecordingArmed ? (
+              <>
+                <CircleDot className="h-3 w-3 text-[#FBBF24]" />
+                <span>Ждёт</span>
               </>
             ) : (
               <Film className="h-3.5 w-3.5" />
@@ -2610,18 +2980,18 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         </div>
 
         {/* Center Pagination: <  1 / N  > */}
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap lg:gap-3">
+        <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap sm:gap-1">
           <button
             type="button"
             disabled={safePageIdx <= 0}
             onClick={() => onChangePage(safePageIdx - 1)}
             aria-label="Предыдущая страница"
-            className="shrink-0 rounded p-1 text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white disabled:opacity-30"
+            className="shrink-0 rounded p-0.5 text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white disabled:opacity-30"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-3.5 w-3.5" />
           </button>
 
-          <span className="font-mono-tabular whitespace-nowrap text-xs font-semibold text-white">
+          <span className="font-mono-tabular whitespace-nowrap text-[11px] font-semibold text-white">
             {safePageIdx + 1} / {activeSeries.pages.length}
           </span>
 
@@ -2630,22 +3000,22 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             disabled={safePageIdx >= activeSeries.pages.length - 1}
             onClick={() => onChangePage(safePageIdx + 1)}
             aria-label="Следующая страница"
-            className="shrink-0 rounded p-1 text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white disabled:opacity-30"
+            className="shrink-0 rounded p-0.5 text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white disabled:opacity-30"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {/* Right Zoom + Fullscreen Controls */}
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <div className="flex items-center gap-1 rounded-lg border border-[#243044] bg-[#161E2E] px-2 py-1">
+        <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+          <div className="flex items-center gap-0.5 rounded-md border border-[#243044] bg-[#161E2E] px-1 py-0.5">
             <button
               type="button"
               onClick={() => stepZoom(-25)}
               aria-label="Уменьшить масштаб"
               className="rounded p-0.5 text-[#CBD5E1] hover:text-white"
             >
-              <ZoomOut className="h-3.5 w-3.5" />
+              <ZoomOut className="h-3 w-3" />
             </button>
 
             <button
@@ -2659,7 +3029,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 }
               }}
               title="Переключить по экрану / 100%"
-              className="font-mono-tabular px-1.5 text-xs font-semibold text-white"
+              className="font-mono-tabular px-1 text-[11px] font-semibold text-white"
             >
               {zoomMode === 'fit' ? 'Авто' : `${zoomPercent}%`}
             </button>
@@ -2670,7 +3040,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               aria-label="Увеличить масштаб"
               className="rounded p-0.5 text-[#CBD5E1] hover:text-white"
             >
-              <ZoomIn className="h-3.5 w-3.5" />
+              <ZoomIn className="h-3 w-3" />
             </button>
           </div>
 
@@ -2678,7 +3048,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             type="button"
             onClick={() => void handleToggleFullscreen()}
             aria-label={isFullscreen ? 'Выйти из полного экрана' : 'Полноэкранный режим'}
-            className="rounded-lg border border-[#243044] bg-[#161E2E] p-1.5 text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white"
+            className="shrink-0 rounded-md border border-[#243044] bg-[#161E2E] p-1 text-[#CBD5E1] hover:bg-[#1E293B] hover:text-white"
           >
             {isFullscreen ? (
               <Minimize2 className="h-3.5 w-3.5" />

@@ -3,6 +3,7 @@ import {
   synthesizeOfflineSileroWav,
   type SileroProgressInfo,
   type SileroSpeakerId,
+  type SileroSynthesisPriority,
   warmUpSilero,
 } from './sileroOffline';
 import type { EmotionTone, SpeakerGender } from './voiceAi';
@@ -23,6 +24,24 @@ let liveRecordDest: MediaStreamAudioDestinationNode | null = null;
 let liveKeepAliveOsc: OscillatorNode | null = null;
 let liveKeepAliveGain: GainNode | null = null;
 let liveTapRefCount = 0;
+const liveTapListeners = new Set<(dest: MediaStreamAudioDestinationNode | null) => void>();
+
+export function getLiveRecordDestination(): MediaStreamAudioDestinationNode | null {
+  return liveRecordDest;
+}
+
+export function onLiveRecordTapChange(
+  cb: (dest: MediaStreamAudioDestinationNode | null) => void
+): () => void {
+  liveTapListeners.add(cb);
+  return () => {
+    liveTapListeners.delete(cb);
+  };
+}
+
+function notifyLiveTapListeners(dest: MediaStreamAudioDestinationNode | null): void {
+  liveTapListeners.forEach((cb) => cb(dest));
+}
 
 export function getAudioContext(): AudioContext {
   if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
@@ -30,6 +49,7 @@ export function getAudioContext(): AudioContext {
     liveRecordDest = null;
     liveKeepAliveOsc = null;
     liveKeepAliveGain = null;
+    notifyLiveTapListeners(null);
   }
   return sharedAudioCtx;
 }
@@ -51,6 +71,7 @@ export function acquireTtsAudioTap(): {
     liveKeepAliveOsc.connect(liveKeepAliveGain);
     liveKeepAliveGain.connect(liveRecordDest);
     liveKeepAliveOsc.start();
+    notifyLiveTapListeners(liveRecordDest);
   }
   liveTapRefCount += 1;
 
@@ -72,6 +93,7 @@ export function acquireTtsAudioTap(): {
         liveKeepAliveOsc = null;
         liveKeepAliveGain = null;
         liveRecordDest = null;
+        notifyLiveTapListeners(null);
       }
     },
   };
@@ -241,9 +263,7 @@ async function playWavBufferWithTimbre(params: {
 function prepareSpeechText(text: string): string {
   return text
     .replace(/(\p{L})-\s*\n\s*(?=\p{L})/gu, '$1')
-    .replace(/(?<!\p{L})(\p{Lu}{4,})(?!\p{L})/gu, (word) =>
-      word[0] + word.slice(1).toLowerCase()
-    )
+    .replace(/(?<!\p{L})(\p{Lu}{2,})(?!\p{L})/gu, (word) => word.toLowerCase())
     .split(/\s+/)
     .filter((token) => !/^[\p{P}\p{S}]+$/u.test(token))
     .join(' ')
@@ -271,6 +291,7 @@ export async function synthesizeBlockWav(params: {
   rate: number;
   profile: VoiceRoleProfile;
   expressiveMode?: boolean;
+  priority?: SileroSynthesisPriority;
   signal?: AbortSignal;
   onDownloadProgress?: (info: TtsProgressInfo) => void;
 }): Promise<{ route: ResolvedNeuralRoute; wavBuffer: ArrayBuffer }> {
@@ -282,6 +303,7 @@ export async function synthesizeBlockWav(params: {
     rate,
     profile,
     expressiveMode = true,
+    priority = 'high',
     signal,
     onDownloadProgress,
   } = params;
@@ -298,7 +320,7 @@ export async function synthesizeBlockWav(params: {
   const wavBuffer = await synthesizeOfflineSileroWav({
     speaker: route.speaker, text: speechText, emotion, expressiveMode, speed: normalizeSileroSpeed(rate, profile),
     pitchFactor: profile.pitch, expressiveness: profile.expressiveness, pauseMs: profile.pauseMs,
-    signal, onDownloadProgress,
+    priority, signal, onDownloadProgress,
   });
 
   return { route, wavBuffer };
@@ -364,7 +386,8 @@ export function speakBlocks(params: {
     voiceProfiles[gender] || DEFAULT_VOICE_PROFILES[gender];
 
   const synthesizeBlock = (
-    idx: number
+    idx: number,
+    priority: SileroSynthesisPriority = 'high'
   ): { route: ResolvedNeuralRoute; promise: Promise<ArrayBuffer> } | null => {
     const b = blocks[idx];
     const targetGender = resolveTargetGender(b.gender);
@@ -383,7 +406,7 @@ export function speakBlocks(params: {
       const task = synthesizeOfflineSileroWav({
         speaker: route.speaker, text: speechText, emotion: b.emotion || 'calm', expressiveMode,
         speed: normalizeSileroSpeed(rate, profile), pitchFactor: profile.pitch, expressiveness: profile.expressiveness,
-        pauseMs: profile.pauseMs, signal: controller.signal, onDownloadProgress: progressCb,
+        pauseMs: profile.pauseMs, priority, signal: controller.signal, onDownloadProgress: progressCb,
       });
 
       wavCacheMap.set(idx, task);
@@ -404,7 +427,7 @@ export function speakBlocks(params: {
     const block = blocks[idx];
     const targetGender = resolveTargetGender(block.gender);
     const profile = getBlockProfile(targetGender);
-    const synthEntry = synthesizeBlock(idx);
+    const synthEntry = synthesizeBlock(idx, 'high');
 
     if (!synthEntry) {
       onError?.(
@@ -423,7 +446,7 @@ export function speakBlocks(params: {
       onDownloadProgress?.(null);
       onSynthesizing?.(null);
 
-      // Prefetch the next block using the same loaded Silero model.
+      // Prefetch the next block at low priority using the same loaded Silero model.
       if (idx + 1 < blocks.length) {
         const nextBlock = blocks[idx + 1];
         const nextGender = resolveTargetGender(nextBlock.gender);
@@ -434,7 +457,7 @@ export function speakBlocks(params: {
           lang,
           nextProfile
         );
-        if (nextRoute) void synthesizeBlock(idx + 1)?.promise.catch(() => {});
+        if (nextRoute) void synthesizeBlock(idx + 1, 'low')?.promise.catch(() => {});
       }
 
       onBlockStart?.(block.id);
@@ -525,6 +548,7 @@ export async function speakSingleBlockAwaitable(params: {
       rate,
       profile,
       expressiveMode,
+      priority: 'high',
       signal: controller.signal,
       onDownloadProgress: (info) => {
         if (sessionId === activeSpeechSession) {
@@ -571,7 +595,8 @@ export function prefetchBlockWav(params: {
   rate: number;
   voiceProfiles?: VoiceProfilesMap;
   expressiveMode?: boolean;
-}): void {
+  signal?: AbortSignal;
+}): Promise<void> {
   const {
     block,
     lang,
@@ -579,6 +604,7 @@ export function prefetchBlockWav(params: {
     rate,
     voiceProfiles = DEFAULT_VOICE_PROFILES,
     expressiveMode = true,
+    signal,
   } = params;
   const targetGender: SpeakerGender =
     block.gender === 'neutral'
@@ -589,7 +615,7 @@ export function prefetchBlockWav(params: {
           ? 'male'
           : block.gender;
   const profile = voiceProfiles[targetGender] || DEFAULT_VOICE_PROFILES[targetGender];
-  void synthesizeBlockWav({
+  return synthesizeBlockWav({
     text: block.text,
     gender: targetGender,
     emotion: block.emotion,
@@ -597,7 +623,11 @@ export function prefetchBlockWav(params: {
     rate,
     profile,
     expressiveMode,
-  }).catch(() => {});
+    priority: 'low',
+    signal,
+  })
+    .then(() => {})
+    .catch(() => {});
 }
 
 let activeWarmupPromise: Promise<void> | null = null;

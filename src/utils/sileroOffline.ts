@@ -132,8 +132,55 @@ let ortInstance: OrtModule | null = null;
 let bundlePromise: Promise<SileroBundle> | null = null;
 let loadedBundle: SileroBundle | null = null;
 
+export type SileroSynthesisPriority = 'high' | 'low';
+
+interface QueuedSynthJob {
+  cacheKey: string;
+  priority: SileroSynthesisPriority;
+  run: () => Promise<ArrayBuffer>;
+  resolve: (buf: ArrayBuffer) => void;
+  reject: (err: unknown) => void;
+  cancelled: () => boolean;
+}
+
 const inFlightSyntheses = new Map<string, Promise<ArrayBuffer>>();
 const wavMemoryCache = new Map<string, ArrayBuffer>();
+const synthQueue: QueuedSynthJob[] = [];
+let synthRunning = false;
+
+function pumpSynthQueue(): void {
+  if (synthRunning) return;
+  let nextIdx = synthQueue.findIndex((j) => j.priority === 'high');
+  if (nextIdx === -1 && synthQueue.length > 0) nextIdx = 0;
+  if (nextIdx === -1) return;
+
+  const job = synthQueue.splice(nextIdx, 1)[0];
+  if (job.cancelled()) {
+    job.reject(new DOMException('Aborted', 'AbortError'));
+    pumpSynthQueue();
+    return;
+  }
+
+  synthRunning = true;
+  job
+    .run()
+    .then(job.resolve, job.reject)
+    .finally(() => {
+      synthRunning = false;
+      pumpSynthQueue();
+    });
+}
+
+function enqueueSynthesis(job: QueuedSynthJob): void {
+  if (job.priority === 'high') {
+    const firstLowIdx = synthQueue.findIndex((j) => j.priority === 'low');
+    if (firstLowIdx === -1) synthQueue.push(job);
+    else synthQueue.splice(firstLowIdx, 0, job);
+  } else {
+    synthQueue.push(job);
+  }
+  pumpSynthQueue();
+}
 
 async function getOrt(): Promise<OrtModule> {
   if (ortInstance) return ortInstance;
@@ -691,19 +738,49 @@ function translitStrayLatin(text: string): string {
   });
 }
 
+function applyRussianPronunciationFixes(text: string): string {
+  return (
+    text
+      // Normalize OCR glitches and hyphenated/stressed forms of "наконец-то"
+      .replace(/\bна\s*кон[её]ц[\s\-–—]+(?:100|сто|то)\b/giu, 'након+ец-то')
+      .replace(/\bнаконец[\s\-–—]+(?:100|сто|то)\b/giu, 'након+ец-то')
+      .replace(/\bнаконец\b/giu, 'након+ец')
+      // Common Russian -то particles that TTS often splits or mis-stresses
+      .replace(/\bчто[\s\-–—]+то\b/giu, 'чт+о-то')
+      .replace(/\bкто[\s\-–—]+то\b/giu, 'кт+о-то')
+      .replace(/\bгде[\s\-–—]+то\b/giu, 'гд+е-то')
+      .replace(/\bкак[\s\-–—]+то\b/giu, 'к+ак-то')
+      .replace(/\bкогда[\s\-–—]+то\b/giu, 'когд+а-то')
+      .replace(/\bпочему[\s\-–—]+то\b/giu, 'почем+у-то')
+      .replace(/\bоткуда[\s\-–—]+то\b/giu, 'отк+уда-то')
+      .replace(/\bкуда[\s\-–—]+то\b/giu, 'куд+а-то')
+      .replace(/\bкакой[\s\-–—]+то\b/giu, 'как+ой-то')
+      .replace(/\bкакая[\s\-–—]+то\b/giu, 'как+ая-то')
+      .replace(/\bкакое[\s\-–—]+то\b/giu, 'как+ое-то')
+      .replace(/\bкакие[\s\-–—]+то\b/giu, 'как+ие-то')
+      // Frequently mis-stressed everyday comic words
+      .replace(/\bконечно\b/giu, 'кон+ечно')
+      .replace(/\bпожалуйста\b/giu, 'пож+алуйста')
+      .replace(/\bвсегда\b/giu, 'всегд+а')
+      .replace(/\bникогда\b/giu, 'никогд+а')
+  );
+}
+
 function normalizeTextForSilero(raw: string): string {
   const pre = raw
     .replace(/—/g, '–')
     .replace(/\.\.\./g, '…')
     .replace(/!{2,}/g, '!')
     .replace(/\?{2,}/g, '?')
+    .replace(/(?<![1-9])[\$§]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   const abbr = expandRussianAbbreviations(pre);
   const nums = expandRussianNumbers(abbr);
   const cyr = translitStrayLatin(nums);
-  return cyr.replace(/\s+/g, ' ').trim();
+  const fixed = applyRussianPronunciationFixes(cyr.toLowerCase());
+  return fixed.replace(/\s+/g, ' ').trim();
 }
 
 // ---------- ONNX Stress & Yo Accentor (1:1 port of ngram_accentor.py) ----------
@@ -796,8 +873,15 @@ function tokenizeForAccentor(sentence: string): {
       curTokens = parts;
       curMask = [true];
     } else {
+      const lastLower = parts[parts.length - 1].toLowerCase();
+      const unaccentedParticle =
+        lastLower === 'то' ||
+        lastLower === 'либо' ||
+        lastLower === 'нибудь' ||
+        lastLower === 'ка' ||
+        lastLower === 'таки';
       curTokens = [...parts.slice(0, -1).map((p) => `${p}-`), parts[parts.length - 1]];
-      curMask = [...parts.slice(0, -1).map(() => true), parts[parts.length - 1] !== 'то'];
+      curMask = [...parts.slice(0, -1).map(() => true), !unaccentedParticle];
     }
 
     const curClean = curTokens.map((t) => t.toLowerCase().replace(/[^а-яё+]/g, ''));
@@ -1001,18 +1085,43 @@ for (let i = 0; i < WIN_LEN; i++) {
   HANN_WINDOW[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / WIN_LEN));
 }
 
-// Precompute 75-point IDFT cos/sin tables (5,625 floats each = ~90 KB)
-const COS_75 = new Float64Array(N1 * N1);
-const SIN_75 = new Float64Array(N1 * N1);
-for (let n1 = 0; n1 < N1; n1++) {
-  for (let k1 = 0; k1 < N1; k1++) {
-    const ang = (2 * Math.PI * k1 * n1) / N1;
-    COS_75[n1 * N1 + k1] = Math.cos(ang);
-    SIN_75[n1 * N1 + k1] = Math.sin(ang);
+// Precompute twiddle tables for exact mixed-radix 75 = 3 * 5 * 5 IDFT
+const C5_COS = new Float64Array(25);
+const C5_SIN = new Float64Array(25);
+for (let i = 0; i < 5; i++) {
+  for (let j = 0; j < 5; j++) {
+    const ang = (2 * Math.PI * i * j) / 5;
+    C5_COS[i * 5 + j] = Math.cos(ang);
+    C5_SIN[i * 5 + j] = Math.sin(ang);
   }
 }
 
-// Precompute twiddle factors exp(+i * 2*pi * k2 * n1 / 2400)
+const TW25_COS = new Float64Array(25);
+const TW25_SIN = new Float64Array(25);
+for (let v = 0; v < 5; v++) {
+  for (let s = 0; s < 5; s++) {
+    const ang = (2 * Math.PI * v * s) / 25;
+    TW25_COS[v * 5 + s] = Math.cos(ang);
+    TW25_SIN[v * 5 + s] = Math.sin(ang);
+  }
+}
+
+const TW75_COS = new Float64Array(3 * 25);
+const TW75_SIN = new Float64Array(3 * 25);
+for (let r = 0; r < 3; r++) {
+  for (let m = 0; m < 25; m++) {
+    const ang = (2 * Math.PI * r * m) / 75;
+    TW75_COS[r * 25 + m] = Math.cos(ang);
+    TW75_SIN[r * 25 + m] = Math.sin(ang);
+  }
+}
+
+const W3_1_RE = Math.cos((2 * Math.PI) / 3);
+const W3_1_IM = Math.sin((2 * Math.PI) / 3);
+const W3_2_RE = Math.cos((4 * Math.PI) / 3);
+const W3_2_IM = Math.sin((4 * Math.PI) / 3);
+
+// Precompute outer twiddle factors exp(+i * 2*pi * k2 * n1 / 2400)
 const TW_COS = new Float64Array(N1 * N2);
 const TW_SIN = new Float64Array(N1 * N2);
 for (let n1 = 0; n1 < N1; n1++) {
@@ -1048,6 +1157,10 @@ const fullRe = new Float64Array(N_FFT);
 const fullIm = new Float64Array(N_FFT);
 const midRe = new Float64Array(N1 * N2);
 const midIm = new Float64Array(N1 * N2);
+const dft5Re = new Float64Array(25);
+const dft5Im = new Float64Array(25);
+const dft25Re = new Float64Array(75);
+const dft25Im = new Float64Array(75);
 const buf32Re = new Float64Array(N2);
 const buf32Im = new Float64Array(N2);
 const frameOut = new Float64Array(WIN_LEN);
@@ -1077,27 +1190,142 @@ function computeIrfftFrame2400(
     fullIm[N_FFT - k] = -si;
   }
 
-  // Stage 1: for each k2 in 0..31, 75-point IDFT over k = k2 + 32*k1
+  // Stage 1: for each k2 in 0..31, exact mixed-radix 75 = 3 x 5 x 5 IDFT over k = k2 + 32*k1
   for (let k2 = 0; k2 < N2; k2++) {
-    for (let n1 = 0; n1 < N1; n1++) {
-      const tblOff = n1 * N1;
-      let sumRe = 0;
-      let sumIm = 0;
-      for (let k1 = 0; k1 < N1; k1++) {
-        const k = k2 + N2 * k1;
-        const ar = fullRe[k];
-        const ai = fullIm[k];
-        const c = COS_75[tblOff + k1];
-        const s = SIN_75[tblOff + k1];
-        sumRe += ar * c - ai * s;
-        sumIm += ar * s + ai * c;
+    // Three 25-point IDFTs (for r = 0, 1, 2), each factored as 5 x 5
+    for (let r = 0; r < 3; r++) {
+      // Inner 5-point IDFTs over u in 0..4 for each v in 0..4
+      for (let v = 0; v < 5; v++) {
+        const kBase = k2 + N2 * (3 * v + r);
+        const r0 = fullRe[kBase];
+        const i0 = fullIm[kBase];
+        const r1 = fullRe[kBase + N2 * 15];
+        const i1 = fullIm[kBase + N2 * 15];
+        const r2 = fullRe[kBase + N2 * 30];
+        const i2 = fullIm[kBase + N2 * 30];
+        const r3 = fullRe[kBase + N2 * 45];
+        const i3 = fullIm[kBase + N2 * 45];
+        const r4 = fullRe[kBase + N2 * 60];
+        const i4 = fullIm[kBase + N2 * 60];
+
+        const dftOff = v * 5;
+        for (let s = 0; s < 5; s++) {
+          const c1 = C5_COS[s * 5 + 1];
+          const sn1 = C5_SIN[s * 5 + 1];
+          const c2 = C5_COS[s * 5 + 2];
+          const sn2 = C5_SIN[s * 5 + 2];
+          const c3 = C5_COS[s * 5 + 3];
+          const sn3 = C5_SIN[s * 5 + 3];
+          const c4 = C5_COS[s * 5 + 4];
+          const sn4 = C5_SIN[s * 5 + 4];
+
+          const sr =
+            r0 +
+            (r1 * c1 - i1 * sn1) +
+            (r2 * c2 - i2 * sn2) +
+            (r3 * c3 - i3 * sn3) +
+            (r4 * c4 - i4 * sn4);
+          const si =
+            i0 +
+            (r1 * sn1 + i1 * c1) +
+            (r2 * sn2 + i2 * c2) +
+            (r3 * sn3 + i3 * c3) +
+            (r4 * sn4 + i4 * c4);
+
+          // Multiply by twiddle exp(+i * 2*pi * v * s / 25)
+          const tc = TW25_COS[dftOff + s];
+          const ts = TW25_SIN[dftOff + s];
+          dft5Re[dftOff + s] = sr * tc - si * ts;
+          dft5Im[dftOff + s] = sr * ts + si * tc;
+        }
       }
-      // Multiply by twiddle exp(+i * 2*pi * k2 * n1 / 2400)
-      const twIdx = n1 * N2 + k2;
-      const tc = TW_COS[twIdx];
-      const ts = TW_SIN[twIdx];
-      midRe[twIdx] = sumRe * tc - sumIm * ts;
-      midIm[twIdx] = sumRe * ts + sumIm * tc;
+
+      // Outer 5-point IDFT over v in 0..4 for each s in 0..4 -> m = s + 5*w
+      const out25Off = r * 25;
+      for (let s = 0; s < 5; s++) {
+        const a0r = dft5Re[s];
+        const a0i = dft5Im[s];
+        const a1r = dft5Re[5 + s];
+        const a1i = dft5Im[5 + s];
+        const a2r = dft5Re[10 + s];
+        const a2i = dft5Im[10 + s];
+        const a3r = dft5Re[15 + s];
+        const a3i = dft5Im[15 + s];
+        const a4r = dft5Re[20 + s];
+        const a4i = dft5Im[20 + s];
+
+        for (let w = 0; w < 5; w++) {
+          const c1 = C5_COS[w * 5 + 1];
+          const sn1 = C5_SIN[w * 5 + 1];
+          const c2 = C5_COS[w * 5 + 2];
+          const sn2 = C5_SIN[w * 5 + 2];
+          const c3 = C5_COS[w * 5 + 3];
+          const sn3 = C5_SIN[w * 5 + 3];
+          const c4 = C5_COS[w * 5 + 4];
+          const sn4 = C5_SIN[w * 5 + 4];
+
+          const sr =
+            a0r +
+            (a1r * c1 - a1i * sn1) +
+            (a2r * c2 - a2i * sn2) +
+            (a3r * c3 - a3i * sn3) +
+            (a4r * c4 - a4i * sn4);
+          const si =
+            a0i +
+            (a1r * sn1 + a1i * c1) +
+            (a2r * sn2 + a2i * c2) +
+            (a3r * sn3 + a3i * c3) +
+            (a4r * sn4 + a4i * c4);
+
+          const m = s + 5 * w;
+          const twIdx = out25Off + m;
+          const tc = TW75_COS[twIdx];
+          const ts = TW75_SIN[twIdx];
+          dft25Re[twIdx] = sr * tc - si * ts;
+          dft25Im[twIdx] = sr * ts + si * tc;
+        }
+      }
+    }
+
+    // Final 3-point combine over r in 0..2 for each m in 0..24 -> n1 = m + 25*p
+    for (let m = 0; m < 25; m++) {
+      const z0r = dft25Re[m];
+      const z0i = dft25Im[m];
+      const z1r = dft25Re[25 + m];
+      const z1i = dft25Im[25 + m];
+      const z2r = dft25Re[50 + m];
+      const z2i = dft25Im[50 + m];
+
+      // p = 0
+      {
+        const sumRe = z0r + z1r + z2r;
+        const sumIm = z0i + z1i + z2i;
+        const twIdx = m * N2 + k2;
+        const tc = TW_COS[twIdx];
+        const ts = TW_SIN[twIdx];
+        midRe[twIdx] = sumRe * tc - sumIm * ts;
+        midIm[twIdx] = sumRe * ts + sumIm * tc;
+      }
+      // p = 1
+      {
+        const sumRe = z0r + (z1r * W3_1_RE - z1i * W3_1_IM) + (z2r * W3_2_RE - z2i * W3_2_IM);
+        const sumIm = z0i + (z1r * W3_1_IM + z1i * W3_1_RE) + (z2r * W3_2_IM + z2i * W3_2_RE);
+        const twIdx = (m + 25) * N2 + k2;
+        const tc = TW_COS[twIdx];
+        const ts = TW_SIN[twIdx];
+        midRe[twIdx] = sumRe * tc - sumIm * ts;
+        midIm[twIdx] = sumRe * ts + sumIm * tc;
+      }
+      // p = 2
+      {
+        const sumRe = z0r + (z1r * W3_2_RE - z1i * W3_2_IM) + (z2r * W3_1_RE - z2i * W3_1_IM);
+        const sumIm = z0i + (z1r * W3_2_IM + z1i * W3_2_RE) + (z2r * W3_1_IM + z2i * W3_1_RE);
+        const twIdx = (m + 50) * N2 + k2;
+        const tc = TW_COS[twIdx];
+        const ts = TW_SIN[twIdx];
+        midRe[twIdx] = sumRe * tc - sumIm * ts;
+        midIm[twIdx] = sumRe * ts + sumIm * tc;
+      }
     }
   }
 
@@ -1396,6 +1624,7 @@ export async function synthesizeOfflineSileroWav(params: {
   pitchFactor?: number;
   expressiveness?: number;
   pauseMs?: number;
+  priority?: SileroSynthesisPriority;
   signal?: AbortSignal;
   onDownloadProgress?: (info: SileroProgressInfo) => void;
 }): Promise<ArrayBuffer> {
@@ -1408,6 +1637,7 @@ export async function synthesizeOfflineSileroWav(params: {
     pitchFactor = 1.0,
     expressiveness = 0.74,
     pauseMs = 180,
+    priority = 'high',
     signal,
     onDownloadProgress,
   } = params;
@@ -1421,11 +1651,21 @@ export async function synthesizeOfflineSileroWav(params: {
 
   const existingTask = inFlightSyntheses.get(cacheKey);
   if (existingTask) {
+    if (priority === 'high') {
+      const idx = synthQueue.findIndex((j) => j.cacheKey === cacheKey);
+      if (idx !== -1 && synthQueue[idx].priority !== 'high') {
+        const [promoted] = synthQueue.splice(idx, 1);
+        promoted.priority = 'high';
+        const firstLowIdx = synthQueue.findIndex((j) => j.priority === 'low');
+        if (firstLowIdx === -1) synthQueue.push(promoted);
+        else synthQueue.splice(firstLowIdx, 0, promoted);
+      }
+    }
     const res = await waitForAbort(existingTask, signal);
     return res.slice(0);
   }
 
-  const task = (async () => {
+  const runSynthesis = async (): Promise<ArrayBuffer> => {
     const [ort, bundle] = await Promise.all([
       getOrt(),
       ensureSileroBundle(onDownloadProgress),
@@ -1436,6 +1676,7 @@ export async function synthesizeOfflineSileroWav(params: {
     const pauseFactor = Math.max(0.4, Math.min(2.6, pauseMs / 180));
 
     for (const seg of segments) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const stressed = await applyRussianStress(seg.text, bundle);
       const tokenIds = tokenizeStressedText(stressed);
       if (tokenIds.length <= 2) continue;
@@ -1495,13 +1736,24 @@ export async function synthesizeOfflineSileroWav(params: {
       pcmChunks.length > 0 ? concatFloat32(pcmChunks) : new Float32Array(4800);
     const wav = pcmToWavBuffer(finalPcm, SILERO_SAMPLE_RATE);
 
-    if (wavMemoryCache.size >= 40) {
+    if (wavMemoryCache.size >= 300) {
       const oldest = wavMemoryCache.keys().next().value;
       if (oldest) wavMemoryCache.delete(oldest);
     }
     wavMemoryCache.set(cacheKey, wav);
     return wav.slice(0);
-  })().finally(() => {
+  };
+
+  const task = new Promise<ArrayBuffer>((resolve, reject) => {
+    enqueueSynthesis({
+      cacheKey,
+      priority,
+      run: runSynthesis,
+      resolve,
+      reject,
+      cancelled: () => Boolean(signal?.aborted),
+    });
+  }).finally(() => {
     inFlightSyntheses.delete(cacheKey);
   });
 

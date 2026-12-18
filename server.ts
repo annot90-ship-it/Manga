@@ -4,9 +4,11 @@ import http from 'node:http';
 import https from 'node:https';
 import express from 'express';
 import type { Request, Response } from 'express';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -1175,6 +1177,99 @@ async function startServer() {
       readable.pipe(res);
     } catch {
       res.status(502).end();
+    }
+  });
+
+  // Compact YouTube-standard MP4 (H.264 + AAC, +faststart) encoder for recorded manga sessions
+  app.post('/api/video/to-mp4', async (req: Request, res: Response) => {
+    const tmpId = `mangareader-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    const inExt = contentType.includes('mp4') ? 'mp4' : 'webm';
+    const inputPath = path.join(os.tmpdir(), `${tmpId}.${inExt}`);
+    const outputPath = path.join(os.tmpdir(), `${tmpId}.out.mp4`);
+    const MAX_UPLOAD_BYTES = 300 * 1024 * 1024;
+
+    const cleanup = async () => {
+      await fsp.unlink(inputPath).catch(() => {});
+      await fsp.unlink(outputPath).catch(() => {});
+    };
+
+    try {
+      let received = 0;
+      let tooLarge = false;
+      const ws = fs.createWriteStream(inputPath);
+      await new Promise<void>((resolve, reject) => {
+        req.on('data', (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > MAX_UPLOAD_BYTES) {
+            tooLarge = true;
+            req.destroy();
+            ws.destroy();
+            reject(new Error('Файл записи слишком большой (максимум 300 МБ).'));
+            return;
+          }
+          ws.write(chunk);
+        });
+        req.on('end', () => ws.end(() => resolve()));
+        req.on('error', reject);
+        ws.on('error', reject);
+      });
+
+      if (tooLarge || received < 64) {
+        await cleanup();
+        res.status(tooLarge ? 413 : 400).json({ error: 'Пустой или слишком большой видеофайл.' });
+        return;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const args = [
+          '-y',
+          '-i', inputPath,
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '23',
+          '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac',
+          '-b:a', '128k',
+          '-ar', '48000',
+          '-movflags', '+faststart',
+          outputPath,
+        ];
+        const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        const timer = setTimeout(() => {
+          proc.kill('SIGKILL');
+          reject(new Error('Таймаут конвертации видео в MP4.'));
+        }, 180_000);
+        proc.stderr?.on('data', (d: Buffer) => {
+          stderr = (stderr + d.toString()).slice(-2000);
+        });
+        proc.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        proc.on('close', (code) => {
+          clearTimeout(timer);
+          if (code === 0) resolve();
+          else reject(new Error(`ffmpeg завершился с кодом ${code}: ${stderr.slice(-300)}`));
+        });
+      });
+
+      const stat = await fsp.stat(outputPath);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Cache-Control', 'no-store');
+      const rs = fs.createReadStream(outputPath);
+      rs.on('close', () => void cleanup());
+      rs.on('error', () => void cleanup());
+      rs.pipe(res);
+    } catch (err) {
+      await cleanup();
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Ошибка кодирования MP4.',
+        });
+      }
     }
   });
 

@@ -91,7 +91,8 @@ export const SavedMediaView: React.FC<SavedMediaViewProps> = ({
       return 'png';
     }
     if (item.kind === 'audio') return 'wav';
-    return 'webm';
+    const mt = (item.mimeType || item.blob.type || '').toLowerCase();
+    return mt.includes('mp4') ? 'mp4' : 'webm';
   };
 
   return (
@@ -162,7 +163,7 @@ export const SavedMediaView: React.FC<SavedMediaViewProps> = ({
           </p>
           <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[#94A3B8]">
             Захватите кадр манги в «Браузерном режиме» или запишите аудио (.wav) и видео
-            (.webm) прочитанной главы в «Библиотеке» — всё появится здесь.
+            (.mp4) прочитанной главы в «Библиотеке» — всё появится здесь.
           </p>
         </div>
       ) : (

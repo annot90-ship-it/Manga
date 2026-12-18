@@ -1,4 +1,4 @@
-import type { OcrGroupedBlock } from '../types/manga';
+import type { OcrGroupedBlock, VideoFpsOption, VideoQualityPreset } from '../types/manga';
 import { drawTileSetRegion, type CanvasTileSet } from './canvasCompositor';
 import { acquireTtsAudioTap } from './ttsEngine';
 
@@ -12,37 +12,107 @@ export interface LiveRecorderFrameState {
   burnSubtitles: boolean;
 }
 
+export interface LiveRecorderOptions {
+  quality: VideoQualityPreset;
+  fps?: VideoFpsOption;
+  bitrateMbps?: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
+
+export function resolveVideoDimensions(
+  quality: VideoQualityPreset,
+  viewportWidth = 1280,
+  viewportHeight = 720
+): { width: number; height: number } {
+  const toEven = (n: number, minVal: number, maxVal: number) => {
+    const clamped = Math.max(minVal, Math.min(maxVal, Math.round(n)));
+    return clamped % 2 === 0 ? clamped : clamped + 1;
+  };
+  switch (quality) {
+    case '1080p':
+      return { width: 1920, height: 1080 };
+    case '720p_vertical':
+      return { width: 720, height: 1280 };
+    case '1080p_vertical':
+      return { width: 1080, height: 1920 };
+    case 'viewport':
+      return {
+        width: toEven(viewportWidth, 320, 1920),
+        height: toEven(viewportHeight, 320, 1920),
+      };
+    case '720p':
+    default:
+      return { width: 1280, height: 720 };
+  }
+}
+
 export interface LiveSessionRecordingResult {
   blob: Blob;
+  mimeType: string;
   durationSec: number;
   thumbnailDataUrl: string;
   transcriptText: string;
 }
 
+export async function convertRecordingToMp4(blob: Blob): Promise<Blob> {
+  try {
+    const resp = await fetch('/api/video/to-mp4', {
+      method: 'POST',
+      headers: {
+        'Content-Type': blob.type || 'video/webm',
+      },
+      body: blob,
+    });
+    if (!resp.ok) {
+      return blob;
+    }
+    const mp4 = await resp.blob();
+    return mp4.size > 100 ? new Blob([mp4], { type: 'video/mp4' }) : blob;
+  } catch {
+    return blob;
+  }
+}
+
 export class LiveSessionRecorder {
   private videoCanvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private blurCanvas: HTMLCanvasElement;
+  private blurCtx: CanvasRenderingContext2D | null;
   private recorder: MediaRecorder | null = null;
+  private mimeType = 'video/mp4';
   private chunks: BlobPart[] = [];
   private rafId = 0;
   private audioTap: { stream: MediaStream; release: () => void } | null = null;
   private canvasStream: MediaStream | null = null;
   private startTime = 0;
+  private pausedAtMs: number | null = null;
+  private pausedAccumMs = 0;
   private thumbnailDataUrl = '';
   private transcriptLines: string[] = [];
   private seenTranscript = new Set<string>();
   private getFrameState: () => LiveRecorderFrameState | null;
   private stoppedPromise: Promise<LiveSessionRecordingResult> | null = null;
+  private fps: number;
+  private bitrateBps: number;
 
   constructor(
-    quality: '720p' | '1080p',
+    options: VideoQualityPreset | LiveRecorderOptions,
     getFrameState: () => LiveRecorderFrameState | null
   ) {
     if (typeof MediaRecorder === 'undefined') {
       throw new Error('MediaRecorder не поддерживается в этом браузере.');
     }
-    const targetW = quality === '1080p' ? 1920 : 1280;
-    const targetH = quality === '1080p' ? 1080 : 720;
+    const opts: LiveRecorderOptions =
+      typeof options === 'string' ? { quality: options } : options;
+    const { width: targetW, height: targetH } = resolveVideoDimensions(
+      opts.quality,
+      opts.viewportWidth,
+      opts.viewportHeight
+    );
+    this.fps = opts.fps ?? 30;
+    const defaultMbps = targetW * targetH >= 1920 * 1080 ? 4.5 : 2.5;
+    this.bitrateBps = Math.round((opts.bitrateMbps ?? defaultMbps) * 1_000_000);
 
     this.videoCanvas = document.createElement('canvas');
     this.videoCanvas.width = targetW;
@@ -52,37 +122,51 @@ export class LiveSessionRecorder {
       throw new Error('Не удалось инициализировать видео-холст для записи.');
     }
     this.ctx = ctx;
+
+    // Tiny downscaled canvas makes blurred full-bleed manhwa background creamy & fast at 30-60 fps
+    const blurW = 160;
+    const blurH = Math.max(90, Math.round((blurW * targetH) / Math.max(1, targetW)));
+    this.blurCanvas = document.createElement('canvas');
+    this.blurCanvas.width = blurW;
+    this.blurCanvas.height = blurH;
+    this.blurCtx = this.blurCanvas.getContext('2d');
     this.getFrameState = getFrameState;
   }
 
   start(): void {
-    const targetW = this.videoCanvas.width;
-
     this.drawCurrentFrame();
     this.thumbnailDataUrl = this.videoCanvas.toDataURL('image/jpeg', 0.82);
 
     this.audioTap = acquireTtsAudioTap();
-    this.canvasStream = this.videoCanvas.captureStream(24);
+    this.canvasStream = this.videoCanvas.captureStream(this.fps);
     const combinedStream = new MediaStream([
       ...this.canvasStream.getVideoTracks(),
       ...this.audioTap.stream.getAudioTracks(),
     ]);
 
     const preferredMimes = [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
+      'video/mp4;codecs=avc1',
+      'video/mp4',
       'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8,opus',
       'video/webm',
     ];
     const mimeType =
       preferredMimes.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+    this.mimeType = mimeType;
 
     const recorder = new MediaRecorder(combinedStream, {
       mimeType,
-      videoBitsPerSecond: targetW >= 1920 ? 4_200_000 : 2_600_000,
+      videoBitsPerSecond: this.bitrateBps,
+      audioBitsPerSecond: 128_000,
     });
     this.recorder = recorder;
     this.chunks = [];
     this.startTime = performance.now();
+    this.pausedAtMs = null;
+    this.pausedAccumMs = 0;
 
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
@@ -92,12 +176,13 @@ export class LiveSessionRecorder {
 
     this.stoppedPromise = new Promise<LiveSessionRecordingResult>((resolve) => {
       recorder.onstop = () => {
-        const blob = new Blob(this.chunks, { type: mimeType });
-        const durationSec = Number(
-          ((performance.now() - this.startTime) / 1000).toFixed(1)
-        );
+        const pausedNow = this.pausedAtMs !== null ? performance.now() - this.pausedAtMs : 0;
+        const activeMs = Math.max(0, performance.now() - this.startTime - this.pausedAccumMs - pausedNow);
+        const blob = new Blob(this.chunks, { type: this.mimeType });
+        const durationSec = Number((activeMs / 1000).toFixed(1));
         resolve({
           blob,
+          mimeType: this.mimeType,
           durationSec,
           thumbnailDataUrl:
             this.thumbnailDataUrl || this.videoCanvas.toDataURL('image/jpeg', 0.82),
@@ -108,10 +193,41 @@ export class LiveSessionRecorder {
 
     recorder.start(250);
     const loop = () => {
-      this.drawCurrentFrame();
+      if (this.pausedAtMs === null) {
+        this.drawCurrentFrame();
+      }
       this.rafId = window.requestAnimationFrame(loop);
     };
     this.rafId = window.requestAnimationFrame(loop);
+  }
+
+  get isPaused(): boolean {
+    return this.pausedAtMs !== null;
+  }
+
+  pause(): void {
+    if (!this.recorder || this.recorder.state !== 'recording' || this.pausedAtMs !== null) {
+      return;
+    }
+    try {
+      this.recorder.pause();
+      this.pausedAtMs = performance.now();
+    } catch {
+      // ignore if browser doesn't allow pause
+    }
+  }
+
+  resume(): void {
+    if (!this.recorder || this.recorder.state !== 'paused' || this.pausedAtMs === null) {
+      return;
+    }
+    try {
+      this.pausedAccumMs += performance.now() - this.pausedAtMs;
+      this.pausedAtMs = null;
+      this.recorder.resume();
+    } catch {
+      // ignore
+    }
   }
 
   private drawCurrentFrame(): void {
@@ -120,19 +236,6 @@ export class LiveSessionRecorder {
     const targetH = this.videoCanvas.height;
 
     vCtx.fillStyle = '#0D0E12';
-    vCtx.fillRect(0, 0, targetW, targetH);
-
-    const grad = vCtx.createRadialGradient(
-      targetW / 2,
-      targetH / 2,
-      100,
-      targetW / 2,
-      targetH / 2,
-      targetW * 0.65
-    );
-    grad.addColorStop(0, '#1B1E28');
-    grad.addColorStop(1, '#0D0E12');
-    vCtx.fillStyle = grad;
     vCtx.fillRect(0, 0, targetW, targetH);
 
     const state = this.getFrameState();
@@ -149,8 +252,43 @@ export class LiveSessionRecorder {
     const sw = Math.max(16, Math.min(srcW - sx, state.visibleNorm.w * srcW));
     const sh = Math.max(16, Math.min(srcH - sy, state.visibleNorm.h * srcH));
 
-    const padX = 36;
-    const padY = 24;
+    // Blurred enlarged manhwa background (cover fit) instead of plain black sidebars
+    if (this.blurCtx) {
+      const bW = this.blurCanvas.width;
+      const bH = this.blurCanvas.height;
+      const srcAspect = sw / Math.max(1, sh);
+      const dstAspect = bW / Math.max(1, bH);
+      let bgSx = sx;
+      let bgSy = sy;
+      let bgSw = sw;
+      let bgSh = sh;
+      if (srcAspect > dstAspect) {
+        bgSw = sh * dstAspect;
+        bgSx = sx + (sw - bgSw) / 2;
+      } else {
+        bgSh = sw / dstAspect;
+        bgSy = sy + (sh - bgSh) / 2;
+      }
+      this.blurCtx.save();
+      this.blurCtx.filter = 'blur(6px) brightness(0.46) saturate(1.15)';
+      if (tileSet) {
+        drawTileSetRegion(tileSet, bgSx, bgSy, bgSw, bgSh, this.blurCtx, -8, -8, bW + 16, bH + 16);
+      } else if (srcCanvas) {
+        this.blurCtx.drawImage(srcCanvas, bgSx, bgSy, bgSw, bgSh, -8, -8, bW + 16, bH + 16);
+      }
+      this.blurCtx.restore();
+
+      vCtx.save();
+      vCtx.imageSmoothingEnabled = true;
+      vCtx.imageSmoothingQuality = 'high';
+      vCtx.drawImage(this.blurCanvas, 0, 0, targetW, targetH);
+      vCtx.fillStyle = 'rgba(8, 12, 20, 0.24)';
+      vCtx.fillRect(0, 0, targetW, targetH);
+      vCtx.restore();
+    }
+
+    const padX = 24;
+    const padY = 14;
     const availW = targetW - padX * 2;
     const availH = targetH - padY * 2;
     const viewAspect = sw / Math.max(1, sh);
@@ -165,8 +303,8 @@ export class LiveSessionRecorder {
     const drawY = Math.round((targetH - drawH) / 2);
 
     vCtx.save();
-    vCtx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-    vCtx.shadowBlur = 22;
+    vCtx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    vCtx.shadowBlur = 24;
     if (tileSet) {
       drawTileSetRegion(tileSet, sx, sy, sw, sh, vCtx, drawX, drawY, drawW, drawH);
     } else if (srcCanvas) {
@@ -222,11 +360,12 @@ export class LiveSessionRecorder {
         this.transcriptLines.push(text);
       }
 
-      const scrimH = 122;
+      const fontScale = Math.max(0.75, Math.min(1.45, Math.min(targetW, targetH) / 720));
+      const scrimH = Math.round(118 * fontScale);
       const scrimGrad = vCtx.createLinearGradient(0, targetH - scrimH, 0, targetH);
-      scrimGrad.addColorStop(0, 'rgba(13, 14, 18, 0)');
-      scrimGrad.addColorStop(0.35, 'rgba(13, 14, 18, 0.84)');
-      scrimGrad.addColorStop(1, 'rgba(13, 14, 18, 0.95)');
+      scrimGrad.addColorStop(0, 'rgba(11, 15, 23, 0)');
+      scrimGrad.addColorStop(0.35, 'rgba(11, 15, 23, 0.84)');
+      scrimGrad.addColorStop(1, 'rgba(11, 15, 23, 0.95)');
       vCtx.fillStyle = scrimGrad;
       vCtx.fillRect(0, targetH - scrimH, targetW, scrimH);
 
@@ -237,14 +376,15 @@ export class LiveSessionRecorder {
             ? 'Мужской голос'
             : 'Рассказчик';
 
-      vCtx.font = '600 17px "Plus Jakarta Sans", sans-serif';
-      vCtx.fillStyle = '#F59E0B';
+      vCtx.font = `600 ${Math.round(16 * fontScale)}px "Plus Jakarta Sans", sans-serif`;
+      vCtx.fillStyle = '#60A5FA';
       vCtx.textAlign = 'center';
-      vCtx.fillText(speakerLabel, targetW / 2, targetH - 72);
+      vCtx.fillText(speakerLabel, targetW / 2, targetH - Math.round(70 * fontScale));
 
-      vCtx.font = '600 24px "Plus Jakarta Sans", sans-serif';
+      const subFontPx = Math.round(23 * fontScale);
+      vCtx.font = `600 ${subFontPx}px "Plus Jakarta Sans", sans-serif`;
       vCtx.fillStyle = '#FAF8F5';
-      const maxSubW = targetW - 140;
+      const maxSubW = targetW - Math.round(96 * fontScale);
       const words = text.split(/\s+/);
       const lines: string[] = [];
       let line = '';
@@ -259,7 +399,11 @@ export class LiveSessionRecorder {
       }
       if (line) lines.push(line);
       lines.slice(0, 2).forEach((ln, idx) => {
-        vCtx.fillText(ln, targetW / 2, targetH - 40 + idx * 28);
+        vCtx.fillText(
+          ln,
+          targetW / 2,
+          targetH - Math.round(38 * fontScale) + idx * Math.round(26 * fontScale)
+        );
       });
     } else if (state.activeBlock?.text) {
       const text = state.activeBlock.text.trim();
@@ -278,7 +422,8 @@ export class LiveSessionRecorder {
     const result = this.stoppedPromise
       ? await this.stoppedPromise
       : {
-          blob: new Blob(this.chunks, { type: 'video/webm' }),
+          blob: new Blob(this.chunks, { type: this.mimeType }),
+          mimeType: this.mimeType,
           durationSec: 0,
           thumbnailDataUrl: this.thumbnailDataUrl,
           transcriptText: this.transcriptLines.join('\n'),

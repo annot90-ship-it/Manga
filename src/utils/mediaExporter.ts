@@ -314,7 +314,7 @@ export async function exportNarratedVideoWebm(params: {
   speechRate: number;
   voiceProfiles: VoiceProfilesMap;
   expressiveMode: boolean;
-  videoQuality: '720p' | '1080p';
+  videoQuality: '720p' | '1080p' | '720p_vertical' | '1080p_vertical' | 'viewport';
   burnSubtitles: boolean;
   highlightBubble: boolean;
   onStatus?: (msg: string, pct: number) => void;
@@ -335,8 +335,22 @@ export async function exportNarratedVideoWebm(params: {
     throw new Error('Нет распознанных реплик для записи видео.');
   }
 
-  const targetW = params.videoQuality === '1080p' ? 1920 : 1280;
-  const targetH = params.videoQuality === '1080p' ? 1080 : 720;
+  const targetW =
+    params.videoQuality === '1080p'
+      ? 1920
+      : params.videoQuality === '1080p_vertical'
+        ? 1080
+        : params.videoQuality === '720p_vertical'
+          ? 720
+          : 1280;
+  const targetH =
+    params.videoQuality === '1080p'
+      ? 1080
+      : params.videoQuality === '1080p_vertical'
+        ? 1920
+        : params.videoQuality === '720p_vertical'
+          ? 1280
+          : 720;
 
   const videoCanvas = document.createElement('canvas');
   videoCanvas.width = targetW;
@@ -514,7 +528,10 @@ export async function exportNarratedVideoWebm(params: {
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
-    videoBitsPerSecond: params.videoQuality === '1080p' ? 4_200_000 : 2_400_000,
+    videoBitsPerSecond:
+      params.videoQuality === '1080p' || params.videoQuality === '1080p_vertical'
+        ? 4_200_000
+        : 2_400_000,
   });
 
   const chunks: BlobPart[] = [];

@@ -40,23 +40,23 @@ export const DEFAULT_VOICE_PROFILES: VoiceProfilesMap = {
     roomMixPct: 5,
   },
   male: {
-    source: 'eugene',
-    speed: 1.0,
-    pitch: 1.0,
-    bassDb: 2.2,
-    airDb: 0.6,
-    expressiveness: 0.72,
-    pauseMs: 180,
-    roomMixPct: 6,
+    source: 'aidar',
+    speed: 1.03,
+    pitch: 1.05,
+    bassDb: 0.4,
+    airDb: 1.8,
+    expressiveness: 0.78,
+    pauseMs: 165,
+    roomMixPct: 4,
   },
   neutral: {
     source: 'eugene',
     speed: 0.94,
-    pitch: 0.95,
+    pitch: 0.94,
     bassDb: 3.8,
     airDb: -1.5,
     expressiveness: 0.68,
-    pauseMs: 280,
+    pauseMs: 260,
     roomMixPct: 8,
   },
 };
@@ -78,13 +78,13 @@ export const VOICE_ROLE_META: VoiceRoleMetaInfo[] = [
   {
     gender: 'male',
     title: 'Мужской голос',
-    subtitle: 'Silero v5 RU · Eugene / Aidar',
+    subtitle: 'Silero v5 RU · Aidar (молодой)',
     sampleText: 'Дорогу перекрыли у самой башни... Пришлось прорываться через нижний квартал!',
   },
   {
     gender: 'neutral',
     title: 'Рассказчик',
-    subtitle: 'Silero v5 RU · Eugene (по умолчанию)',
+    subtitle: 'Silero v5 RU · Eugene (глубокий)',
     sampleText:
       'Глава четырнадцатая. За пять минут до заката над древним городом сгустились сумерки.',
   },
@@ -93,13 +93,19 @@ export const VOICE_ROLE_META: VoiceRoleMetaInfo[] = [
 export const VOICE_SOURCE_OPTIONS: { value: VoiceSourceId; label: string; gender: SpeakerGender }[] = [
   { value: 'baya', label: 'Baya · женский', gender: 'female' },
   { value: 'kseniya', label: 'Ksenia · женский', gender: 'female' },
-  { value: 'eugene', label: 'Eugene · мужской', gender: 'male' },
-  { value: 'aidar', label: 'Aidar · мужской', gender: 'male' },
+  { value: 'aidar', label: 'Aidar · молодой мужской', gender: 'male' },
+  { value: 'eugene', label: 'Eugene · глубокий мужской', gender: 'male' },
   { value: 'xenia', label: 'Xenia · рассказчик', gender: 'neutral' },
 ];
 
-const STORAGE_KEY = 'mangareader_voice_profiles_v5';
-const LEGACY_STORAGE_KEYS = ['mangareader_voice_profiles_v4', 'mangareader_voice_profiles_v3', 'mangareader_voice_profiles_v2', 'mangareader_voice_profiles_v1'];
+const STORAGE_KEY = 'mangareader_voice_profiles_v6';
+const LEGACY_STORAGE_KEYS = [
+  'mangareader_voice_profiles_v5',
+  'mangareader_voice_profiles_v4',
+  'mangareader_voice_profiles_v3',
+  'mangareader_voice_profiles_v2',
+  'mangareader_voice_profiles_v1',
+];
 
 function clamp(val: number, min: number, max: number, fallback: number): number {
   return Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
@@ -173,10 +179,16 @@ export function loadVoiceProfiles(): VoiceProfilesMap {
       parsed.neutral?.source === 'xenia'
         ? { ...parsed.neutral, source: 'eugene' as const }
         : parsed.neutral;
+    const neutralResolved = sanitizeRoleProfile(migratedNeutral, DEFAULT_VOICE_PROFILES.neutral, 'neutral');
+    // If legacy male had the exact same speaker as narrator (eugene), switch male to younger Aidar
+    const rawMale =
+      parsed.male?.source === neutralResolved.source
+        ? DEFAULT_VOICE_PROFILES.male
+        : parsed.male;
     const migrated: VoiceProfilesMap = {
       female: migratedFemale,
-      male: sanitizeRoleProfile(parsed.male, DEFAULT_VOICE_PROFILES.male, 'male'),
-      neutral: sanitizeRoleProfile(migratedNeutral, DEFAULT_VOICE_PROFILES.neutral, 'neutral'),
+      male: sanitizeRoleProfile(rawMale, DEFAULT_VOICE_PROFILES.male, 'male'),
+      neutral: neutralResolved,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
     return migrated;

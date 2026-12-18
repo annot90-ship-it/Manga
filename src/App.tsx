@@ -514,7 +514,6 @@ export function App() {
       <TopBar
         activeTab={activeTab}
         contextLabel={contextLabel}
-        savedCount={savedItems.length}
         onSelectTab={(tab) => {
           if (tab !== activeTab) stopAllSpeech();
           setActiveTab(tab);
@@ -523,7 +522,7 @@ export function App() {
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* LEFT STUDIO SIDEBAR */}
-        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#1E293B] bg-[#111722] p-3 md:w-[252px] md:overflow-y-auto md:border-r md:border-b-0 lg:w-[274px] xl:w-[290px]">
+        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#1E293B] bg-[#111722] p-3 md:w-[264px] md:overflow-y-auto md:border-r md:border-b-0 lg:w-[282px] xl:w-[296px]">
           <div className="space-y-3">
             {/* Brand Identity */}
             <div className="flex items-center gap-2.5 px-0.5 pt-0.5">
@@ -541,14 +540,14 @@ export function App() {
             </div>
 
             {/* Segmented Mode Tabs: Читалка | Библиотека | Браузер */}
-            <div className="flex items-center gap-1 rounded-lg border border-[#1E293B] bg-[#0B0F17] p-1">
+            <div className="flex items-center gap-0.5 rounded-lg border border-[#1E293B] bg-[#0B0F17] p-0.5">
               <button
                 type="button"
                 onClick={() => {
                   if (activeTab !== 'reader') stopAllSpeech();
                   setActiveTab('reader');
                 }}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'reader'
                     ? 'bg-[#2563EB] text-white shadow-sm'
                     : 'text-[#94A3B8] hover:bg-[#161E2E] hover:text-white'
@@ -563,7 +562,7 @@ export function App() {
                   if (activeTab !== 'library') stopAllSpeech();
                   setActiveTab('library');
                 }}
-                className={`flex flex-[1.2] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`flex flex-[1.2] items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'library'
                     ? 'bg-[#2563EB] text-white shadow-sm'
                     : 'text-[#94A3B8] hover:bg-[#161E2E] hover:text-white'
@@ -578,7 +577,7 @@ export function App() {
                   if (activeTab !== 'browser') stopAllSpeech();
                   setActiveTab('browser');
                 }}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'browser'
                     ? 'bg-[#2563EB] text-white shadow-sm'
                     : 'text-[#94A3B8] hover:bg-[#161E2E] hover:text-white'
@@ -607,6 +606,29 @@ export function App() {
               >
                 <Link2 className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
                 <span>Добавить мангу</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTab !== 'saved') stopAllSpeech();
+                  setActiveTab('saved');
+                }}
+                className={`flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  activeTab === 'saved'
+                    ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                    : 'border-[#243044] bg-[#161E2E] text-[#E2E8F0] hover:bg-[#1E293B]'
+                }`}
+              >
+                <FolderHeart
+                  className={`h-4 w-4 shrink-0 ${
+                    activeTab === 'saved' ? 'text-white' : 'text-[#3B82F6]'
+                  }`}
+                />
+                <span>Сохранённые</span>
+                <span className="font-mono-tabular text-[11px] opacity-80">
+                  {savedItems.length}
+                </span>
               </button>
             </div>
 
@@ -1042,17 +1064,19 @@ export function App() {
           onClick={() => setShowAboutModal(false)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-[#243044] bg-[#131A26] p-5 shadow-2xl"
+            className="flex max-h-[86vh] w-full max-w-xl flex-col rounded-xl border border-[#243044] bg-[#131A26] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#1E293B] pb-3">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#1E293B] px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2563EB]/20 text-[#3B82F6]">
                   <BookOpen className="h-4 w-4" />
                 </div>
                 <div>
                   <h2 className="text-sm font-semibold text-white">Manga-Re-St v1.0.0</h2>
-                  <p className="text-[11px] text-[#94A3B8]">Читай. Слушай. Наслаждайся.</p>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Автономная студия чтения, озвучки и записи манги
+                  </p>
                 </div>
               </div>
               <button
@@ -1065,28 +1089,86 @@ export function App() {
               </button>
             </div>
 
-            <div className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#CBD5E1]">
-              <p>
-                Локальная студия чтения манги, манхвы и маньхуа с офлайн-распознаванием
-                русского текста (Tesseract OCR) и нейросетевой озвучкой Silero v5 RU.
-              </p>
-              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3 text-[11px] text-[#94A3B8]">
-                <div className="font-semibold text-white">Правила озвучивания ролей:</div>
-                <ul className="mt-1.5 space-y-1">
-                  <li>• Женский и мужской голоса озвучивают реплики внутри облачков диалога.</li>
-                  <li>• Весь текст вне облачков, плашки и заголовки читает Рассказчик.</li>
-                  <li>• Ручной запуск без автовоспроизведения при открытии программы.</li>
+            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs leading-relaxed text-[#CBD5E1]">
+              {/* Offline badge block */}
+              <div className="rounded-lg border border-[#2563EB]/40 bg-[#2563EB]/10 p-3 text-[11px]">
+                <div className="font-semibold text-white">Полностью без интернета (офлайн)</div>
+                <p className="mt-1 text-[#CBD5E1]">
+                  Программа работает локально на вашем компьютере: ничего не отправляется в облако и
+                  не требует платных подписок. Распознавание русского текста выполняет встроенный
+                  <span className="font-semibold text-white"> Tesseract OCR (rus)</span>, а живую
+                  нейросетевую озвучку — локальная модель
+                  <span className="font-semibold text-white"> Silero v5 RU</span>. Видео в формате
+                  MP4 также собирается локально.
+                </p>
+              </div>
+
+              {/* Capabilities */}
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3 text-[11px]">
+                <div className="font-semibold text-white">Что умеет программа</div>
+                <ul className="mt-1.5 space-y-1 text-[#94A3B8]">
+                  <li>• Открывать мангу, манхву и маньхуа (картинки, PDF, ZIP/CBZ) и хранить их в библиотеке.</li>
+                  <li>• Распознавать текст в облачках, серых комментариях и белых заголовках на чёрном фоне.</li>
+                  <li>• Озвучивать реплики тремя ролями: <span className="text-[#E2E8F0]">Женский</span> (Baya/Ksenia), <span className="text-[#E2E8F0]">Мужской</span> (Aidar) и <span className="text-[#E2E8F0]">Рассказчик</span> (Eugene).</li>
+                  <li>• Плавно листать страницу с умной паузой на длинных текстах, пока фраза не дочитается.</li>
+                  <li>• Записывать компактное видео MP4 с размытым фоном и фоновой музыкой по кругу (без субтитров и рамок в записи).</li>
+                  <li>• Сохранять готовые видео и аудио в раздел «Сохранённые» без потери очереди при переключении вкладок.</li>
                 </ul>
+              </div>
+
+              {/* Quick button reference */}
+              <div className="space-y-2 rounded-lg border border-[#243044] bg-[#0B0F17] p-3 text-[11px]">
+                <div className="font-semibold text-white">Краткая инструкция по кнопкам</div>
+
+                <div>
+                  <div className="font-medium text-[#60A5FA]">Левая панель</div>
+                  <ul className="mt-1 space-y-0.5 text-[#94A3B8]">
+                    <li>• <span className="text-[#E2E8F0]">Открыть файл / Добавить мангу</span> — загрузить главу или серию в библиотеку.</li>
+                    <li>• <span className="text-[#E2E8F0]">Сохранённые</span> — открыть готовые записи видео (MP4) и аудио для просмотра и скачивания.</li>
+                    <li>• <span className="text-[#E2E8F0]">Запись видео (MP4)</span> — включает режим ожидания («Ожидает озвучку...»); сама запись стартует вместе с кнопкой «Начать озвучку». Повторное нажатие отменяет ожидание или завершает и сохраняет видео.</li>
+                    <li>• <span className="text-[#E2E8F0]">Музыка (0/5)</span> — добавить до 5 треков; они играют по кругу только во время озвучки и попадают в запись видео.</li>
+                    <li>• <span className="text-[#E2E8F0]">Голос озвучки</span> — выбор режима (Авто или конкретный голос) и скорости речи.</li>
+                    <li>• <span className="text-[#E2E8F0]">Сканировать страницу (ИИ)</span> — полностью прочитать текст страницы и заранее подготовить озвучку в память (без автозапуска).</li>
+                    <li>• <span className="text-[#E2E8F0]">Пауза / Стоп</span> — «Пауза» приостанавливает, «Стоп» полностью останавливает озвучку, скан, автоскролл и музыку.</li>
+                  </ul>
+                </div>
+
+                <div className="border-t border-[#1E293B] pt-2">
+                  <div className="font-medium text-[#60A5FA]">Правая панель</div>
+                  <ul className="mt-1 space-y-0.5 text-[#94A3B8]">
+                    <li>• <span className="text-[#E2E8F0]">Начать озвучку / Пауза озвучки</span> — запускает и ставит на паузу речь, музыку, запись видео и выбранные опции ниже (не прерывает скан).</li>
+                    <li>• <span className="text-[#E2E8F0]">Параметры диалогов</span> — авточтение, субтитры, подсветка и «Автоскролл с паузой» срабатывают только когда включена озвучка.</li>
+                    <li>• <span className="text-[#E2E8F0]">Пауза / замедление</span> — регулирует, насколько сильно замедляется или останавливается прокрутка во время речи (рядом показана реальная скорость в px/с).</li>
+                    <li>• <span className="text-[#E2E8F0]">Озвучивание</span> — очередь найденных реплик; можно слушать по одной, менять голос вручную, удалять лишнее или экспортировать WAV / WEBM.</li>
+                  </ul>
+                </div>
+
+                <div className="border-t border-[#1E293B] pt-2">
+                  <div className="font-medium text-[#60A5FA]">Нижняя панель под страницей</div>
+                  <ul className="mt-1 space-y-0.5 text-[#94A3B8]">
+                    <li>• Лупа, масштаб (− / + / 100%), выделение области, снимок экрана, автопрокрутка, быстрая кнопка записи, перелистывание страниц и полный экран.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3 text-[11px] text-[#94A3B8]">
+                <div className="font-semibold text-white">Важно о запуске</div>
+                <p className="mt-1">
+                  При открытии программы ничего не запускается само. Типичный порядок: загрузите
+                  страницу → нажмите <span className="text-[#E2E8F0]">«Сканировать страницу (ИИ)»</span> →
+                  при желании включите <span className="text-[#E2E8F0]">«Запись видео (MP4)»</span> и
+                  галочки справа → нажмите <span className="text-[#E2E8F0]">«Начать озвучку»</span>.
+                </p>
               </div>
             </div>
 
-            <div className="mt-4 flex justify-end">
+            <div className="flex shrink-0 justify-end border-t border-[#1E293B] px-5 py-3">
               <button
                 type="button"
                 onClick={() => setShowAboutModal(false)}
                 className="rounded-lg bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
               >
-                Закрыть
+                Понятно
               </button>
             </div>
           </div>

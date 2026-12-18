@@ -240,10 +240,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
           <h2 className="text-lg font-semibold text-white">
-            Запись аудио и видео
+            Настройка видео и записи
           </h2>
           <p className="mt-1 text-xs text-[#94A3B8]">
-            Настройки экспорта озвученных глав в WAV-аудио и синхронное WEBM-видео.
+            Запись экрана манги вместе с активной озвучкой из очереди: выберите разрешение, частоту кадров и качество.
           </p>
 
           <div className="mt-4 space-y-4">
@@ -251,21 +251,74 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <label className="block text-xs font-medium text-[#CBD5E1]">
                 Разрешение видеозаписи
               </label>
-              <div className="mt-1.5 grid grid-cols-2 gap-2">
-                {(['720p', '1080p'] as const).map((q) => (
+              <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    { id: '720p', label: 'HD 1280×720', sub: 'Горизонтальное 16:9' },
+                    { id: '1080p', label: 'Full HD 1920×1080', sub: 'Горизонтальное 16:9' },
+                    { id: '720p_vertical', label: '720×1280', sub: 'Вертикальное 9:16' },
+                    { id: '1080p_vertical', label: '1080×1920', sub: 'Shorts / Reels 9:16' },
+                    { id: 'viewport', label: 'Размер экрана', sub: 'Как в окне читалки' },
+                  ] as const
+                ).map((preset) => (
                   <button
-                    key={q}
+                    key={preset.id}
                     type="button"
-                    onClick={() => update('videoQuality', q)}
-                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                      settings.videoQuality === q
-                        ? 'border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]'
+                    onClick={() => update('videoQuality', preset.id)}
+                    className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                      settings.videoQuality === preset.id
+                        ? 'border-[#2563EB] bg-[#2563EB]/20 text-white'
                         : 'border-[#243044] bg-[#0B0F17] text-[#CBD5E1] hover:bg-[#1E293B]'
                     }`}
                   >
-                    {q === '720p' ? 'HD 1280×720 (быстрее)' : 'Full HD 1920×1080'}
+                    <div className="text-xs font-semibold">{preset.label}</div>
+                    <div className="text-[10px] text-[#94A3B8]">{preset.sub}</div>
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">
+                  Частота кадров (FPS)
+                </label>
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  {([24, 30, 60] as const).map((fps) => (
+                    <button
+                      key={fps}
+                      type="button"
+                      onClick={() => update('videoFps', fps)}
+                      className={`rounded-lg border px-2 py-1.5 font-mono-tabular text-xs font-semibold transition-colors ${
+                        settings.videoFps === fps
+                          ? 'border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]'
+                          : 'border-[#243044] bg-[#0B0F17] text-[#CBD5E1] hover:bg-[#1E293B]'
+                      }`}
+                    >
+                      {fps}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs text-[#CBD5E1]">
+                  <span>Битрейт</span>
+                  <span className="font-mono-tabular font-semibold text-white">
+                    {settings.videoBitrateMbps.toFixed(1)} Мбит/с
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="2"
+                  max="12"
+                  step="0.5"
+                  value={settings.videoBitrateMbps}
+                  onChange={(e) =>
+                    update('videoBitrateMbps', parseFloat(e.target.value))
+                  }
+                  className="mt-2.5 w-full accent-[#2563EB]"
+                />
               </div>
             </div>
 

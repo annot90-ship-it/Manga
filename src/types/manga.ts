@@ -154,6 +154,13 @@ export interface LibraryFileItem {
 }
 
 export type ReadingMode = 'read_and_voice' | 'read_only';
+export type VideoQualityPreset =
+  | '720p'
+  | '1080p'
+  | '720p_vertical'
+  | '1080p_vertical'
+  | 'viewport';
+export type VideoFpsOption = 24 | 30 | 60;
 
 export interface AppSettings {
   defaultOcrLang: OcrLanguage;
@@ -165,7 +172,9 @@ export interface AppSettings {
   expressiveMode: boolean;
   autoSpeakOnCapture: boolean;
   autoSaveCapturedImages: boolean;
-  videoQuality: '720p' | '1080p';
+  videoQuality: VideoQualityPreset;
+  videoFps: VideoFpsOption;
+  videoBitrateMbps: number;
   burnSubtitlesInVideo: boolean;
   highlightBubbleInVideo: boolean;
   readingMode: ReadingMode;
@@ -174,6 +183,8 @@ export interface AppSettings {
   highlightCurrentLine: boolean;
   subtitleFontSize: number;
   subtitleColor: string;
+  autoScrollSpeed: number;
+  autoScrollPausePct: number;
 }
 
 export interface ModelReadinessItem {
