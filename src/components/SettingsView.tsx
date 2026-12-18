@@ -1,0 +1,378 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  HardDrive,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  ContrastMode,
+  ModelReadinessItem,
+  OcrLanguage,
+  PipelineMode,
+  ReadingDirection,
+  VoiceMode,
+} from '../types/manga';
+import { clearSileroOpfsCache } from '../utils/sileroOffline';
+import type { SpeakerGender } from '../utils/voiceAi';
+import type { VoiceProfilesMap, VoiceRoleProfile } from '../utils/voiceProfiles';
+import { VoiceTuningPanels } from './VoiceTuningPanels';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  onUpdateSettings: (next: AppSettings) => void;
+  voiceProfiles: VoiceProfilesMap;
+  activeTestGender: SpeakerGender | null;
+  onUpdateVoiceProfile: (gender: SpeakerGender, next: VoiceRoleProfile) => void;
+  onResetVoiceProfile: (gender: SpeakerGender) => void;
+  onResetAllVoiceProfiles: () => void;
+  onTestRole: (gender: SpeakerGender, customText?: string) => void;
+  onTestAllThree: () => void;
+  onStopSpeech: () => void;
+  isDark: boolean;
+  onToggleDark: () => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  onUpdateSettings,
+  voiceProfiles,
+  activeTestGender,
+  onUpdateVoiceProfile,
+  onResetVoiceProfile,
+  onResetAllVoiceProfiles,
+  onTestRole,
+  onTestAllThree,
+  onStopSpeech,
+}) => {
+  const [models, setModels] = useState<ModelReadinessItem[]>([]);
+  const [loadingModels, setLoadingModels] = useState(true);
+  const [cacheMessage, setCacheMessage] = useState<string | null>(null);
+
+  const fetchModelStatus = async () => {
+    setLoadingModels(true);
+    try {
+      const res = await fetch('/api/models/status');
+      if (res.ok) {
+        const data = (await res.json()) as { items?: ModelReadinessItem[] };
+        setModels(data.items ?? []);
+      }
+    } catch {
+      // ignore fetch error
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchModelStatus();
+  }, []);
+
+  const update = <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => {
+    onUpdateSettings({ ...settings, [key]: val });
+  };
+
+  const handleClearOpfs = async () => {
+    await clearSileroOpfsCache();
+    setCacheMessage(
+      'Локальный браузерный кэш OPFS очищен — модели подгрузятся повторно из встроенного хранилища при следующем озвучивании.'
+    );
+  };
+
+  const readyCount = models.filter((m) => m.ready).length;
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1E293B] pb-5">
+        <div>
+          <p className="text-xs font-medium text-[#94A3B8]">
+            Конфигурация озвучки, OCR-распознавания, видеозаписи и встроенных офлайн-моделей
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+            Настройки студии
+          </h1>
+        </div>
+      </div>
+
+      {/* Section 1: Independent Voice Tuning */}
+      <VoiceTuningPanels
+        profiles={voiceProfiles}
+        activeTestGender={activeTestGender}
+        onUpdateProfile={onUpdateVoiceProfile}
+        onResetProfile={onResetVoiceProfile}
+        onResetAll={onResetAllVoiceProfiles}
+        onTestRole={onTestRole}
+        onTestAllThree={onTestAllThree}
+        onStopSpeech={onStopSpeech}
+      />
+
+      {/* Section 2 & 3: OCR, Reading & Recording Settings */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+          <h2 className="text-lg font-semibold text-white">
+            Распознавание (OCR) и чтение
+          </h2>
+          <p className="mt-1 text-xs text-[#94A3B8]">
+            Параметры по умолчанию для читалки и захваченных страниц из браузера.
+          </p>
+
+          <div className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">
+                  Язык OCR по умолчанию
+                </label>
+                <select
+                  value={settings.defaultOcrLang}
+                  onChange={(e) =>
+                    update('defaultOcrLang', e.target.value as OcrLanguage)
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="rus">Русский (rus)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">
+                  Направление чтения
+                </label>
+                <select
+                  value={settings.defaultDirection}
+                  onChange={(e) =>
+                    update('defaultDirection', e.target.value as ReadingDirection)
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="vertical">Манхва · Сверху вниз</option>
+                  <option value="rtl">Манга · Справа налево</option>
+                  <option value="ltr">Маньхуа · Слева направо</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">
+                  Режим диктора
+                </label>
+                <select
+                  value={settings.voiceMode}
+                  onChange={(e) => update('voiceMode', e.target.value as VoiceMode)}
+                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="auto">Авто (Ж / М / Рассказчик)</option>
+                  <option value="female">Только женский голос</option>
+                  <option value="male">Только мужской голос</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">
+                  Предобработка контраста
+                </label>
+                <select
+                  value={settings.contrastMode}
+                  onChange={(e) => update('contrastMode', e.target.value as ContrastMode)}
+                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="normal">Оригинал страницы</option>
+                  <option value="adaptive">Адаптивное усиление текста</option>
+                  <option value="legacy178">Жёсткий порог 178</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs text-[#CBD5E1]">
+                <span>Общий темп речи</span>
+                <span className="font-mono-tabular font-semibold text-white">
+                  {settings.speechRate.toFixed(2)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.75"
+                max="1.4"
+                step="0.05"
+                value={settings.speechRate}
+                onChange={(e) => update('speechRate', parseFloat(e.target.value))}
+                className="mt-1.5 w-full accent-[#2563EB]"
+              />
+            </div>
+
+            <div className="space-y-2.5 border-t border-[#243044] pt-3">
+              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
+                <span>Эмоциональная окраска интонации (крик, вопрос, шёпот)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.expressiveMode}
+                  onChange={(e) => update('expressiveMode', e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
+                <span>ИИ-группировка облачков (озвучка кружочков / рассказчик)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.pipelineMode === 'fixed'}
+                  onChange={(e) =>
+                    update('pipelineMode', (e.target.checked ? 'fixed' : 'legacy') as PipelineMode)
+                  }
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
+                <span>Автоматически озвучивать после захвата картинки в браузере</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoSpeakOnCapture}
+                  onChange={(e) => update('autoSpeakOnCapture', e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+          <h2 className="text-lg font-semibold text-white">
+            Запись аудио и видео
+          </h2>
+          <p className="mt-1 text-xs text-[#94A3B8]">
+            Настройки экспорта озвученных глав в WAV-аудио и синхронное WEBM-видео.
+          </p>
+
+          <div className="mt-4 space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-[#CBD5E1]">
+                Разрешение видеозаписи
+              </label>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {(['720p', '1080p'] as const).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => update('videoQuality', q)}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      settings.videoQuality === q
+                        ? 'border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]'
+                        : 'border-[#243044] bg-[#0B0F17] text-[#CBD5E1] hover:bg-[#1E293B]'
+                    }`}
+                  >
+                    {q === '720p' ? 'HD 1280×720 (быстрее)' : 'Full HD 1920×1080'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2.5 border-t border-[#243044] pt-3">
+              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
+                <span>Налагать субтитры с ролью диктора в видеофайле</span>
+                <input
+                  type="checkbox"
+                  checked={settings.burnSubtitlesInVideo}
+                  onChange={(e) => update('burnSubtitlesInVideo', e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
+                <span>Подсвечивать активное облачко речи на странице в видео</span>
+                <input
+                  type="checkbox"
+                  checked={settings.highlightBubbleInVideo}
+                  onChange={(e) => update('highlightBubbleInVideo', e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
+                <span>Автосохранять захваченные картинки манги в «Сохранённые»</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoSaveCapturedImages}
+                  onChange={(e) => update('autoSaveCapturedImages', e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Section 4: Pre-bundled Offline Models */}
+      <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#243044] pb-4">
+          <div className="flex items-center gap-2.5">
+            <HardDrive className="h-5 w-5 text-[#3B82F6]" />
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Встроенные офлайн-модели (готовы внутри программы)
+              </h2>
+              <p className="text-xs text-[#94A3B8]">
+                Голосовая модель Silero и русский словарь OCR упакованы в сборку и работают офлайн.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={fetchModelStatus}
+              className="flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
+              <span>Проверить ({readyCount}/{models.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearOpfs}
+              className="flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:bg-[#1E293B]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Сбросить кэш OPFS</span>
+            </button>
+          </div>
+        </div>
+
+        {cacheMessage && (
+          <div className="mt-3 rounded-lg border border-[#22C55E]/30 bg-[#22C55E]/10 px-3 py-2 text-xs text-[#4ADE80]">
+            {cacheMessage}
+          </div>
+        )}
+
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {models.map((item) => (
+            <div
+              key={item.id}
+              className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-white">
+                  {item.label}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#94A3B8]">
+                  {item.group} · <span className="font-mono-tabular">{item.sizeMb} МБ</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0 text-xs font-semibold">
+                {item.ready ? (
+                  <span className="flex items-center gap-1 text-[#4ADE80]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Готова</span>
+                  </span>
+                ) : (
+                  <span className="text-[#FBBF24]">Ожидает</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};

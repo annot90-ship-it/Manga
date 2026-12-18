@@ -1,0 +1,62 @@
+name: MangaReader Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Electron & Electron Builder
+        run: npm install --no-save --legacy-peer-deps electron@35.1.5 electron-builder@26.0.12
+
+      - name: Pre-fetch Russian Silero TTS and rus OCR models
+        run: npm run prefetch-models
+
+      - name: Type-check application
+        run: npm run lint
+
+      - name: Build Windows NSIS installer (.exe)
+        run: npm run build:desktop
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MangaReader-Studio-Windows-x64
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish installer to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest-windows' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'MangaReader Studio (Windows x64)' }}
+          body: |
+            Автоматическая сборка установщика **MangaReader Studio** для Windows x64.
+            Включает офлайн-озвучку Silero v5 RU и русский словарь OCR (rus).
+          files: release/*.exe
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
