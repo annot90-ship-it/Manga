@@ -32,9 +32,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
 
         {contextLabel && (
-          <div className="hidden min-w-0 items-center gap-2 text-[11px] text-[#64748B] sm:flex">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[#64748B] sm:gap-2">
             <span aria-hidden="true">·</span>
-            <span className="truncate max-w-[360px] text-[#94A3B8]">{contextLabel}</span>
+            <span className="max-w-[155px] truncate text-[#94A3B8] sm:max-w-[360px]">
+              {contextLabel}
+            </span>
           </div>
         )}
       </div>

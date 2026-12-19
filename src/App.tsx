@@ -124,6 +124,7 @@ export function App() {
 
   const [leftSidebarSlot, setLeftSidebarSlot] = useState<HTMLDivElement | null>(null);
   const [rightSidebarSlot, setRightSidebarSlot] = useState<HTMLDivElement | null>(null);
+  const [mobilePane, setMobilePane] = useState<'left' | 'main' | 'right'>('main');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -267,6 +268,7 @@ export function App() {
     updateProgress(series.id, startPage);
     setShowAddMangaModal(false);
     setActiveTab('reader');
+    setMobilePane('main');
   };
 
   const handleOpenLibraryFolderInReader = (
@@ -429,6 +431,7 @@ export function App() {
     setSelectedSeriesId(id);
     updateProgress(id, 0);
     setActiveTab('reader');
+    setMobilePane('main');
 
     // Also persist captured frame in IndexedDB Library under "Захваты из браузера"
     void (async () => {
@@ -512,8 +515,12 @@ export function App() {
     (1024 * 1024)
   ).toFixed(1);
 
+  const showRightSidebar = activeTab !== 'browser';
+  const effectiveMobilePane =
+    !showRightSidebar && mobilePane === 'right' ? 'main' : mobilePane;
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B0F17] text-[#F8FAFC] md:h-screen md:overflow-hidden">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0B0F17] text-[#F8FAFC] md:h-screen">
       <input
         ref={fileInputRef}
         type="file"
@@ -529,12 +536,64 @@ export function App() {
         onSelectTab={(tab) => {
           if (tab !== activeTab) stopAllSpeech();
           setActiveTab(tab);
+          setMobilePane('main');
         }}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {/* Mobile Pane Switcher — keeps exact same studio panels accessible on phones */}
+      <div className="flex shrink-0 items-center gap-1 border-b border-[#1E293B] bg-[#0F1623] px-2 py-1.5 md:hidden">
+        <button
+          type="button"
+          onClick={() => setMobilePane('left')}
+          className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+            effectiveMobilePane === 'left'
+              ? 'bg-[#2563EB] text-white shadow-sm'
+              : 'bg-[#161E2E] text-[#CBD5E1] hover:text-white'
+          }`}
+        >
+          Меню и скан
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('main')}
+          className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+            effectiveMobilePane === 'main'
+              ? 'bg-[#2563EB] text-white shadow-sm'
+              : 'bg-[#161E2E] text-[#CBD5E1] hover:text-white'
+          }`}
+        >
+          {activeTab === 'reader' || activeTab === 'training'
+            ? 'Страница'
+            : activeTab === 'library'
+              ? 'Библиотека'
+              : activeTab === 'browser'
+                ? 'Браузер'
+                : activeTab === 'saved'
+                  ? 'Архив'
+                  : 'Настройки'}
+        </button>
+        {showRightSidebar && (
+          <button
+            type="button"
+            onClick={() => setMobilePane('right')}
+            className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              effectiveMobilePane === 'right'
+                ? 'bg-[#2563EB] text-white shadow-sm'
+                : 'bg-[#161E2E] text-[#CBD5E1] hover:text-white'
+            }`}
+          >
+            {activeTab === 'training' ? 'Правки' : 'Озвучка'}
+          </button>
+        )}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {/* LEFT STUDIO SIDEBAR */}
-        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#1E293B] bg-[#111722] p-3 md:w-[264px] md:overflow-y-auto md:border-r md:border-b-0 lg:w-[282px] xl:w-[296px]">
+        <aside
+          className={`${
+            effectiveMobilePane === 'left' ? 'flex flex-1 overflow-y-auto' : 'hidden'
+          } w-full shrink-0 flex-col justify-between border-b border-[#1E293B] bg-[#111722] p-3 md:flex md:flex-none md:w-[264px] md:overflow-y-auto md:border-r md:border-b-0 lg:w-[282px] xl:w-[296px]`}
+        >
           <div className="space-y-3">
             {/* Brand Identity */}
             <div className="flex items-center gap-2.5 px-0.5 pt-0.5">
@@ -558,6 +617,7 @@ export function App() {
                 onClick={() => {
                   if (activeTab !== 'reader') stopAllSpeech();
                   setActiveTab('reader');
+                  setMobilePane('main');
                 }}
                 className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'reader'
@@ -573,6 +633,7 @@ export function App() {
                 onClick={() => {
                   if (activeTab !== 'library') stopAllSpeech();
                   setActiveTab('library');
+                  setMobilePane('main');
                 }}
                 className={`flex flex-[1.2] items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'library'
@@ -588,6 +649,7 @@ export function App() {
                 onClick={() => {
                   if (activeTab !== 'browser') stopAllSpeech();
                   setActiveTab('browser');
+                  setMobilePane('main');
                 }}
                 className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'browser'
@@ -606,6 +668,7 @@ export function App() {
               onClick={() => {
                 if (activeTab !== 'training') stopAllSpeech();
                 setActiveTab('training');
+                setMobilePane('main');
               }}
               className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                 activeTab === 'training'
@@ -642,6 +705,7 @@ export function App() {
                 onClick={() => {
                   if (activeTab !== 'saved') stopAllSpeech();
                   setActiveTab('saved');
+                  setMobilePane('main');
                 }}
                 className={`flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'saved'
@@ -672,6 +736,7 @@ export function App() {
               onClick={() => {
                 if (activeTab !== 'settings') stopAllSpeech();
                 setActiveTab('settings');
+                setMobilePane('main');
               }}
               className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
                 activeTab === 'settings'
@@ -695,7 +760,11 @@ export function App() {
         </aside>
 
         {/* CENTER MAIN VIEWPORT */}
-        <main className="order-first flex min-h-[460px] min-w-0 flex-1 flex-col bg-[#080C12] md:order-none md:min-h-0">
+        <main
+          className={`${
+            effectiveMobilePane === 'main' ? 'flex' : 'hidden md:flex'
+          } min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#080C12]`}
+        >
           {activeTab === 'browser' && (
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <BrowserWorkspace
@@ -816,8 +885,12 @@ export function App() {
         </main>
 
         {/* RIGHT STUDIO SIDEBAR (hidden in Browser mode for a clean full-width browser) */}
-        {activeTab !== 'browser' && (
-          <aside className="flex w-full shrink-0 flex-col gap-3 border-t border-[#1E293B] bg-[#111722] p-3 md:w-[254px] md:overflow-y-auto md:border-t-0 md:border-l lg:w-[296px] xl:w-[344px]">
+        {showRightSidebar && (
+          <aside
+            className={`${
+              effectiveMobilePane === 'right' ? 'flex flex-1 overflow-y-auto' : 'hidden'
+            } w-full shrink-0 flex-col gap-3 border-t border-[#1E293B] bg-[#111722] p-3 md:flex md:flex-none md:w-[254px] md:overflow-y-auto md:border-t-0 md:border-l lg:w-[296px] xl:w-[344px]`}
+          >
             <div ref={setRightSidebarSlot} className="flex min-h-0 flex-1 flex-col gap-3.5" />
 
           {activeTab === 'saved' && (

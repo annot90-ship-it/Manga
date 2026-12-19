@@ -2749,10 +2749,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setZoomPercent((prev) => Math.max(50, Math.min(300, prev + delta)));
   };
 
-  const baseDisplayWidth = Math.max(240, viewportWidth - 114);
+  const sidePad = viewportWidth < 640 ? 20 : 114;
+  const baseDisplayWidth = Math.max(240, viewportWidth - sidePad);
   const fitMaxH = typeof window !== 'undefined' ? Math.max(360, window.innerHeight - 130) : 580;
   const fitScale = Math.min(
-    Math.max(240, viewportWidth - 114) / Math.max(1, canvasDims.w),
+    Math.max(240, viewportWidth - sidePad) / Math.max(1, canvasDims.w),
     fitMaxH / Math.max(1, canvasDims.h)
   );
   const displayWidth =
@@ -4270,7 +4271,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           disabled={safePageIdx <= 0}
           onClick={() => onChangePage(safePageIdx - 1)}
           aria-label="Предыдущая страница"
-          className="absolute left-3 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg border border-[#243044] bg-[#161E2E]/90 text-[#CBD5E1] shadow-lg transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-30"
+          className="absolute left-1.5 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg border border-[#243044] bg-[#161E2E]/90 text-[#CBD5E1] shadow-lg transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-30 sm:left-3 sm:h-9 sm:w-9"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -4281,7 +4282,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           disabled={safePageIdx >= activeSeries.pages.length - 1}
           onClick={() => onChangePage(safePageIdx + 1)}
           aria-label="Следующая страница"
-          className="absolute right-3 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg border border-[#243044] bg-[#161E2E]/90 text-[#CBD5E1] shadow-lg transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-30"
+          className="absolute right-1.5 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg border border-[#243044] bg-[#161E2E]/90 text-[#CBD5E1] shadow-lg transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-30 sm:right-3 sm:h-9 sm:w-9"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -4336,7 +4337,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             setIsPanning(false);
             setMagnifierPos(null);
           }}
-          className={`h-full w-full overflow-auto px-9 py-3 md:px-12 ${
+          className={`h-full w-full overflow-auto px-2 py-2 sm:px-9 sm:py-3 md:px-12 ${
             zoomMode === 'zoom' && !snippingActive
               ? isPanning
                 ? 'cursor-grabbing select-none'
@@ -4739,9 +4740,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       </div>
 
       {/* Bottom Pagination & Zoom Toolbar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-t border-[#1E293B] bg-[#111722] px-1.5 sm:px-2">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-1 overflow-x-auto border-t border-[#1E293B] bg-[#111722] px-1.5 sm:px-2">
         {/* Left Compact Studio Utilities */}
-        <div className="flex min-w-0 shrink items-center gap-0.5 sm:gap-1">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={onOpenLibraryModal}
