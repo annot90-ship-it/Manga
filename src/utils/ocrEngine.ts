@@ -2110,7 +2110,8 @@ function detectTextRoiCandidates(
   }
 
   return {
-    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 24, 24, 40, 4, 4),
+    // Connect close vertically stacked speech lines into one bubble ROI before OCR; 8px cells, bridge 7 = 56px.
+    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 24, 24, 40, 4, 7),
     darkRois: combinedDarkRois,
     darkCellMask: darkBoxMask,
     darkCellHits,
