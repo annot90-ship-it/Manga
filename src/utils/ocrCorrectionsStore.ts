@@ -14,7 +14,12 @@ export type FrameShape =
   | 'rect'
   | 'dark_box'
   | 'system'
-  | 'caption';
+  | 'caption'
+  | 'whisper'
+  | 'dark_bubble'
+  | 'angular_box'
+  | 'system_alert'
+  | 'system_quest';
 
 export const FRAME_SHAPE_LABELS: Record<FrameShape, string> = {
   oval: 'Овальное облако',
@@ -24,6 +29,11 @@ export const FRAME_SHAPE_LABELS: Record<FrameShape, string> = {
   dark_box: 'Тёмная плашка',
   system: 'Системное окно',
   caption: 'Серый комментарий',
+  whisper: 'Шёпот (пунктирная рамка)',
+  dark_bubble: 'Тёмное облако речи',
+  angular_box: 'Угловая / скошенная панель',
+  system_alert: 'Системное предупреждение',
+  system_quest: 'Системное окно задания',
 };
 
 export interface TextCorrectionRule {
@@ -195,6 +205,96 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
       saturation: 0.05,
       contrast: 69,
       aspectRatio: 2.4,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-whisper-bubble',
+    label: 'Шёпот (пунктирная рамка)',
+    role: 'auto_character',
+    shape: 'whisper',
+    description: 'Светлое компактное облако с пунктирным или очень тонким контуром. Часто обозначает тихую речь; форма сама по себе не гарантирует шёпот.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [150, 156, 165],
+      fillRgb: [250, 250, 250],
+      borderLuma: 155,
+      fillLuma: 250,
+      saturation: 0.04,
+      contrast: 95,
+      aspectRatio: 1.35,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-dark-speech-bubble',
+    label: 'Тёмное облако речи',
+    role: 'auto_character',
+    shape: 'dark_bubble',
+    description: 'Тёмная округлая или овальная реплика с контрастным светлым текстом. Может обозначать необычный голос, монстра или стилистически выделенную речь; назначение зависит от сцены.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [210, 218, 230],
+      fillRgb: [20, 24, 34],
+      borderLuma: 216,
+      fillLuma: 23,
+      saturation: 0.12,
+      contrast: 193,
+      aspectRatio: 1.45,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-angular-panel',
+    label: 'Угловая / скошенная панель',
+    role: 'neutral',
+    shape: 'angular_box',
+    description: 'Прямоугольное сообщение с обрезанными углами, многоугольным контуром или технологическими декоративными элементами. Геометрию нужно подтверждать по изображению.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [80, 110, 145],
+      fillRgb: [232, 238, 246],
+      borderLuma: 105,
+      fillLuma: 237,
+      saturation: 0.18,
+      contrast: 132,
+      aspectRatio: 1.8,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-system-alert',
+    label: 'Системное предупреждение / штраф',
+    role: 'neutral',
+    shape: 'system_alert',
+    description: 'Системная панель с акцентным красным, оранжевым или контрастным цветом для опасности, штрафа или провала. Цвет — визуальный признак, не самостоятельная гарантия значения.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [248, 90, 72],
+      fillRgb: [48, 20, 28],
+      borderLuma: 130,
+      fillLuma: 28,
+      saturation: 0.72,
+      contrast: 102,
+      aspectRatio: 1.9,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-system-quest',
+    label: 'Системное окно задания',
+    role: 'neutral',
+    shape: 'system_quest',
+    description: 'Структурированная игровая панель с заголовком и блоками цели, условий, награды или статуса. Обычно использует ровную рамку и технологический стиль; внутри может быть несколько текстовых зон.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [70, 175, 225],
+      fillRgb: [18, 38, 66],
+      borderLuma: 145,
+      fillLuma: 32,
+      saturation: 0.68,
+      contrast: 113,
+      aspectRatio: 1.7,
     },
     createdAt: 0,
   },
