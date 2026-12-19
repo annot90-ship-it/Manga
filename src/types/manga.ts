@@ -183,6 +183,7 @@ export interface AppSettings {
   highlightCurrentLine: boolean;
   subtitleFontSize: number;
   subtitleColor: string;
+  autoScrollEnabled: boolean;
   autoScrollSpeed: number;
   autoScrollPausePct: number;
 }

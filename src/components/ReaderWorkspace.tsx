@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   AudioLines,
+  BookmarkPlus,
   Camera,
   Check,
   ChevronLeft,
@@ -21,11 +22,13 @@ import {
   Pencil,
   Play,
   Plus,
+  Save,
   ScanText,
   Search,
   SlidersHorizontal,
   Square,
   Trash2,
+  Type,
   Upload,
   Video,
   Volume2,
@@ -63,6 +66,7 @@ import {
 import {
   findQuietGutterY,
   runComicOcr,
+  runOcrOnSingleCropWithMeta,
   warmUpOcrWorker,
 } from '../utils/ocrEngine';
 import {
@@ -75,16 +79,44 @@ import {
 } from '../utils/ttsEngine';
 import {
   applyCorrectionsToText,
+  boxesOverlapRatio,
+  buildPageSnapshotKey,
   clearCorrectionsDb,
   exportCorrectionsJsonFile,
+  extractFrameFingerprintFromCanvas,
+  FRAME_SHAPE_LABELS,
+  getPageSnapshot,
+  getUserLearnedWordSet,
   importCorrectionsJsonText,
   loadCorrectionsDb,
+  matchFrameTemplate,
+  persistCorrectionsToServer,
+  recordFrameTemplate,
   recordMissedBubble,
   recordTextCorrection,
+  removeFrameTemplate,
+  resolveRoleForTemplate,
+  savePageSnapshot,
   subscribeCorrections,
+  suggestFrameShape,
+  type FrameShape,
+  type FrameTemplateRole,
+  type FrameVisualFingerprint,
   type OcrCorrectionsDatabase,
 } from '../utils/ocrCorrectionsStore';
-import type { SpeakerGender } from '../utils/voiceAi';
+import {
+  getDictionaryStats,
+  subscribeDictionary,
+  verifyAndRepairTextWithDictionary,
+  type DetectedFontStyle,
+  type DictionaryStats,
+} from '../utils/russianMangaDict';
+import {
+  DictionaryAndWindowsModal,
+  type CatalogModalTab,
+} from './DictionaryAndWindowsModal';
+import { WindowShapePreview } from './WindowShapePreview';
+import { joinHyphenatedWraps, type SpeakerGender } from '../utils/voiceAi';
 import type { VoiceProfilesMap } from '../utils/voiceProfiles';
 
 interface ReaderWorkspaceProps {
@@ -240,6 +272,28 @@ let persistedFullPageOcr: {
 } | null = null;
 let persistedSeriesSignature: string | null = null;
 
+const AutoGrowTextarea: React.FC<
+  React.TextareaHTMLAttributes<HTMLTextAreaElement> & { maxPx?: number }
+> = ({ value, maxPx = 240, className = '', ...rest }) => {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextH = Math.min(maxPx, Math.max(46, el.scrollHeight));
+    el.style.height = `${nextH}px`;
+  }, [value, maxPx]);
+  return (
+    <textarea
+      ref={ref}
+      wrap="soft"
+      value={value}
+      className={`w-full resize-y overflow-y-auto whitespace-pre-wrap break-normal [overflow-wrap:normal] [word-break:normal] leading-relaxed ${className}`}
+      {...rest}
+    />
+  );
+};
+
 export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   mode = 'reader',
   leftSidebarSlot,
@@ -300,7 +354,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   const [liveReadingActive, setLiveReadingActive] = useState(false);
   const [isPreparingReading, setIsPreparingReading] = useState(false);
   const [readMemoryCount, setReadMemoryCount] = useState(() => persistedReadBlockKeys.size);
-  const [autoScrollActive, setAutoScrollActive] = useState(false);
+  const autoScrollActive = Boolean(settings.autoScrollEnabled);
+  const setAutoScrollActive = useCallback(
+    (next: boolean) => {
+      onUpdateSettings({ ...settingsRef.current, autoScrollEnabled: next });
+    },
+    [onUpdateSettings]
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isRecordingArmed, setIsRecordingArmed] = useState(false);
   const [isRecordingSession, setIsRecordingSession] = useState(false);
@@ -334,13 +394,15 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   const [snippingActive, setSnippingActive] = useState(false);
   const [cropRect, setCropRect] = useState<CropSelection | null>(null);
 
-  // Training Mode state: inline queue editing, manual missed-bubble insertion & corrections DB
+  // Training Mode state: inline queue editing, interactive move/resize frames, templates & text trainer
   const [correctionsDb, setCorrectionsDb] = useState<OcrCorrectionsDatabase>(() =>
     loadCorrectionsDb()
   );
   const correctionsImportRef = useRef<HTMLInputElement | null>(null);
-  const [trainingDrawActive, setTrainingDrawActive] = useState(false);
+  const [trainingToolMode, setTrainingToolMode] = useState<'none' | 'bubble' | 'template' | 'text'>('none');
   const [trainingStatus, setTrainingStatus] = useState('');
+  const [savingTrainingBusy, setSavingTrainingBusy] = useState(false);
+  const [singleCropOcrBusy, setSingleCropOcrBusy] = useState(false);
   const [editingBlockId, setEditingBlockId] = useState<number | null>(null);
   const [editDraftText, setEditDraftText] = useState('');
   const [editDraftGender, setEditDraftGender] = useState<SpeakerGender>('neutral');
@@ -355,9 +417,54 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     x1: number;
     y1: number;
   } | null>(null);
+  const [frameTemplateDraft, setFrameTemplateDraft] = useState<{
+    bbox: { x0: number; y0: number; x1: number; y1: number };
+    fingerprint: FrameVisualFingerprint;
+    label: string;
+    role: FrameTemplateRole;
+    shape: FrameShape;
+    previewDataUrl?: string;
+  } | null>(null);
+  const [dictStats, setDictStats] = useState<DictionaryStats>(() => getDictionaryStats());
+  const [catalogModal, setCatalogModal] = useState<{
+    open: boolean;
+    tab: CatalogModalTab;
+  }>({ open: false, tab: 'dictionary' });
+  useEffect(() => {
+    return subscribeDictionary(() => {
+      setDictStats(getDictionaryStats());
+    });
+  }, []);
+  const [textTrainerDraft, setTextTrainerDraft] = useState<{
+    bbox: { x0: number; y0: number; x1: number; y1: number };
+    ocrText: string;
+    correctedText: string;
+    scannedHint?: string;
+    fontStyle?: DetectedFontStyle;
+    loading: boolean;
+  } | null>(null);
   const [resynthesizingId, setResynthesizingId] = useState<number | null>(null);
+  const [draggedFramePreview, setDraggedFramePreview] = useState<{
+    blockId: number;
+    bbox: { x0: number; y0: number; x1: number; y1: number };
+  } | null>(null);
+  const displayScaleRef = useRef(1);
+  const frameDragRef = useRef<{
+    blockId: number;
+    handle: 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+    startClientX: number;
+    startClientY: number;
+    origBbox: { x0: number; y0: number; x1: number; y1: number };
+    currentBbox: { x0: number; y0: number; x1: number; y1: number };
+    didMove: boolean;
+  } | null>(null);
 
   useEffect(() => subscribeCorrections(() => setCorrectionsDb(loadCorrectionsDb())), []);
+  useEffect(() => {
+    setTrainingToolMode('none');
+    setCropRect(null);
+    setSnippingActive(false);
+  }, [mode]);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -483,8 +590,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     liveReadingRef.current = false;
     setIsPreparingReading(false);
     liveWakeupRef.current?.();
-    setAutoScrollActive(false);
-    autoScrollRef.current = false;
     stopAllSpeech();
     activeLiveBlockRef.current = null;
     isSpeakingNowRef.current = false;
@@ -542,7 +647,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   useEffect(() => {
     return () => {
       liveReadingRef.current = false;
-      autoScrollRef.current = false;
       scanAbortRef.current?.abort();
       prefetchAbortRef.current?.abort();
       liveWakeupRef.current?.();
@@ -886,6 +990,62 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               }
             }
 
+            // Apply learned OCR rules, visual frame templates, saved page snapshot overrides & missed bubbles
+            const dbSnapshot = loadCorrectionsDb();
+            const pageSnapKey = buildPageSnapshotKey(
+              page.title,
+              tileSet.width,
+              tileSet.totalHeight
+            );
+            const savedSnap = getPageSnapshot(pageSnapKey);
+            const savedMissedForPage = dbSnapshot.missedBubbles.filter(
+              (m) => m.pageKey === pageSnapKey && m.bbox
+            );
+
+            // Append saved missed bubbles that OCR skipped on this page
+            for (const mb of savedMissedForPage) {
+              if (!mb.bbox) continue;
+              const alreadyPresent = nextBlocks.some(
+                (blk) => blk.bbox && boxesOverlapRatio(blk.bbox, mb.bbox!) > 0.45
+              );
+              if (!alreadyPresent) {
+                nextBlocks.push({
+                  id: nextBlocks.length + 1,
+                  text: mb.text,
+                  gender: mb.gender,
+                  genderReason: 'Обучение (сохранённая рамка)',
+                  emotion: mb.gender === 'neutral' ? 'narration' : 'calm',
+                  aiConfidence: 100,
+                  confidence: 100,
+                  bbox: { ...mb.bbox },
+                });
+              }
+            }
+
+            // Apply saved snapshot overrides (manual text/role/moved bbox) and any snapshot-only blocks
+            if (savedSnap && savedSnap.blocks.length > 0) {
+              for (const sb of savedSnap.blocks) {
+                if (!sb.bbox) continue;
+                const matchIdx = nextBlocks.findIndex(
+                  (blk) => blk.bbox && boxesOverlapRatio(blk.bbox, sb.bbox!) > 0.42
+                );
+                if (matchIdx >= 0) {
+                  nextBlocks[matchIdx] = {
+                    ...nextBlocks[matchIdx],
+                    text: sb.text,
+                    gender: sb.gender,
+                    genderReason: sb.genderReason || 'Обучение (снимок страницы)',
+                    bbox: { ...sb.bbox },
+                  };
+                } else {
+                  nextBlocks.push({
+                    ...sb,
+                    bbox: { ...sb.bbox },
+                  });
+                }
+              }
+            }
+
             nextBlocks.sort((a, b) => {
               const ay = a.bbox?.y0 ?? 0;
               const by = b.bbox?.y0 ?? 0;
@@ -893,17 +1053,68 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               return (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0);
             });
 
+            const sampleCanvas =
+              dbSnapshot.frameTemplates.length > 0 ? document.createElement('canvas') : null;
+            let prevCharGender: SpeakerGender | undefined;
+
             const reindexedBlocks = nextBlocks.map((b, idx) => {
               const corrected = applyCorrectionsToText(b.text);
-              const nextGender = corrected.genderOverride ?? b.gender;
+              let nextGender: SpeakerGender = corrected.genderOverride ?? b.gender;
+              let nextReason = corrected.applied
+                ? `${b.genderReason} · автоправка`
+                : b.genderReason;
+
+              // Match visual frame template if this block wasn't explicitly set by manual override
+              const isManualRole = /обучение|добавлено|вручную/i.test(b.genderReason || '');
+              if (
+                sampleCanvas &&
+                dbSnapshot.frameTemplates.length > 0 &&
+                b.bbox &&
+                !corrected.genderOverride &&
+                !isManualRole
+              ) {
+                const sw = Math.max(8, Math.round(b.bbox.x1 - b.bbox.x0));
+                const sh = Math.max(8, Math.round(b.bbox.y1 - b.bbox.y0));
+                sampleCanvas.width = Math.min(96, sw);
+                sampleCanvas.height = Math.min(96, sh);
+                const sctx = sampleCanvas.getContext('2d');
+                if (sctx) {
+                  drawTileSetRegion(
+                    tileSet,
+                    b.bbox.x0,
+                    b.bbox.y0,
+                    sw,
+                    sh,
+                    sctx,
+                    0,
+                    0,
+                    sampleCanvas.width,
+                    sampleCanvas.height
+                  );
+                  const fp = extractFrameFingerprintFromCanvas(sampleCanvas);
+                  const matchedTpl = matchFrameTemplate(fp, dbSnapshot.frameTemplates);
+                  if (matchedTpl) {
+                    const resolved = resolveRoleForTemplate(
+                      matchedTpl,
+                      corrected.text,
+                      prevCharGender
+                    );
+                    nextGender = resolved.gender;
+                    nextReason = resolved.reason;
+                  }
+                }
+              }
+
+              if (nextGender === 'male' || nextGender === 'female') {
+                prevCharGender = nextGender;
+              }
+
               return {
                 ...b,
                 id: idx + 1,
                 text: corrected.text,
                 gender: nextGender,
-                genderReason: corrected.applied
-                  ? `${b.genderReason} · автоправка`
-                  : b.genderReason,
+                genderReason: nextReason,
               };
             });
 
@@ -1254,8 +1465,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setIsPreparingReading(false);
     setIsScanning(false);
     isScanningRef.current = false;
-    setAutoScrollActive(false);
-    autoScrollRef.current = false;
     liveWakeupRef.current?.();
     stopAllSpeech();
     bgmPlayer.stopAndReset();
@@ -1543,7 +1752,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               bottomReachedAt = null;
             }
           } else if (!isSpeakingNowRef.current && maxScroll > 0) {
-            setAutoScrollActive(false);
             return;
           }
         }
@@ -1770,6 +1978,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           fullPageOcrRef.current = { ...fullPageOcrRef.current, result: nextResult };
           persistedFullPageOcr = fullPageOcrRef.current;
         }
+        if (isTrainingMode && tileSetRef.current) {
+          const snapKey = buildPageSnapshotKey(
+            activePage.title,
+            tileSetRef.current.width,
+            tileSetRef.current.totalHeight
+          );
+          savePageSnapshot(snapKey, activePage.title, nextResult.groupedBlocks);
+        }
       }
       return nextResult;
     });
@@ -1819,6 +2035,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           fullPageOcrRef.current = { ...fullPageOcrRef.current, result: nextResult };
           persistedFullPageOcr = fullPageOcrRef.current;
         }
+        if (isTrainingMode && tileSetRef.current) {
+          const snapKey = buildPageSnapshotKey(
+            activePage.title,
+            tileSetRef.current.width,
+            tileSetRef.current.totalHeight
+          );
+          savePageSnapshot(snapKey, activePage.title, nextResult.groupedBlocks);
+        }
       }
       return nextResult;
     });
@@ -1846,12 +2070,290 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     }
   };
 
+  const syncActivePageSnapshot = useCallback((blocks: OcrGroupedBlock[]) => {
+    const page = activePageRef.current;
+    const ts = tileSetRef.current;
+    if (!page || !ts) return;
+    const snapKey = buildPageSnapshotKey(page.title, ts.width, ts.totalHeight);
+    savePageSnapshot(snapKey, page.title, blocks);
+  }, []);
+
+  const handleSaveTrainingAll = async () => {
+    if (savingTrainingBusy) return;
+    setSavingTrainingBusy(true);
+    try {
+      const blocks = ocrResultRef.current?.groupedBlocks;
+      if (blocks && blocks.length > 0 && activePageRef.current && tileSetRef.current) {
+        syncActivePageSnapshot(blocks);
+      }
+      const ok = await persistCorrectionsToServer();
+      const timeStr = new Date().toLocaleTimeString('ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setTrainingStatus(
+        ok
+          ? `Сохранено в память и файл (${timeStr})`
+          : `Сохранено в память браузера (${timeStr})`
+      );
+    } finally {
+      setSavingTrainingBusy(false);
+    }
+  };
+
+  const handleRunSingleCropOcr = async (
+    bbox: { x0: number; y0: number; x1: number; y1: number },
+    target: 'edit' | 'add'
+  ) => {
+    const ts = tileSetRef.current;
+    if (!ts || singleCropOcrBusy) return;
+    setSingleCropOcrBusy(true);
+    setTrainingStatus('Распознавание текста в выбранной рамке...');
+    try {
+      const ocr = await runOcrOnSingleCropWithMeta(
+        ts,
+        bbox,
+        ocrLangRef.current,
+        getUserLearnedWordSet()
+      );
+      const corrected = applyCorrectionsToText(ocr.text, { fontStyle: ocr.fontStyle });
+      if (target === 'edit') {
+        setEditDraftText(corrected.text);
+      } else {
+        setAddDraftText(corrected.text);
+      }
+      setTrainingStatus(
+        corrected.text
+          ? 'Текст рамки распознан — проверьте и сохраните'
+          : 'Текст не найден — попробуйте расширить рамку'
+      );
+    } catch {
+      setTrainingStatus('Ошибка распознавания выбранной рамки');
+    } finally {
+      setSingleCropOcrBusy(false);
+    }
+  };
+
+  const handleStartTemplateCapture = (bbox: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  }) => {
+    const ts = tileSetRef.current;
+    if (!ts) return;
+    const sw = Math.max(8, Math.round(bbox.x1 - bbox.x0));
+    const sh = Math.max(8, Math.round(bbox.y1 - bbox.y0));
+    const c = document.createElement('canvas');
+    c.width = Math.min(128, sw);
+    c.height = Math.min(128, sh);
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    drawTileSetRegion(ts, bbox.x0, bbox.y0, sw, sh, ctx, 0, 0, c.width, c.height);
+    const fp = extractFrameFingerprintFromCanvas(c);
+    const suggestedShape = suggestFrameShape(fp);
+    let previewDataUrl: string | undefined;
+    try {
+      const thumb = document.createElement('canvas');
+      const maxTw = 112;
+      const maxTh = 68;
+      const ratio = Math.min(maxTw / sw, maxTh / sh, 1);
+      thumb.width = Math.max(24, Math.round(sw * ratio));
+      thumb.height = Math.max(18, Math.round(sh * ratio));
+      const tctx = thumb.getContext('2d');
+      if (tctx) {
+        drawTileSetRegion(ts, bbox.x0, bbox.y0, sw, sh, tctx, 0, 0, thumb.width, thumb.height);
+        previewDataUrl = thumb.toDataURL('image/jpeg', 0.72);
+      }
+    } catch {
+      previewDataUrl = undefined;
+    }
+    setAddFormOpen(false);
+    setTextTrainerDraft(null);
+    setEditingBlockId(null);
+    setFrameTemplateDraft({
+      bbox,
+      fingerprint: fp,
+      label: '',
+      role: suggestedShape === 'rect' || suggestedShape === 'dark_box' || suggestedShape === 'system' || suggestedShape === 'caption' ? 'neutral' : 'auto_character',
+      shape: suggestedShape,
+      previewDataUrl,
+    });
+    setTrainingStatus('Рамка захвачена — проверьте вид окна и роль («Авто М/Ж» или «Рассказчик»)');
+  };
+
+  const handleStartTextTrainer = async (bbox: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  }) => {
+    const ts = tileSetRef.current;
+    if (!ts) return;
+    setAddFormOpen(false);
+    setFrameTemplateDraft(null);
+    setEditingBlockId(null);
+
+    // Find what the full-page scanner already read inside this region
+    const scanRes = ocrResultRef.current;
+    let scannedHint = '';
+    if (scanRes) {
+      let bestLineOverlap = 0;
+      let bestLineText = '';
+      for (const ln of scanRes.lines) {
+        const ov = boxesOverlapRatio(ln.bbox, bbox);
+        if (ov > 0.35 && ov > bestLineOverlap && ln.text.trim()) {
+          bestLineOverlap = ov;
+          bestLineText = ln.text.trim();
+        }
+      }
+      if (bestLineText) {
+        scannedHint = bestLineText;
+      } else {
+        let bestBlkOverlap = 0;
+        for (const blk of scanRes.groupedBlocks) {
+          if (!blk.bbox) continue;
+          const ov = boxesOverlapRatio(blk.bbox, bbox);
+          if (ov > 0.35 && ov > bestBlkOverlap && blk.text.trim()) {
+            bestBlkOverlap = ov;
+            scannedHint = blk.text.trim();
+          }
+        }
+      }
+    }
+
+    setTextTrainerDraft({
+      bbox,
+      ocrText: scannedHint,
+      correctedText: scannedHint,
+      scannedHint: scannedHint || undefined,
+      loading: true,
+    });
+    setTrainingStatus('Распознавание образца текста (без добавления озвучки)...');
+    try {
+      const userWords = getUserLearnedWordSet();
+      const ocr = await runOcrOnSingleCropWithMeta(ts, bbox, ocrLangRef.current, userWords);
+      const cleanedHint = scannedHint
+        ? verifyAndRepairTextWithDictionary(joinHyphenatedWraps(scannedHint), {
+            fontStyle: ocr.fontStyle,
+            userWords,
+          }).text
+        : '';
+      const effectiveOcr = verifyAndRepairTextWithDictionary(
+        joinHyphenatedWraps(ocr.text || cleanedHint),
+        { fontStyle: ocr.fontStyle, userWords }
+      ).text;
+      setTextTrainerDraft({
+        bbox,
+        ocrText: effectiveOcr,
+        correctedText: effectiveOcr,
+        scannedHint: cleanedHint || undefined,
+        fontStyle: ocr.fontStyle,
+        loading: false,
+      });
+      if (ocr.text) {
+        setTrainingStatus('Исправьте текст ниже и нажмите «Запомнить слово»');
+      } else if (cleanedHint) {
+        setTrainingStatus(
+          `Подставлено из скана страницы: «${cleanedHint}» — исправьте и запомните`
+        );
+      } else {
+        setTrainingStatus(
+          'OCR не увидел текст — введите оба поля или нажмите «Добавить как реплику»'
+        );
+      }
+    } catch {
+      setTextTrainerDraft({
+        bbox,
+        ocrText: scannedHint,
+        correctedText: scannedHint,
+        scannedHint: scannedHint || undefined,
+        loading: false,
+      });
+      setTrainingStatus(
+        scannedHint
+          ? 'Подставлено из скана страницы — исправьте и запомните'
+          : 'Ошибка распознавания образца текста'
+      );
+    }
+  };
+
+  // Interactive frame drag / 8-handle resize listeners (Training mode)
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = frameDragRef.current;
+      if (!drag) return;
+      const scale = Math.max(0.05, displayScaleRef.current);
+      const dx = (e.clientX - drag.startClientX) / scale;
+      const dy = (e.clientY - drag.startClientY) / scale;
+      if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) drag.didMove = true;
+
+      const maxW = canvasDims.w || 2000;
+      const maxH = canvasDims.h || 20000;
+      const minSize = 18;
+      let { x0, y0, x1, y1 } = drag.origBbox;
+
+      if (drag.handle === 'move') {
+        const w = x1 - x0;
+        const h = y1 - y0;
+        x0 = Math.max(0, Math.min(maxW - w, x0 + dx));
+        y0 = Math.max(0, Math.min(maxH - h, y0 + dy));
+        x1 = x0 + w;
+        y1 = y0 + h;
+      } else {
+        if (drag.handle.includes('w')) x0 = Math.max(0, Math.min(x1 - minSize, x0 + dx));
+        if (drag.handle.includes('e')) x1 = Math.min(maxW, Math.max(x0 + minSize, x1 + dx));
+        if (drag.handle.includes('n')) y0 = Math.max(0, Math.min(y1 - minSize, y0 + dy));
+        if (drag.handle.includes('s')) y1 = Math.min(maxH, Math.max(y0 + minSize, y1 + dy));
+      }
+
+      const rounded = {
+        x0: Math.round(x0),
+        y0: Math.round(y0),
+        x1: Math.round(x1),
+        y1: Math.round(y1),
+      };
+      drag.currentBbox = rounded;
+      setDraggedFramePreview({ blockId: drag.blockId, bbox: rounded });
+    };
+
+    const onUp = () => {
+      const drag = frameDragRef.current;
+      if (!drag) return;
+      frameDragRef.current = null;
+      setDraggedFramePreview(null);
+      if (!drag.didMove) return;
+
+      const prev = ocrResultRef.current;
+      if (!prev) return;
+      const nextBlocks = prev.groupedBlocks.map((b) =>
+        b.id === drag.blockId ? { ...b, bbox: { ...drag.currentBbox } } : b
+      );
+      const nextResult: OcrRunResult = { ...prev, groupedBlocks: nextBlocks };
+      persistOcrResultNow(nextResult);
+      syncActivePageSnapshot(nextBlocks);
+      setTrainingStatus(
+        `Рамка #${drag.blockId} обновлена (${drag.currentBbox.x1 - drag.currentBbox.x0}×${drag.currentBbox.y1 - drag.currentBbox.y0} px)`
+      );
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [canvasDims.w, canvasDims.h, syncActivePageSnapshot]);
+
   const openEditBlock = (block: OcrGroupedBlock) => {
     setEditingBlockId(block.id);
     setEditDraftText(block.text);
     setEditDraftGender(block.gender);
     setEditDraftPosition(String(block.id));
     setAddFormOpen(false);
+    setFrameTemplateDraft(null);
+    setTextTrainerDraft(null);
     setSelectedBlockId(block.id);
   };
 
@@ -1890,6 +2392,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     const reindexed = reordered.map((b, i) => ({ ...b, id: i + 1 }));
     const nextResult: OcrRunResult = { ...prev, groupedBlocks: reindexed };
     persistOcrResultNow(nextResult);
+    syncActivePageSnapshot(reindexed);
 
     // Record correction rule for future scans ("было -> стало")
     if (oldBlock.text.trim() !== nextText) {
@@ -1930,6 +2433,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   ) => {
     const count = ocrResultRef.current?.groupedBlocks.length ?? 0;
     setEditingBlockId(null);
+    setFrameTemplateDraft(null);
+    setTextTrainerDraft(null);
     setAddDraftBbox(bbox);
     setAddDraftText('');
     setAddDraftGender('male');
@@ -1978,9 +2483,19 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     const reindexed = nextList.map((b, i) => ({ ...b, id: i + 1 }));
     const nextResult: OcrRunResult = { ...prev, groupedBlocks: reindexed };
     persistOcrResultNow(nextResult);
+    syncActivePageSnapshot(reindexed);
 
-    // Log missed bubble sample into exportable JSON database
+    // Persist missed bubble sample so re-scanning restores it automatically
+    const snapKey =
+      activePageRef.current && tileSetRef.current
+        ? buildPageSnapshotKey(
+            activePageRef.current.title,
+            tileSetRef.current.width,
+            tileSetRef.current.totalHeight
+          )
+        : undefined;
     recordMissedBubble({
+      pageKey: snapKey,
       pageTitle: activePageRef.current?.title,
       text: nextText,
       gender: addDraftGender,
@@ -2188,6 +2703,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       ? Math.round(baseDisplayWidth * (zoomPercent / 100))
       : Math.max(220, Math.round(canvasDims.w * fitScale));
   const displayScale = displayWidth / Math.max(1, canvasDims.w);
+  displayScaleRef.current = displayScale;
 
   const activeSubtitleBlock =
     ocrResult?.groupedBlocks.find((b) => b.id === (speakingBlockId ?? selectedBlockId)) || null;
@@ -2202,20 +2718,110 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             <span>База правок</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
-            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5">
-              <div className="text-[#64748B]">Замены слов</div>
+          <div className="grid grid-cols-3 gap-1 text-[10px]">
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1.5 py-1.5 text-center">
+              <div className="text-[#64748B]">Слова</div>
               <div className="font-mono-tabular text-sm font-semibold text-white">
                 {correctionsDb.textRules.length}
               </div>
             </div>
-            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5">
-              <div className="text-[#64748B]">Добавлено рамок</div>
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1.5 py-1.5 text-center">
+              <div className="text-[#64748B]">Окна</div>
               <div className="font-mono-tabular text-sm font-semibold text-white">
                 {correctionsDb.missedBubbles.length}
               </div>
             </div>
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1.5 py-1.5 text-center">
+              <div className="text-[#64748B]">Рамки</div>
+              <div className="font-mono-tabular text-sm font-semibold text-white">
+                {correctionsDb.frameTemplates.length}
+              </div>
+            </div>
           </div>
+
+          <div className="space-y-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] p-2 text-[10px]">
+            <div className="text-center text-[#94A3B8]">
+              Словарь:{' '}
+              <span className="font-mono-tabular font-semibold text-[#E2E8F0]">
+                {dictStats.totalCount.toLocaleString('ru-RU')}
+              </span>{' '}
+              слов
+              {dictStats.customCount > 0 && (
+                <span className="ml-1 text-[#60A5FA]">
+                  (+{dictStats.customCount.toLocaleString('ru-RU')})
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => setCatalogModal({ open: true, tab: 'dictionary' })}
+                className="rounded-md border border-[#334155] bg-[#161E2E] px-1.5 py-1 text-[10px] font-semibold text-[#93C5FD] transition-colors hover:border-[#3B82F6] hover:text-white"
+              >
+                Словарь ±
+              </button>
+              <button
+                type="button"
+                onClick={() => setCatalogModal({ open: true, tab: 'windows' })}
+                className="rounded-md border border-[#334155] bg-[#161E2E] px-1.5 py-1 text-[10px] font-semibold text-[#6EE7B7] transition-colors hover:border-[#10B981] hover:text-white"
+              >
+                Справочник окон
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={savingTrainingBusy}
+            onClick={() => void handleSaveTrainingAll()}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#059669] disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{savingTrainingBusy ? 'Сохранение...' : 'Сохранить обучение'}</span>
+          </button>
+
+          {correctionsDb.frameTemplates.length > 0 && (
+            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[#243044] bg-[#0B0F17] p-1.5">
+              <div className="px-1 text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Шаблоны рамок
+              </div>
+              {correctionsDb.frameTemplates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="flex items-center gap-1.5 rounded px-1.5 py-1 text-[10.5px] text-[#E2E8F0] hover:bg-[#161E2E]"
+                >
+                  <WindowShapePreview
+                    shape={tpl.shape}
+                    fingerprint={tpl.fingerprint}
+                    previewDataUrl={tpl.previewDataUrl}
+                    size="sm"
+                    showTextSample={false}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{tpl.label}</span>
+                  <span
+                    className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold ${
+                      tpl.role === 'neutral'
+                        ? 'bg-[#F59E0B]/20 text-[#FBBF24]'
+                        : 'bg-[#3B82F6]/20 text-[#93C5FD]'
+                    }`}
+                  >
+                    {tpl.role === 'neutral' ? 'Расск.' : 'М/Ж'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Удалить шаблон рамки"
+                    onClick={() => {
+                      removeFrameTemplate(tpl.id);
+                      setTrainingStatus(`Шаблон «${tpl.label}» удалён`);
+                    }}
+                    className="text-[#64748B] hover:text-[#FCA5A5]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-1.5">
             <button
@@ -2250,7 +2856,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     const next = importCorrectionsJsonText(raw);
                     setCorrectionsDb(next);
                     setTrainingStatus(
-                      `Загружено: ${next.textRules.length} правил`
+                      `Загружено: ${next.textRules.length} правил, ${next.frameTemplates.length} рамок`
                     );
                   } catch {
                     setTrainingStatus('Ошибка чтения JSON файла');
@@ -2265,7 +2871,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             type="button"
             disabled={
               correctionsDb.textRules.length === 0 &&
-              correctionsDb.missedBubbles.length === 0
+              correctionsDb.missedBubbles.length === 0 &&
+              correctionsDb.frameTemplates.length === 0 &&
+              Object.keys(correctionsDb.pageSnapshots).length === 0
             }
             onClick={() => {
               clearCorrectionsDb();
@@ -2277,7 +2885,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </button>
 
           <p className="text-[10px] leading-snug text-[#64748B]">
-            Экспортированный JSON можно положить в папку <span className="text-[#94A3B8]">public/ocr-corrections.json</span> репозитория — новые сборки применят правки автоматически.
+            Кнопка «Сохранить обучение» записывает все правки, рамки и шаблоны прямо в программу и в{' '}
+            <span className="text-[#94A3B8]">public/ocr-corrections.json</span>.
           </p>
         </div>
       ) : (
@@ -2549,9 +3158,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {isTrainingMode ? (
         <div className="shrink-0 space-y-2 rounded-xl border border-[#2563EB]/40 bg-[#161E2E] p-2.5">
-          <div className="flex items-center gap-2 border-b border-[#243044] pb-1.5 text-xs font-semibold text-white">
-            <Crop className="h-3.5 w-3.5 text-[#3B82F6]" />
-            <span>Инструменты обучения</span>
+          <div className="flex items-center justify-between border-b border-[#243044] pb-1.5 text-xs font-semibold text-white">
+            <span className="flex items-center gap-2">
+              <Crop className="h-3.5 w-3.5 text-[#3B82F6]" />
+              <span>Инструменты обучения</span>
+            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5">
@@ -2561,17 +3172,57 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               onClick={() => {
                 setSnippingActive(false);
                 setCropRect(null);
-                setTrainingDrawActive((v) => !v);
+                setTrainingToolMode((m) => (m === 'bubble' ? 'none' : 'bubble'));
               }}
-              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors disabled:opacity-45 ${
-                trainingDrawActive
+              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10.5px] font-semibold transition-colors disabled:opacity-45 ${
+                trainingToolMode === 'bubble'
                   ? 'border-[#F59E0B] bg-[#F59E0B]/20 text-[#FCD34D]'
                   : 'border-[#2563EB] bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
               }`}
             >
               <Crop className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {trainingDrawActive ? 'Отмена рамки' : 'Выделить окно'}
+                {trainingToolMode === 'bubble' ? 'Отмена' : 'Выделить окно'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!activePage}
+              onClick={() => {
+                setSnippingActive(false);
+                setCropRect(null);
+                setTrainingToolMode((m) => (m === 'template' ? 'none' : 'template'));
+              }}
+              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10.5px] font-semibold transition-colors disabled:opacity-45 ${
+                trainingToolMode === 'template'
+                  ? 'border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7]'
+                  : 'border-[#243044] bg-[#0B0F17] text-[#E2E8F0] hover:border-[#10B981]/60 hover:text-white'
+              }`}
+            >
+              <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {trainingToolMode === 'template' ? 'Отмена' : 'Запомнить рамку'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!activePage}
+              onClick={() => {
+                setSnippingActive(false);
+                setCropRect(null);
+                setTrainingToolMode((m) => (m === 'text' ? 'none' : 'text'));
+              }}
+              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10.5px] font-semibold transition-colors disabled:opacity-45 ${
+                trainingToolMode === 'text'
+                  ? 'border-[#A855F7] bg-[#A855F7]/20 text-[#D8B4FE]'
+                  : 'border-[#243044] bg-[#0B0F17] text-[#E2E8F0] hover:border-[#A855F7]/60 hover:text-white'
+              }`}
+            >
+              <Type className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {trainingToolMode === 'text' ? 'Отмена' : 'Обучение текста'}
               </span>
             </button>
 
@@ -2579,16 +3230,313 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               type="button"
               disabled={!activePage}
               onClick={() => openAddBlockForm(null)}
-              className="flex items-center justify-center gap-1 rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5 text-[11px] font-semibold text-[#E2E8F0] hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-45"
+              className="flex items-center justify-center gap-1 rounded-lg border border-[#243044] bg-[#0B0F17] px-2 py-1.5 text-[10.5px] font-semibold text-[#E2E8F0] hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">Добавить</span>
             </button>
           </div>
 
-          {trainingDrawActive && (
+          <button
+            type="button"
+            disabled={savingTrainingBusy}
+            onClick={() => void handleSaveTrainingAll()}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#059669] disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{savingTrainingBusy ? 'Сохранение...' : 'Сохранить обучение'}</span>
+          </button>
+
+          {trainingToolMode === 'bubble' && (
             <div className="rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-2 py-1.5 text-[10.5px] text-[#FCD34D]">
-              Протяните мышью рамку вокруг пропущенного облачка на странице слева.
+              Протяните рамку вокруг пропущенного облачка — можно будет сразу распознать текст.
+            </div>
+          )}
+          {trainingToolMode === 'template' && (
+            <div className="rounded-lg border border-[#10B981]/40 bg-[#10B981]/10 px-2 py-1.5 text-[10.5px] text-[#6EE7B7]">
+              Обведите образец рамки (фон и контур без привязки к тексту). По умолчанию — «Авто (М/Ж)».
+            </div>
+          )}
+          {trainingToolMode === 'text' && (
+            <div className="rounded-lg border border-[#A855F7]/40 bg-[#A855F7]/10 px-2 py-1.5 text-[10.5px] text-[#D8B4FE]">
+              Обведите слово или фразу — добавит правило замены OCR БЕЗ создания озвучки.
+            </div>
+          )}
+
+          {trainingToolMode === 'none' && !addFormOpen && !frameTemplateDraft && !textTrainerDraft && (
+            <p className="text-[10px] leading-snug text-[#64748B]">
+              Кликните по любой рамке на странице, чтобы выбрать, перетащить или растянуть её за края/углы.
+            </p>
+          )}
+
+          {frameTemplateDraft && (
+            <div className="space-y-2 rounded-lg border border-[#10B981]/60 bg-[#0B0F17] p-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-white">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="h-3.5 w-3.5 rounded-sm border"
+                    style={{
+                      backgroundColor: `rgb(${frameTemplateDraft.fingerprint.fillRgb.join(',')})`,
+                      borderColor: `rgb(${frameTemplateDraft.fingerprint.borderRgb.join(',')})`,
+                    }}
+                  />
+                  <span>Запомнить рамку</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFrameTemplateDraft(null)}
+                  aria-label="Закрыть шаблон рамки"
+                  className="text-[#64748B] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={frameTemplateDraft.label}
+                onChange={(e) =>
+                  setFrameTemplateDraft((prev) =>
+                    prev ? { ...prev, label: e.target.value } : null
+                  )
+                }
+                placeholder="Название (напр. Белое облако / Системное окно)"
+                className="w-full rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1 text-xs text-white placeholder:text-[#64748B] focus:border-[#10B981] focus:outline-none"
+              />
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFrameTemplateDraft((prev) =>
+                      prev ? { ...prev, role: 'auto_character' } : null
+                    )
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                    frameTemplateDraft.role === 'auto_character'
+                      ? 'border-[#3B82F6] bg-[#2563EB] text-white'
+                      : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  Авто (М/Ж)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFrameTemplateDraft((prev) =>
+                      prev ? { ...prev, role: 'neutral' } : null
+                    )
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                    frameTemplateDraft.role === 'neutral'
+                      ? 'border-[#F59E0B] bg-[#D97706] text-white'
+                      : 'border-[#243044] bg-[#161E2E] text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  Рассказчик
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <WindowShapePreview
+                  shape={frameTemplateDraft.shape}
+                  fingerprint={frameTemplateDraft.fingerprint}
+                  previewDataUrl={frameTemplateDraft.previewDataUrl}
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-[10px] text-[#94A3B8]">Тип окна (для справочника):</div>
+                  <select
+                    value={frameTemplateDraft.shape}
+                    onChange={(e) =>
+                      setFrameTemplateDraft((prev) =>
+                        prev ? { ...prev, shape: e.target.value as FrameShape } : null
+                      )
+                    }
+                    className="w-full rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1 text-[11px] text-white focus:border-[#10B981] focus:outline-none"
+                  >
+                    {(Object.keys(FRAME_SHAPE_LABELS) as FrameShape[]).map((sh) => (
+                      <option key={sh} value={sh}>
+                        {FRAME_SHAPE_LABELS[sh]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="text-[10px] leading-snug text-[#94A3B8]">
+                {frameTemplateDraft.role === 'auto_character'
+                  ? 'Совместная рамка М/Ж: программа сама определит мужской или женский голос по тексту.'
+                  : 'Отдельная рамка для системных окон и слов рассказчика.'}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nextDb = recordFrameTemplate({
+                    label: frameTemplateDraft.label,
+                    role: frameTemplateDraft.role,
+                    shape: frameTemplateDraft.shape,
+                    previewDataUrl: frameTemplateDraft.previewDataUrl,
+                    fingerprint: frameTemplateDraft.fingerprint,
+                  });
+                  setCorrectionsDb(nextDb);
+                  const roleTitle =
+                    frameTemplateDraft.role === 'neutral' ? 'Рассказчик' : 'Авто М/Ж';
+                  setFrameTemplateDraft(null);
+                  setTrainingStatus(`Рамка запомнена (${roleTitle}) — сохраните обучение`);
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#059669]"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Сохранить шаблон рамки</span>
+              </button>
+            </div>
+          )}
+
+          {textTrainerDraft && (
+            <div className="space-y-2 rounded-lg border border-[#A855F7]/60 bg-[#0B0F17] p-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-white">
+                <span>Обучение текста (без озвучки)</span>
+                <button
+                  type="button"
+                  onClick={() => setTextTrainerDraft(null)}
+                  aria-label="Закрыть обучение текста"
+                  className="text-[#64748B] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {textTrainerDraft.fontStyle && !textTrainerDraft.loading && (
+                <div className="inline-flex items-center rounded bg-[#A855F7]/15 px-1.5 py-0.5 text-[9.5px] font-medium text-[#D8B4FE]">
+                  Справочник: {textTrainerDraft.fontStyle === 'cursive' ? 'прописной' : 'печатный'}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[10px] text-[#94A3B8]">
+                  <span>Распознал OCR (было):</span>
+                  {textTrainerDraft.scannedHint &&
+                    textTrainerDraft.ocrText !== textTrainerDraft.scannedHint && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTextTrainerDraft((prev) =>
+                            prev
+                              ? { ...prev, ocrText: prev.scannedHint || '' }
+                              : null
+                          )
+                        }
+                        className="truncate rounded bg-[#2563EB]/20 px-1.5 py-0.5 text-[9.5px] font-medium text-[#93C5FD] hover:bg-[#2563EB] hover:text-white"
+                      >
+                        Из скана: «{textTrainerDraft.scannedHint.slice(0, 18)}»
+                      </button>
+                    )}
+                </div>
+                <AutoGrowTextarea
+                  rows={2}
+                  disabled={textTrainerDraft.loading}
+                  value={textTrainerDraft.loading ? 'Распознавание...' : textTrainerDraft.ocrText}
+                  onChange={(e) =>
+                    setTextTrainerDraft((prev) =>
+                      prev ? { ...prev, ocrText: e.target.value } : null
+                    )
+                  }
+                  placeholder="Что считала программа..."
+                  className="rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-[#E2E8F0] focus:border-[#A855F7] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[10px] text-[#94A3B8]">Правильный текст (стало):</div>
+                <AutoGrowTextarea
+                  rows={2}
+                  disabled={textTrainerDraft.loading}
+                  value={textTrainerDraft.correctedText}
+                  onChange={(e) =>
+                    setTextTrainerDraft((prev) =>
+                      prev ? { ...prev, correctedText: e.target.value } : null
+                    )
+                  }
+                  placeholder="Как должно читаться..."
+                  className="rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white focus:border-[#A855F7] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              {!textTrainerDraft.loading && !textTrainerDraft.ocrText.trim() && (
+                <div className="rounded border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-1 text-[9.5px] leading-snug text-[#FCD34D]">
+                  Если программа совсем не увидела это слово (нечего заменять), нажмите «Добавить как реплику» — рамка и текст сразу попадут в очередь.
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={
+                  textTrainerDraft.loading ||
+                  !textTrainerDraft.ocrText.trim() ||
+                  !textTrainerDraft.correctedText.trim() ||
+                  textTrainerDraft.ocrText.trim() === textTrainerDraft.correctedText.trim()
+                }
+                onClick={() => {
+                  const fromVal = textTrainerDraft.ocrText.trim();
+                  const toVal = textTrainerDraft.correctedText.trim();
+                  const nextDb = recordTextCorrection({
+                    from: fromVal,
+                    to: toVal,
+                    note: `Словарь OCR (${activePageRef.current?.title || 'страница'})`,
+                  });
+                  setCorrectionsDb(nextDb);
+
+                  // Immediately apply the new rule to the active page queue too
+                  const prevRes = ocrResultRef.current;
+                  let updatedCount = 0;
+                  if (prevRes && prevRes.groupedBlocks.length > 0) {
+                    const nextBlocks = prevRes.groupedBlocks.map((b) => {
+                      const applied = applyCorrectionsToText(b.text);
+                      if (applied.text !== b.text) {
+                        updatedCount += 1;
+                        return { ...b, text: applied.text };
+                      }
+                      return b;
+                    });
+                    if (updatedCount > 0) {
+                      const nextResult: OcrRunResult = {
+                        ...prevRes,
+                        groupedBlocks: nextBlocks,
+                      };
+                      persistOcrResultNow(nextResult);
+                      syncActivePageSnapshot(nextBlocks);
+                    }
+                  }
+
+                  setTextTrainerDraft(null);
+                  setTrainingStatus(
+                    updatedCount > 0
+                      ? `Запомнено: ${fromVal} → ${toVal} (исправлено реплик: ${updatedCount})`
+                      : `Запомнено правило: ${fromVal} → ${toVal}`
+                  );
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#A855F7] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#9333EA] disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Запомнить слово</span>
+              </button>
+
+              {!textTrainerDraft.loading && !textTrainerDraft.ocrText.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const box = textTrainerDraft.bbox;
+                    const prefill = textTrainerDraft.correctedText.trim();
+                    setTextTrainerDraft(null);
+                    openAddBlockForm(box);
+                    if (prefill) setAddDraftText(prefill);
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#3B82F6]/60 bg-[#2563EB]/20 px-2.5 py-1 text-[11px] font-semibold text-[#93C5FD] hover:bg-[#2563EB] hover:text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Добавить как реплику</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -2610,27 +3558,37 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               </div>
 
               {addDraftBbox && (
-                <div className="flex items-center justify-between rounded bg-[#2563EB]/15 px-2 py-1 text-[10px] text-[#93C5FD]">
+                <div className="flex items-center justify-between gap-1 rounded bg-[#2563EB]/15 px-2 py-1 text-[10px] text-[#93C5FD]">
                   <span>
-                    Рамка: {Math.round(addDraftBbox.x1 - addDraftBbox.x0)}×
+                    {Math.round(addDraftBbox.x1 - addDraftBbox.x0)}×
                     {Math.round(addDraftBbox.y1 - addDraftBbox.y0)} px
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setAddDraftBbox(null)}
-                    className="text-[#CBD5E1] hover:text-white"
-                  >
-                    Сбросить
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={singleCropOcrBusy}
+                      onClick={() => void handleRunSingleCropOcr(addDraftBbox, 'add')}
+                      className="rounded bg-[#2563EB] px-1.5 py-0.5 font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                    >
+                      {singleCropOcrBusy ? 'Чтение...' : 'Распознать рамку'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddDraftBbox(null)}
+                      className="text-[#CBD5E1] hover:text-white"
+                    >
+                      Сбросить
+                    </button>
+                  </div>
                 </div>
               )}
 
-              <textarea
+              <AutoGrowTextarea
                 rows={2}
                 value={addDraftText}
                 onChange={(e) => setAddDraftText(e.target.value)}
                 placeholder="Введите текст пропущенной реплики..."
-                className="w-full resize-none rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white placeholder:text-[#64748B] focus:border-[#2563EB] focus:outline-none"
+                className="rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white placeholder:text-[#64748B] focus:border-[#2563EB] focus:outline-none"
               />
 
               <div className="flex items-center justify-between gap-2">
@@ -2958,22 +3916,35 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                   >
                     <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#93C5FD]">
                       <span>Редактирование #{blockIdx + 1}</span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingBlockId(null)}
-                        aria-label="Отменить редактирование"
-                        className="text-[#64748B] hover:text-white"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {block.bbox && (
+                          <button
+                            type="button"
+                            disabled={singleCropOcrBusy}
+                            onClick={() => void handleRunSingleCropOcr(block.bbox!, 'edit')}
+                            className="flex items-center gap-1 rounded bg-[#2563EB]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#93C5FD] hover:bg-[#2563EB] hover:text-white disabled:opacity-50"
+                          >
+                            <ScanText className="h-3 w-3" />
+                            <span>{singleCropOcrBusy ? 'Чтение...' : 'Распознать рамку'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingBlockId(null)}
+                          aria-label="Отменить редактирование"
+                          className="text-[#64748B] hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
 
-                    <textarea
+                    <AutoGrowTextarea
                       rows={2}
                       value={editDraftText}
                       onChange={(e) => setEditDraftText(e.target.value)}
                       autoFocus
-                      className="w-full resize-none rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white focus:border-[#2563EB] focus:outline-none"
+                      className="rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1.5 text-xs text-white focus:border-[#2563EB] focus:outline-none"
                     />
 
                     <div className="flex items-center justify-between gap-2">
@@ -3316,8 +4287,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 });
               })()}
 
-              {/* Active Bubble / Line Highlight Overlay (always visible with # badges in Training mode) */}
-              {(isTrainingMode || (settings.highlightCurrentLine && liveReadingActive)) &&
+              {/* Reader Mode SVG Highlight Overlay (non-interactive) */}
+              {!isTrainingMode &&
+                settings.highlightCurrentLine &&
+                liveReadingActive &&
                 ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
@@ -3326,7 +4299,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     preserveAspectRatio="none"
                     className="pointer-events-none absolute inset-0 h-full w-full"
                   >
-                    {ocrResult.groupedBlocks.map((block, idx) => {
+                    {ocrResult.groupedBlocks.map((block) => {
                       if (!block.bbox) return null;
                       const isActive =
                         speakingBlockId === block.id || selectedBlockId === block.id;
@@ -3337,6 +4310,58 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                           : block.gender === 'neutral'
                             ? 'rgba(245, 158, 11, 0.72)'
                             : 'rgba(59, 130, 246, 0.72)';
+                      const bx = Math.max(0, block.bbox.x0 - 4);
+                      const by = Math.max(0, block.bbox.y0 - 4);
+                      return (
+                        <rect
+                          key={block.id}
+                          x={bx}
+                          y={by}
+                          width={Math.max(12, block.bbox.x1 - block.bbox.x0 + 8)}
+                          height={Math.max(12, block.bbox.y1 - block.bbox.y0 + 8)}
+                          rx={6}
+                          fill={isActive ? 'rgba(37, 99, 235, 0.22)' : 'transparent'}
+                          stroke={strokeColor}
+                          strokeWidth={isActive ? 3.5 : 1.25}
+                          strokeDasharray={
+                            !isActive && block.gender === 'neutral' ? '6 3' : undefined
+                          }
+                        />
+                      );
+                    })}
+                  </svg>
+                )}
+
+              {/* Training Mode Interactive Moveable & 8-Handle Resizable Frames */}
+              {isTrainingMode &&
+                ocrResult &&
+                canvasDims.w > 0 &&
+                canvasDims.h > 0 && (
+                  <div
+                    className={`absolute inset-0 z-10 ${
+                      trainingToolMode !== 'none' || snippingActive
+                        ? 'pointer-events-none'
+                        : 'pointer-events-none'
+                    }`}
+                  >
+                    {ocrResult.groupedBlocks.map((block, idx) => {
+                      if (!block.bbox) return null;
+                      const activeBox =
+                        draggedFramePreview?.blockId === block.id
+                          ? draggedFramePreview.bbox
+                          : block.bbox;
+                      const isActive =
+                        speakingBlockId === block.id ||
+                        selectedBlockId === block.id ||
+                        editingBlockId === block.id ||
+                        draggedFramePreview?.blockId === block.id;
+                      const borderCol = isActive
+                        ? '#2563EB'
+                        : block.gender === 'female'
+                          ? 'rgba(236, 72, 153, 0.85)'
+                          : block.gender === 'neutral'
+                            ? 'rgba(245, 158, 11, 0.85)'
+                            : 'rgba(59, 130, 246, 0.85)';
                       const badgeBg = isActive
                         ? '#2563EB'
                         : block.gender === 'female'
@@ -3344,59 +4369,106 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                           : block.gender === 'neutral'
                             ? '#D97706'
                             : '#2563EB';
-                      const bx = Math.max(0, block.bbox.x0 - 4);
-                      const by = Math.max(0, block.bbox.y0 - 4);
+                      const left = activeBox.x0 * displayScale;
+                      const top = activeBox.y0 * displayScale;
+                      const width = Math.max(18, (activeBox.x1 - activeBox.x0) * displayScale);
+                      const height = Math.max(18, (activeBox.y1 - activeBox.y0) * displayScale);
+
+                      const beginDrag = (
+                        e: React.MouseEvent,
+                        handle: 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+                      ) => {
+                        if (trainingToolMode !== 'none' || snippingActive || e.button !== 0) {
+                          return;
+                        }
+                        e.stopPropagation();
+                        e.preventDefault();
+                        setSelectedBlockId(block.id);
+                        frameDragRef.current = {
+                          blockId: block.id,
+                          handle,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origBbox: { ...block.bbox! },
+                          currentBbox: { ...block.bbox! },
+                          didMove: false,
+                        };
+                      };
+
+                      const handles: {
+                        key: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+                        className: string;
+                      }[] = [
+                        { key: 'nw', className: '-left-1.5 -top-1.5 cursor-nwse-resize' },
+                        { key: 'n', className: 'left-1/2 -top-1.5 -translate-x-1/2 cursor-ns-resize' },
+                        { key: 'ne', className: '-right-1.5 -top-1.5 cursor-nesw-resize' },
+                        { key: 'e', className: '-right-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize' },
+                        { key: 'se', className: '-right-1.5 -bottom-1.5 cursor-nwse-resize' },
+                        { key: 's', className: 'left-1/2 -bottom-1.5 -translate-x-1/2 cursor-ns-resize' },
+                        { key: 'sw', className: '-left-1.5 -bottom-1.5 cursor-nesw-resize' },
+                        { key: 'w', className: '-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize' },
+                      ];
+
                       return (
-                        <g key={block.id}>
-                          <rect
-                            x={bx}
-                            y={by}
-                            width={Math.max(12, block.bbox.x1 - block.bbox.x0 + 8)}
-                            height={Math.max(12, block.bbox.y1 - block.bbox.y0 + 8)}
-                            rx={6}
-                            fill={
-                              isActive
-                                ? 'rgba(37, 99, 235, 0.22)'
-                                : isTrainingMode
-                                  ? 'rgba(15, 23, 42, 0.08)'
-                                  : 'transparent'
-                            }
-                            stroke={strokeColor}
-                            strokeWidth={isActive ? 3.5 : isTrainingMode ? 2.2 : 1.25}
-                            strokeDasharray={
-                              !isActive && block.gender === 'neutral' ? '6 3' : undefined
-                            }
-                          />
-                          {isTrainingMode && (
+                        <div
+                          key={block.id}
+                          onMouseDown={(e) => beginDrag(e, 'move')}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            openEditBlock(block);
+                          }}
+                          style={{
+                            left,
+                            top,
+                            width,
+                            height,
+                            borderColor: borderCol,
+                            borderStyle: !isActive && block.gender === 'neutral' ? 'dashed' : 'solid',
+                            backgroundColor: isActive
+                              ? 'rgba(37, 99, 235, 0.18)'
+                              : 'rgba(15, 23, 42, 0.08)',
+                          }}
+                          className={`group/frame absolute rounded-[5px] border-2 ${
+                            trainingToolMode === 'none' && !snippingActive
+                              ? 'pointer-events-auto cursor-move'
+                              : 'pointer-events-none'
+                          }`}
+                        >
+                          <div
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              openEditBlock(block);
+                            }}
+                            style={{ backgroundColor: badgeBg }}
+                            title="Нажмите для редактирования текста и кнопки «Распознать рамку»"
+                            className="absolute -top-5 left-0 flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-bold leading-none text-white shadow"
+                          >
+                            <span>#{idx + 1}</span>
+                          </div>
+
+                          {trainingToolMode === 'none' && !snippingActive && (
                             <>
-                              <rect
-                                x={bx}
-                                y={Math.max(0, by - 22)}
-                                width={idx + 1 >= 100 ? 44 : idx + 1 >= 10 ? 36 : 28}
-                                height={20}
-                                rx={4}
-                                fill={badgeBg}
-                              />
-                              <text
-                                x={bx + 6}
-                                y={Math.max(14, by - 7)}
-                                fill="#FFFFFF"
-                                fontSize="13"
-                                fontWeight="700"
-                                fontFamily="monospace"
-                              >
-                                #{idx + 1}
-                              </text>
+                              {handles.map((h) => (
+                                <div
+                                  key={h.key}
+                                  onMouseDown={(e) => beginDrag(e, h.key)}
+                                  className={`absolute h-3 w-3 rounded-xs border border-white bg-[#2563EB] shadow transition-opacity ${h.className} ${
+                                    isActive
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover/frame:opacity-90'
+                                  }`}
+                                />
+                              ))}
                             </>
                           )}
-                        </g>
+                        </div>
                       );
                     })}
-                  </svg>
+                  </div>
                 )}
 
-              {/* Snipping Crop Overlay OR Training Missed-Bubble Drawing Overlay */}
-              {(snippingActive || trainingDrawActive) && (
+              {/* Snipping Crop Overlay OR Training Tool Drawing Overlay */}
+              {(snippingActive || trainingToolMode !== 'none') && (
                 <div
                   onMouseDown={(e) => {
                     e.stopPropagation();
@@ -3419,25 +4491,34 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                   }}
                   onMouseUp={async (e) => {
                     const box = e.currentTarget.getBoundingClientRect();
+                    const activeTool = trainingToolMode;
                     if (cropRect) {
                       const x = Math.min(cropRect.startX, cropRect.endX);
                       const y = Math.min(cropRect.startY, cropRect.endY);
                       const w = Math.abs(cropRect.endX - cropRect.startX);
                       const h = Math.abs(cropRect.endY - cropRect.startY);
-                      if (w > 16 && h > 16) {
+                      if (w > 12 && h > 12) {
                         const norm = {
                           x: Math.max(0, x / box.width),
                           y: Math.max(0, y / box.height),
                           w: Math.min(1, w / box.width),
                           h: Math.min(1, h / box.height),
                         };
-                        if (trainingDrawActive) {
-                          const x0 = Math.round(norm.x * canvasDims.w);
-                          const y0 = Math.round(norm.y * canvasDims.h);
-                          const x1 = Math.round((norm.x + norm.w) * canvasDims.w);
-                          const y1 = Math.round((norm.y + norm.h) * canvasDims.h);
-                          openAddBlockForm({ x0, y0, x1, y1 });
-                          setTrainingDrawActive(false);
+                        const bbox = {
+                          x0: Math.round(norm.x * canvasDims.w),
+                          y0: Math.round(norm.y * canvasDims.h),
+                          x1: Math.round((norm.x + norm.w) * canvasDims.w),
+                          y1: Math.round((norm.y + norm.h) * canvasDims.h),
+                        };
+                        if (activeTool === 'bubble') {
+                          openAddBlockForm(bbox);
+                          setTrainingToolMode('none');
+                        } else if (activeTool === 'template') {
+                          handleStartTemplateCapture(bbox);
+                          setTrainingToolMode('none');
+                        } else if (activeTool === 'text') {
+                          setTrainingToolMode('none');
+                          void handleStartTextTrainer(bbox);
                         } else {
                           await handleSaveSnapshot(norm);
                         }
@@ -3451,9 +4532,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                   {cropRect && (
                     <div
                       className={`pointer-events-none absolute border-2 ${
-                        trainingDrawActive
-                          ? 'border-[#F59E0B] bg-[#F59E0B]/20'
-                          : 'border-[#2563EB] bg-[#2563EB]/20'
+                        trainingToolMode === 'template'
+                          ? 'border-[#10B981] bg-[#10B981]/20'
+                          : trainingToolMode === 'text'
+                            ? 'border-[#A855F7] bg-[#A855F7]/20'
+                            : trainingToolMode === 'bubble'
+                              ? 'border-[#F59E0B] bg-[#F59E0B]/20'
+                              : 'border-[#2563EB] bg-[#2563EB]/20'
                       }`}
                       style={{
                         left: Math.min(cropRect.startX, cropRect.endX),
@@ -3707,6 +4792,19 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </button>
         </div>
       </div>
+      {catalogModal.open &&
+        createPortal(
+          <DictionaryAndWindowsModal
+            open={catalogModal.open}
+            initialTab={catalogModal.tab}
+            correctionsDb={correctionsDb}
+            userWords={getUserLearnedWordSet(correctionsDb)}
+            onUpdateCorrectionsDb={setCorrectionsDb}
+            onStatus={(msg) => setTrainingStatus(msg)}
+            onClose={() => setCatalogModal((prev) => ({ ...prev, open: false }))}
+          />,
+          document.body
+        )}
     </div>
   );
 };

@@ -6,7 +6,12 @@ import {
   type SileroSynthesisPriority,
   warmUpSilero,
 } from './sileroOffline';
-import type { EmotionTone, SpeakerGender } from './voiceAi';
+import {
+  expandVocalScreamDashes,
+  joinHyphenatedWraps,
+  type EmotionTone,
+  type SpeakerGender,
+} from './voiceAi';
 import {
   DEFAULT_VOICE_PROFILES,
   type VoiceProfilesMap,
@@ -261,12 +266,13 @@ async function playWavBufferWithTimbre(params: {
 }
 
 function prepareSpeechText(text: string): string {
-  return text
-    .replace(/(\p{L})-\s*\n\s*(?=\p{L})/gu, '$1')
-    .replace(/(?<!\p{L})(\p{Lu}{2,})(?!\p{L})/gu, (word) => word.toLowerCase())
-    .split(/\s+/)
-    .filter((token) => !/^[\p{P}\p{S}]+$/u.test(token))
-    .join(' ')
+  const joined = joinHyphenatedWraps(text);
+  const expanded = expandVocalScreamDashes(joined)
+    .replace(/(?<!\p{L})(\p{Lu}{2,})(?!\p{L})/gu, (word) => word.toLowerCase());
+  // Preserve intentional double spaces created by expandVocalScreamDashes ("а  а  а")
+  return expanded
+    .replace(/(^|\s)[\p{P}\p{S}]+(?=\s|$)/gu, '$1')
+    .replace(/[ \t]{3,}/g, '  ')
     .replace(/\s+([,.;:!?…])/g, '$1')
     .trim();
 }

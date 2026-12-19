@@ -24,7 +24,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <BookOpen className="h-3.5 w-3.5" />
           </span>
           <span className="text-xs font-semibold tracking-tight text-[#F8FAFC]">
-            Manga-Re-St
+            Manga-Озвучка
           </span>
           <span className="font-mono-tabular text-[11px] font-medium text-[#64748B]">
             v1.0.0

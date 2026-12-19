@@ -351,3 +351,125 @@ export function analyzeDialogueLine(params: {
     reason: reasons.slice(0, 2).join(', ') || 'Контекстный анализ реплики',
   };
 }
+
+const KEEP_HYPHEN_RIGHT_PARTICLES = new Set([
+  'то', 'либо', 'нибудь', 'таки', 'ка', 'тка', 'с', 'де', 'ста',
+]);
+
+const KEEP_HYPHEN_PO_SUFFIXES = new Set([
+  'моему', 'твоему', 'нашему', 'вашему', 'своему',
+  'русски', 'английски', 'японски', 'корейски', 'китайски', 'немецки', 'французски',
+  'прежнему', 'новому', 'старому', 'другому', 'настоящему', 'свойски',
+  'тихоньку', 'немногу', 'нескольку', 'видимому', 'любому', 'всякому',
+  'хорошему', 'плохому', 'доброму', 'честному', 'секрету', 'волчьи', 'человечески',
+  'мужски', 'женски', 'детски', 'королевски', 'дружески', 'зверски', 'братски',
+]);
+
+const KEEP_HYPHEN_EXACT_PAIRS = new Set([
+  'из-за', 'из-под', 'во-первых', 'во-вторых', 'во-третьих', 'в-четвертых', 'в-четвёртых',
+  'мало-помалу', 'все-таки', 'всё-таки', 'точь-в-точь', 'как-никак', 'так-так', 'ну-ну',
+  'кое-кто', 'кое-что', 'кое-где', 'кое-как', 'кое-когда', 'кое-куда', 'кое-какой',
+  'давным-давно', 'крест-накрест', 'едва-едва', 'чуть-чуть', 'еле-еле',
+  'пол-литра', 'пол-часа', 'пол-года', 'пол-дня', 'пол-ночи', 'пол-мира', 'пол-жизни',
+  'куда-то', 'кто-то', 'что-то', 'где-то', 'как-то', 'когда-то', 'почему-то', 'зачем-то',
+  'какой-то', 'какая-то', 'какое-то', 'какие-то', 'чей-то', 'чья-то', 'чьё-то',
+  'наконец-то', 'просто-напросто',
+]);
+
+function shouldKeepHyphenBetween(left: string, right: string): boolean {
+  const l = left.toLowerCase();
+  const r = right.toLowerCase();
+  if (!l || !r) return false;
+  if (KEEP_HYPHEN_EXACT_PAIRS.has(`${l}-${r}`)) return true;
+  if (KEEP_HYPHEN_RIGHT_PARTICLES.has(r)) return true;
+  if (l === 'кое' || l === 'из' || l === 'пол') return true;
+  if (l === 'по' && KEEP_HYPHEN_PO_SUFFIXES.has(r)) return true;
+  if (l === r && l.length >= 2) return true;
+  return false;
+}
+
+const WRAP_DASH_CLASS = '[-‐‑‒–—―−\\u00AD\\uFE63\\uFF0D]';
+const WRAP_PREV_RE = new RegExp(`(\\p{L}+)${WRAP_DASH_CLASS}+$`, 'u');
+const WRAP_INLINE_RE = new RegExp(
+  `(\\p{L}+)${WRAP_DASH_CLASS}+\\s+(\\p{L}+)`,
+  'gu'
+);
+
+/**
+ * Joins two consecutive OCR lines when the first ends with a word-wrap hyphen
+ * (e.g. "НЕЗНАКОМЫЙ ПО-" + "ТОЛОК" -> "НЕЗНАКОМЫЙ ПОТОЛОК"), while preserving
+ * real Russian hyphenated words like "кто-то", "всё-таки", "по-моему".
+ */
+export function joinBrokenLinePair(prevLine: string, nextLine: string): string {
+  const prev = prevLine.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  const next = nextLine.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!prev) return next;
+  if (!next) return prev;
+
+  // Match a trailing wrap hyphen/dash glued directly to a letter (never " — " or " - " dialogue dashes)
+  const prevMatch = prev.match(WRAP_PREV_RE);
+  const nextMatch = next.match(/^(\p{L}+)/u);
+  if (prevMatch && nextMatch) {
+    const leftWord = prevMatch[1];
+    const rightWord = nextMatch[1];
+    const strippedPrev = prev.slice(0, prev.length - prevMatch[0].length) + leftWord;
+    if (shouldKeepHyphenBetween(leftWord, rightWord)) {
+      return `${strippedPrev}-${next}`;
+    }
+    return `${strippedPrev}${next}`;
+  }
+  return `${prev} ${next}`;
+}
+
+/**
+ * Joins wrapped hyphenated words inside text both across newlines ("по-\nтолок")
+ * and when OCR already flattened a line break into any whitespace ("ПЛЕ- ВАТЬ", "ПЛЕ-\u00A0ВАТЬ").
+ * Preserves dialogue dashes ("МИРЕ — МНЕ") and genuine Russian hyphenated words ("наконец-то", "кто-то").
+ */
+export function joinHyphenatedWraps(text: string): string {
+  if (!text) return text;
+  // Remove invisible zero-width chars and soft hyphens inside words
+  let out = text
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/(\p{L})\u00AD+(\p{L})/gu, '$1$2');
+  // Join explicit line-break hyphens ("по-\nтолок" -> "потолок")
+  // and inline flattened line-wrap hyphens ("ПЛЕ- ВАТЬ" -> "ПЛЕВАТЬ"),
+  // handling non-breaking spaces (\u00A0) and glued dashes, while never touching " — ".
+  out = out.replace(WRAP_INLINE_RE, (_full, left: string, right: string) => {
+    if (shouldKeepHyphenBetween(left, right)) {
+      return `${left}-${right}`;
+    }
+    return `${left}${right}`;
+  });
+  return out;
+}
+
+/**
+ * Replaces hyphens inside comic scream, stutter, or laughter chains
+ * (e.g. "А-А-А", "А-А-А-", "А-ХА-А-А-", "ХА-ХА-ХА", "ДА-А-А", "НЕ-ЕТ")
+ * with double spaces ("а  а  а", "а  ха  а  а") so TTS spaces out each syllable smoothly.
+ * Genuine Russian hyphenated words like "наконец-то", "кто-то", "всё-таки", "по-моему" stay intact.
+ */
+export function expandVocalScreamDashes(text: string): string {
+  if (!text) return text;
+  return text.replace(
+    /(?<!\p{L})((?:\p{L}{1,3}[-‐‑‒–—−]+)+\p{L}{1,3})[-‐‑‒–—−]*(?!\p{L})/gu,
+    (fullMatch, core: string) => {
+      const parts = core.split(/[-‐‑‒–—−]+/).filter(Boolean);
+      if (parts.length < 2) return fullMatch;
+      // Preserve real 2-part Russian hyphenated words (e.g. "наконец-то", "кто-то", "из-за")
+      if (parts.length === 2 && shouldKeepHyphenBetween(parts[0], parts[1])) {
+        return fullMatch;
+      }
+      // Preserve genuine 3-part Russian hyphenated compounds like "точь-в-точь"
+      const lowerCore = parts.map((p) => p.toLowerCase()).join('-');
+      if (KEEP_HYPHEN_EXACT_PAIRS.has(lowerCore)) {
+        return fullMatch;
+      }
+      // Scream / laugh / stutter chain -> double-spaced pauses for expressive TTS
+      return parts.join('  ');
+    }
+  );
+}
+
+

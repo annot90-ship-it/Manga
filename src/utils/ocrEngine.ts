@@ -13,9 +13,17 @@ import type {
 import { drawTileSetRegion, type CanvasTileSet } from './canvasCompositor';
 import {
   analyzeDialogueLine,
+  joinBrokenLinePair,
+  joinHyphenatedWraps,
   type BubbleFrameKind,
   type SpeakerGender,
 } from './voiceAi';
+import {
+  detectFontStyleFromCanvas,
+  stripStraySlashesInsideWords,
+  verifyAndRepairTextWithDictionary,
+  type DetectedFontStyle,
+} from './russianMangaDict';
 
 export type OcrCanvasSource = HTMLCanvasElement | CanvasTileSet;
 
@@ -279,12 +287,17 @@ function cleanLine(raw: string, mode: PipelineMode): string {
     .replace(/(?<![\p{L}\d])[фоo][\$§](?![\p{L}\d])/gu, 'фу')
     .replace(/([\p{Script=Cyrillic}])[\$§]+/gu, '$1')
     .replace(/[\$§]+([\p{Script=Cyrillic}])/gu, '$1');
+  // Merge stray OCR slashes inside Cyrillic words (e.g. "П/ЛЕВАТЬ" / "П/ ЛЕВАТЬ" -> "ПЛЕВАТЬ")
+  // BEFORE stripShortNoise runs so the leading fragment isn't dropped
+  s = stripStraySlashesInsideWords(s);
   s = s.replace(/^(?:[БВГДЖЗЙКЛМНПРСТФХЦЧШЩЪЬ]{4,}|[АЕЁИОУЫЭЮЯ][БВГДЖЗЙКЛМНПРСТФХЦЧШЩЪЬ]{3,})\s+(?=\p{L})/u, '');
 
   const meaningfulShortTokens = new Set([
     'я', 'и', 'а', 'в', 'к', 'с', 'о', 'у', 'не', 'ни', 'но', 'на', 'по',
     'за', 'из', 'от', 'до', 'то', 'ли', 'же', 'он', 'мы', 'ты', 'вы',
     'да', 'нет', 'ну', 'ах', 'ох', 'эх', 'ух', 'ой', 'ай', 'хм', 'эй', 'фу', 'оу',
+    'аа', 'оо', 'ээ', 'уу', 'ии', 'мм', 'ха', 'хи', 'хе', 'хо', 'гы', 'га', 'ба',
+    'аха', 'ого', 'эге', 'тс', 'тсс', 'бр', 'брр', 'пф', 'пфф', 'ура',
   ]);
 
   const rawTokens = s.split(/\s+/).filter(Boolean);
@@ -323,7 +336,16 @@ function cleanLine(raw: string, mode: PipelineMode): string {
       .join(' ');
     return stripShortNoise(s.trim());
   }
-  return stripShortNoise(s.replace(/[|_~^°¬©®™[\]{}]/g, '').replace(/\s+/g, ' ').trim());
+  const cleaned = joinHyphenatedWraps(
+    stripShortNoise(
+      s
+        .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸]/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/([!?…])\s*[,;:'`´′″•·¨¸]+$/u, '$1')
+        .trim()
+    )
+  );
+  return verifyAndRepairTextWithDictionary(cleaned, { fontStyle: 'print' }).text;
 }
 
 interface RawBox {
@@ -417,18 +439,12 @@ function joinClusterLines(items: RawBox[]): string {
     const t = item.text.trim();
     if (!t) continue;
     // Join Russian/Latin hyphenated line wraps cleanly: "НЕЗНАКОМЫЙ ПО-" + "ТОЛОК" -> "НЕЗНАКОМЫЙ ПОТОЛОК"
-    if (
-      out.endsWith('-') &&
-      !out.endsWith(' -') &&
-      !out.endsWith('—') &&
-      /^\p{L}/u.test(t)
-    ) {
-      out = out.slice(0, -1) + t;
-    } else {
-      out += (out ? ' ' : '') + t;
-    }
+    out = out ? joinBrokenLinePair(out, t) : t;
   }
-  return rejoinSpacedCharacters(out.replace(/\s+/g, ' ').trim());
+  return verifyAndRepairTextWithDictionary(
+    joinHyphenatedWraps(rejoinSpacedCharacters(out.replace(/\s+/g, ' ').trim())),
+    { fontStyle: 'print' }
+  ).text;
 }
 
 function clusterAndSortBoxes(
@@ -488,11 +504,7 @@ function clusterAndSortBoxes(
         }
       }
       const nextText = box.text.trim();
-      if (accText.endsWith('-') && !accText.endsWith(' -') && /^\p{L}/u.test(nextText)) {
-        accText = accText.slice(0, -1) + nextText;
-      } else {
-        accText += (accText ? ' ' : '') + nextText;
-      }
+      accText = accText ? joinBrokenLinePair(accText, nextText) : nextText;
       accConf += box.confidence;
       accCount++;
       accBox = accBox
@@ -2662,7 +2674,14 @@ export async function runComicOcr(params: {
                       for (const line of para.lines) {
                         const cleaned = cleanLine(line.text, mode);
                         if (!isValidComicText(cleaned)) continue;
-                        if (line.confidence < minConf) continue;
+                        const bareToken = cleaned
+                          .toLowerCase()
+                          .replace(/[^а-яё]+/giu, '');
+                        const isKnownInterjection = SHORT_RUSSIAN_INTERJECTIONS.has(bareToken);
+                        const effMinConf = isKnownInterjection
+                          ? Math.min(minConf, 30)
+                          : minConf;
+                        if (line.confidence < effMinConf) continue;
                         found.push({
                           text: cleaned,
                           confidence: line.confidence,
@@ -2708,22 +2727,35 @@ export async function runComicOcr(params: {
                 ) {
                   for (const stripDots of [false, true]) {
                     const thinCrop = prepareThinDotFilteredBubbleCrop(normalCanvas, roi, stripDots);
-                    await worker.setParameters({
-                      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-                      user_defined_dpi: '150',
-                    });
-                    roiRes = await Promise.race([
-                      worker.recognize(thinCrop.canvas, {}, { blocks: true }),
-                      timeoutPromise(12000),
-                    ]);
-                    foundLines = collectValidLines(
-                      roiRes.data,
-                      thinCrop.cropX0,
-                      thinCrop.cropY0,
-                      1,
-                      50
-                    );
-                    if (foundLines.length > 0) break;
+                    const variants: { canvas: HTMLCanvasElement; psm: PSM }[] = [
+                      { canvas: thinCrop.canvas, psm: PSM.SINGLE_BLOCK },
+                      { canvas: thinCrop.canvas, psm: PSM.SINGLE_LINE },
+                      { canvas: deslantCanvasForOcr(thinCrop.canvas, -11), psm: PSM.SINGLE_LINE },
+                    ];
+                    for (const v of variants) {
+                      await worker.setParameters({
+                        tessedit_pageseg_mode: v.psm,
+                        user_defined_dpi: '150',
+                      });
+                      roiRes = await Promise.race([
+                        worker.recognize(v.canvas, {}, { blocks: true }),
+                        timeoutPromise(12000),
+                      ]);
+                      foundLines = collectValidLines(
+                        roiRes.data,
+                        thinCrop.cropX0,
+                        thinCrop.cropY0,
+                        1,
+                        38
+                      );
+                      if (foundLines.length > 0) break;
+                    }
+                    if (foundLines.length > 0) {
+                      if (stripDots && foundLines.length === 1 && !/[.!?…]$/.test(foundLines[0].text)) {
+                        foundLines[0].text = `${foundLines[0].text}...`;
+                      }
+                      break;
+                    }
                   }
                 }
 
@@ -3008,3 +3040,328 @@ export function inventBubblesForPage(
     id: `invented-${Date.now()}-${idx}`,
   }));
 }
+
+const LATIN_TO_CYRILLIC_LOOKALIKES: Record<string, string> = {
+  A: 'А', a: 'а',
+  B: 'В',
+  C: 'С', c: 'с',
+  E: 'Е', e: 'е',
+  H: 'Н',
+  K: 'К', k: 'к',
+  M: 'М',
+  O: 'О', o: 'о',
+  P: 'Р', p: 'р',
+  T: 'Т',
+  X: 'Х', x: 'х',
+  y: 'у',
+};
+
+function cleanSingleCropText(
+  rawText: string,
+  fontStyle: DetectedFontStyle = 'print',
+  userWords?: Iterable<string>
+): string {
+  let s = rawText
+    .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸]/g, '')
+    .replace(/\u00A0/g, ' ');
+  s = joinHyphenatedWraps(s)
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Run a second pass after newline/whitespace normalization in case a symbol or NBSP separated hyphen and next word
+  s = stripStraySlashesInsideWords(joinHyphenatedWraps(s));
+  if (!s) return '';
+
+  // Fix bold uppercase "ФУ" misread as "0$" / "O$" / "О$" / "Ф$"
+  s = s
+    .replace(/(?<![\p{L}\d])[ФОO0][\$§](?![\p{L}\d])/gu, 'ФУ')
+    .replace(/(?<![\p{L}\d])[фоo][\$§](?![\p{L}\d])/gu, 'фу')
+    .replace(/([\p{Script=Cyrillic}])[\$§]+/gu, '$1')
+    .replace(/[\$§]+([\p{Script=Cyrillic}])/gu, '$1');
+
+  // If Tesseract read a bold Russian word like "АХ..." as Latin lookalike "AX...", recover Cyrillic
+  s = s
+    .split(' ')
+    .map((tok) => {
+      const letters = tok.match(/\p{L}/gu) ?? [];
+      if (letters.length === 0) return tok;
+      const latinCount = (tok.match(/[A-Za-z]/g) ?? []).length;
+      const cyrCount = (tok.match(/[а-яёА-ЯЁ]/g) ?? []).length;
+      const allLookalikes = (tok.match(/[A-Za-z]/g) ?? []).every(
+        (ch) => ch in LATIN_TO_CYRILLIC_LOOKALIKES
+      );
+      if (latinCount > 0 && allLookalikes && (cyrCount > 0 || letters.length <= 5)) {
+        return tok.replace(/[A-Za-z]/g, (ch) => LATIN_TO_CYRILLIC_LOOKALIKES[ch] ?? ch);
+      }
+      return tok;
+    })
+    .join(' ');
+
+  s = joinHyphenatedWraps(stripStraySlashesInsideWords(s))
+    .replace(/\s+([,.;:!?…])/g, '$1')
+    .replace(/([!?…])\s*[,;:'`´′″•·¨¸]+$/u, '$1')
+    .replace(/(?:^|\s)[`´′″•·¨¸]+(?=\s|$)/gu, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  s = verifyAndRepairTextWithDictionary(s, { fontStyle, userWords }).text;
+  // Require at least one letter so pure border specks don't masquerade as text
+  if (!/[а-яёА-ЯЁA-Za-z]/.test(s)) return '';
+  return s;
+}
+
+const SHORT_RUSSIAN_INTERJECTIONS = new Set([
+  'ах', 'ох', 'эх', 'ух', 'ой', 'ай', 'хм', 'эй', 'фу', 'оу',
+  'да', 'нет', 'ну', 'аха', 'ха', 'хи', 'хе', 'хо', 'аа', 'оо', 'ээ', 'уу', 'ии',
+  'мм', 'ммм', 'гы', 'га', 'ба', 'ого', 'эге', 'тс', 'тсс', 'бр', 'брр', 'пф', 'пфф',
+]);
+
+function deslantCanvasForOcr(src: HTMLCanvasElement, angleDeg = -11): HTMLCanvasElement {
+  const rad = (angleDeg * Math.PI) / 180;
+  const skew = Math.tan(rad);
+  const extraW = Math.ceil(Math.abs(skew) * src.height);
+  const out = document.createElement('canvas');
+  out.width = src.width + extraW + 24;
+  out.height = src.height;
+  const ctx = out.getContext('2d');
+  if (!ctx) return src;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, out.width, out.height);
+  const shiftX = skew < 0 ? extraW + 12 : 12;
+  ctx.setTransform(1, 0, skew, 1, shiftX, 0);
+  ctx.drawImage(src, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return out;
+}
+
+/**
+ * Checks whether a single-line crop contains small dot-like ink components
+ * to the right of the main word (e.g. ellipsis "..." in "АХ...").
+ */
+function hasTrailingEllipsisDots(canvas: HTMLCanvasElement): boolean {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || w < 24 || h < 16) return false;
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const vis = new Uint8Array(w * h);
+  let dotCount = 0;
+  const isDark = (x: number, y: number) => {
+    const idx = (y * w + x) * 4;
+    return data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114 < 155;
+  };
+  const q = new Int32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = Math.floor(w * 0.35); x < w; x++) {
+      const s = y * w + x;
+      if (vis[s] || !isDark(x, y)) continue;
+      let qh = 0;
+      let qt = 0;
+      q[qt++] = s;
+      vis[s] = 1;
+      let minX = x;
+      let maxX = x;
+      let minY = y;
+      let maxY = y;
+      let area = 0;
+      while (qh < qt) {
+        const p = q[qh++];
+        const px = p % w;
+        const py = (p - px) / w;
+        area++;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+        if (px > 0 && !vis[p - 1] && isDark(px - 1, py)) { vis[p - 1] = 1; q[qt++] = p - 1; }
+        if (px + 1 < w && !vis[p + 1] && isDark(px + 1, py)) { vis[p + 1] = 1; q[qt++] = p + 1; }
+        if (py > 0 && !vis[p - w] && isDark(px, py - 1)) { vis[p - w] = 1; q[qt++] = p - w; }
+        if (py + 1 < h && !vis[p + w] && isDark(px, py + 1)) { vis[p + w] = 1; q[qt++] = p + w; }
+      }
+      const cw = maxX - minX + 1;
+      const ch = maxY - minY + 1;
+      if (area >= 6 && area <= 260 && cw <= 22 && ch <= 22 && cw / Math.max(1, ch) >= 0.45 && cw / Math.max(1, ch) <= 2.2) {
+        dotCount++;
+      }
+    }
+  }
+  return dotCount >= 2;
+}
+
+/**
+ * Runs Russian Tesseract OCR strictly on a single cropped rectangle (used in Training mode
+ * for "Распознать рамку" and "Обучение текста"), auto-detects printed vs cursive lettering,
+ * and verifies/repairs text against the built-in Russian manga dictionary + user-learned words.
+ */
+export async function runOcrOnSingleCropWithMeta(
+  src: OcrCanvasSource,
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  lang: OcrLanguage = 'rus',
+  userWords?: Iterable<string>
+): Promise<{ text: string; fontStyle: DetectedFontStyle }> {
+  const { width, height } = getSourceDims(src);
+  const pad = 8;
+  const x0 = Math.max(0, Math.floor(Math.min(bbox.x0, bbox.x1) - pad));
+  const y0 = Math.max(0, Math.floor(Math.min(bbox.y0, bbox.y1) - pad));
+  const x1 = Math.min(width, Math.ceil(Math.max(bbox.x0, bbox.x1) + pad));
+  const y1 = Math.min(height, Math.ceil(Math.max(bbox.y0, bbox.y1) + pad));
+  const sw = Math.max(8, x1 - x0);
+  const sh = Math.max(8, y1 - y0);
+
+  // Upscale small/medium boxes so Tesseract sees crisp character height (~100-220px)
+  const targetScale = sh < 50 ? 4.0 : sh < 100 ? 2.8 : sh < 220 ? 1.9 : 1.3;
+  const maxDim = 1800;
+  const scale = Math.min(targetScale, maxDim / Math.max(sw, sh));
+  const dw = Math.max(32, Math.round(sw * scale));
+  const dh = Math.max(32, Math.round(sh * scale));
+
+  const borderPad = 28;
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = dw + borderPad * 2;
+  baseCanvas.height = dh + borderPad * 2;
+  const baseCtx = baseCanvas.getContext('2d');
+  if (!baseCtx) return { text: '', fontStyle: 'print' };
+
+  baseCtx.fillStyle = '#FFFFFF';
+  baseCtx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+  drawSourceRegion(src, x0, y0, sw, sh, baseCtx, borderPad, borderPad, dw, dh);
+
+  // Sample luminance (upper-median background) to detect dark boxes accurately
+  const imgData = baseCtx.getImageData(borderPad, borderPad, dw, dh);
+  const px = imgData.data;
+  const lumas: number[] = [];
+  const step = Math.max(1, Math.floor((dw * dh) / 4000));
+  for (let i = 0; i < px.length; i += 4 * step) {
+    lumas.push(px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114);
+  }
+  lumas.sort((a, b) => a - b);
+  const medianLuma = lumas.length > 0 ? lumas[Math.floor(lumas.length * 0.65)] : 240;
+
+  const makePrepCanvas = (invert: boolean, binarize: boolean): HTMLCanvasElement => {
+    const out = document.createElement('canvas');
+    out.width = baseCanvas.width;
+    out.height = baseCanvas.height;
+    const octx = out.getContext('2d');
+    if (!octx) return baseCanvas;
+    octx.fillStyle = '#FFFFFF';
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.drawImage(baseCanvas, 0, 0);
+    const d = octx.getImageData(borderPad, borderPad, dw, dh);
+    const arr = d.data;
+    for (let i = 0; i < arr.length; i += 4) {
+      let g = arr[i] * 0.299 + arr[i + 1] * 0.587 + arr[i + 2] * 0.114;
+      if (invert) g = 255 - g;
+      const val = binarize
+        ? g < 168
+          ? 0
+          : 255
+        : Math.max(0, Math.min(255, (g - 128) * 1.65 + 138));
+      arr[i] = val;
+      arr[i + 1] = val;
+      arr[i + 2] = val;
+      arr[i + 3] = 255;
+    }
+    octx.putImageData(d, borderPad, borderPad);
+    return out;
+  };
+
+  const primaryInvert = medianLuma < 120;
+  const primaryGray = makePrepCanvas(primaryInvert, false);
+  const primaryBin = makePrepCanvas(primaryInvert, true);
+  const altBin = makePrepCanvas(!primaryInvert, true);
+  const fontStyle = detectFontStyleFromCanvas(primaryGray);
+
+  // Build ring-removed, 1px-thinned brush-bubble crops (same pipeline that solves "АХ...")
+  const fullRoi: TextRoiCandidate = {
+    x0: borderPad,
+    y0: borderPad,
+    x1: borderPad + dw,
+    y1: borderPad + dh,
+    isDarkBox: false,
+  };
+  const thinWithDots = prepareThinDotFilteredBubbleCrop(primaryGray, fullRoi, false).canvas;
+  const thinNoDots = prepareThinDotFilteredBubbleCrop(primaryGray, fullRoi, true).canvas;
+  const thinDeslanted = deslantCanvasForOcr(thinNoDots, -11);
+  const thinWithDotsDeslanted = deslantCanvasForOcr(thinWithDots, -11);
+  const hasDotsInCrop = hasTrailingEllipsisDots(thinWithDots);
+
+  const isSingleLineShape = sh / Math.max(1, sw) < 0.85 || sh < 150;
+
+  return enqueueOcrTask(lang, async (worker) => {
+    let bestText = '';
+    let bestScore = -1;
+
+    const tryPass = async (canvas: HTMLCanvasElement, psm: PSM, strippedDots = false) => {
+      await worker.setParameters({
+        tessedit_pageseg_mode: psm,
+        user_defined_dpi: '150',
+      });
+      const res = await worker.recognize(canvas, {}, { blocks: true });
+      let cleaned = cleanSingleCropText(res.data.text || '', fontStyle, userWords);
+      if (!cleaned) return false;
+      if (strippedDots && hasDotsInCrop && !/[.!?…]$/.test(cleaned) && cleaned.length <= 12) {
+        cleaned = `${cleaned}...`;
+      }
+      const cyrCount = (cleaned.match(/[а-яёА-ЯЁ]/g) ?? []).length;
+      const bare = cleaned.toLowerCase().replace(/[^а-яё]+/giu, '');
+      const isInterj = SHORT_RUSSIAN_INTERJECTIONS.has(bare);
+      const conf = res.data.confidence ?? 0;
+      const score = conf + cyrCount * 10 + (isInterj ? 22 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestText = cleaned;
+      }
+      return (cyrCount >= 2 && conf >= 56) || (isInterj && conf >= 34);
+    };
+
+    try {
+      const psmOrder: PSM[] = isSingleLineShape
+        ? [PSM.SINGLE_LINE, PSM.SINGLE_BLOCK, PSM.SINGLE_WORD, PSM.SPARSE_TEXT]
+        : [PSM.SINGLE_BLOCK, PSM.SINGLE_LINE, PSM.SPARSE_TEXT, PSM.SINGLE_WORD];
+
+      // 1. Primary grayscale pass
+      if (await tryPass(primaryGray, psmOrder[0])) return { text: bestText, fontStyle };
+      if (await tryPass(primaryGray, psmOrder[1])) return { text: bestText, fontStyle };
+
+      // 2. Ring-removed & thinned brush-bubble passes (ideal for circled italic "АХ...")
+      if (await tryPass(thinWithDots, PSM.SINGLE_LINE)) return { text: bestText, fontStyle };
+      if (await tryPass(thinWithDots, PSM.SINGLE_BLOCK)) return { text: bestText, fontStyle };
+      if (await tryPass(thinNoDots, PSM.SINGLE_WORD, true)) return { text: bestText, fontStyle };
+      if (await tryPass(thinNoDots, PSM.SINGLE_LINE, true)) return { text: bestText, fontStyle };
+      if (await tryPass(thinDeslanted, PSM.SINGLE_WORD, true)) return { text: bestText, fontStyle };
+      if (await tryPass(thinDeslanted, PSM.SINGLE_LINE, true)) return { text: bestText, fontStyle };
+      if (await tryPass(thinWithDotsDeslanted, PSM.SINGLE_LINE)) return { text: bestText, fontStyle };
+
+      // 3. Hard binarized pass
+      if (await tryPass(primaryBin, psmOrder[0])) return { text: bestText, fontStyle };
+      if (!bestText && (await tryPass(primaryBin, psmOrder[2]))) return { text: bestText, fontStyle };
+      if (!bestText && (await tryPass(primaryBin, psmOrder[3]))) return { text: bestText, fontStyle };
+
+      // 4. Inverted polarity fallback for white-on-color / light-on-dark stylized words
+      if (!bestText || bestScore < 45) {
+        await tryPass(altBin, PSM.SINGLE_LINE);
+        if (!bestText) {
+          await tryPass(altBin, PSM.SPARSE_TEXT);
+        }
+      }
+
+      return { text: bestText, fontStyle };
+    } finally {
+      await worker
+        .setParameters({
+          tessedit_pageseg_mode: PSM.AUTO,
+        })
+        .catch(() => {});
+    }
+  });
+}
+
+export async function runOcrOnSingleCrop(
+  src: OcrCanvasSource,
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  lang: OcrLanguage = 'rus',
+  userWords?: Iterable<string>
+): Promise<string> {
+  const result = await runOcrOnSingleCropWithMeta(src, bbox, lang, userWords);
+  return result.text;
+}
+

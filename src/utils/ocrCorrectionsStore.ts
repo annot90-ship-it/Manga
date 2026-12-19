@@ -1,4 +1,30 @@
-import type { SpeakerGender } from './voiceAi';
+import { analyzeDialogueLine, joinHyphenatedWraps, type SpeakerGender } from './voiceAi';
+import {
+  verifyAndRepairTextWithDictionary,
+  type DetectedFontStyle,
+} from './russianMangaDict';
+import type { OcrGroupedBlock } from '../types/manga';
+
+export type FrameTemplateRole = 'auto_character' | 'neutral';
+
+export type FrameShape =
+  | 'oval'
+  | 'spiky'
+  | 'thought'
+  | 'rect'
+  | 'dark_box'
+  | 'system'
+  | 'caption';
+
+export const FRAME_SHAPE_LABELS: Record<FrameShape, string> = {
+  oval: 'Овальное облако',
+  spiky: 'Шипастое (крик)',
+  thought: 'Облачко мыслей',
+  rect: 'Прямоугольная плашка',
+  dark_box: 'Тёмная плашка',
+  system: 'Системное окно',
+  caption: 'Серый комментарий',
+};
 
 export interface TextCorrectionRule {
   id: string;
@@ -11,6 +37,7 @@ export interface TextCorrectionRule {
 
 export interface MissedBubbleSample {
   id: string;
+  pageKey?: string;
   pageTitle?: string;
   text: string;
   gender: SpeakerGender;
@@ -18,21 +45,198 @@ export interface MissedBubbleSample {
   createdAt: number;
 }
 
+export interface FrameVisualFingerprint {
+  borderRgb: [number, number, number];
+  fillRgb: [number, number, number];
+  borderLuma: number;
+  fillLuma: number;
+  saturation: number;
+  contrast: number;
+  aspectRatio: number;
+}
+
+export interface FrameTemplate {
+  id: string;
+  label: string;
+  role: FrameTemplateRole;
+  shape?: FrameShape;
+  description?: string;
+  previewDataUrl?: string;
+  isBuiltin?: boolean;
+  fingerprint: FrameVisualFingerprint;
+  createdAt: number;
+}
+
+/**
+ * Built-in visual reference catalog explaining standard manga / manhwa / LitRPG window types
+ * for characters (auto M/F) and narrator (neutral).
+ */
+export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
+  {
+    id: 'builtin-oval-speech',
+    label: 'Овальное облачко (Реплика)',
+    role: 'auto_character',
+    shape: 'oval',
+    description: 'Белое овальное или круглое облачко с тонким чёрным контуром — обычная речь персонажей.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [28, 32, 42],
+      fillRgb: [252, 252, 252],
+      borderLuma: 31,
+      fillLuma: 252,
+      saturation: 0.02,
+      contrast: 221,
+      aspectRatio: 1.4,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-spiky-shout',
+    label: 'Шипастое облачко (Крик / Эмоция)',
+    role: 'auto_character',
+    shape: 'spiky',
+    description: 'Белое облачко с острыми лучами или рваным жирным контуром — крик, шок, ярость персонажа.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [15, 18, 24],
+      fillRgb: [255, 255, 255],
+      borderLuma: 18,
+      fillLuma: 255,
+      saturation: 0,
+      contrast: 237,
+      aspectRatio: 1.35,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-thought-cloud',
+    label: 'Облачко мыслей (Пузырьки / Пунктир)',
+    role: 'auto_character',
+    shape: 'thought',
+    description: 'Светлое облачко с мягким, пунктирным или волнистым контуром — внутренний монолог героя.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [100, 116, 139],
+      fillRgb: [248, 250, 252],
+      borderLuma: 112,
+      fillLuma: 250,
+      saturation: 0.14,
+      contrast: 138,
+      aspectRatio: 1.45,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-rect-narration',
+    label: 'Прямоугольная плашка (Светлая)',
+    role: 'neutral',
+    shape: 'rect',
+    description: 'Ровный белый или кремовый прямоугольник с чёткими углами — слова рассказчика и описания.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [30, 41, 59],
+      fillRgb: [248, 247, 242],
+      borderLuma: 38,
+      fillLuma: 247,
+      saturation: 0.04,
+      contrast: 209,
+      aspectRatio: 2.2,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-dark-narration',
+    label: 'Тёмная плашка (Нарратив / Заголовок)',
+    role: 'neutral',
+    shape: 'dark_box',
+    description: 'Чёрный или тёмно-серый блок с белым текстом — повествование рассказчика, мысли мира, заголовки.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [226, 232, 240],
+      fillRgb: [18, 22, 32],
+      borderLuma: 230,
+      fillLuma: 22,
+      saturation: 0.18,
+      contrast: 208,
+      aspectRatio: 2.3,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-system-window',
+    label: 'Системное окно (Статус / Квест / LitRPG)',
+    role: 'neutral',
+    shape: 'system',
+    description: 'Синее, голубое или тёмно-неоновое окно с рамкой — сообщения Системы, навыки, уровни, награды.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [56, 189, 248],
+      fillRgb: [12, 30, 61],
+      borderLuma: 156,
+      fillLuma: 28,
+      saturation: 0.78,
+      contrast: 128,
+      aspectRatio: 1.85,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-gray-caption',
+    label: 'Серый комментарий / сноска',
+    role: 'neutral',
+    shape: 'caption',
+    description: 'Мелкий серый или бледный текст на белом фоне без жирной рамки — пояснения и заметки автора.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [180, 188, 198],
+      fillRgb: [255, 255, 255],
+      borderLuma: 186,
+      fillLuma: 255,
+      saturation: 0.05,
+      contrast: 69,
+      aspectRatio: 2.4,
+    },
+    createdAt: 0,
+  },
+];
+
+export function suggestFrameShape(fp: FrameVisualFingerprint): FrameShape {
+  if (fp.fillLuma < 85 && fp.saturation >= 0.28) return 'system';
+  if (fp.fillLuma < 85) return 'dark_box';
+  if (fp.saturation >= 0.35 && (fp.borderRgb[2] > fp.borderRgb[0] + 20 || fp.fillRgb[2] > fp.fillRgb[0] + 18)) {
+    return 'system';
+  }
+  if (fp.contrast < 95 && fp.fillLuma > 220) return 'caption';
+  if (fp.aspectRatio >= 1.95) return 'rect';
+  return 'oval';
+}
+
+export interface SavedPageSnapshot {
+  pageKey: string;
+  pageTitle?: string;
+  updatedAt: number;
+  blocks: OcrGroupedBlock[];
+}
+
 export interface OcrCorrectionsDatabase {
-  version: 1;
+  version: 2;
   updatedAt: number;
   textRules: TextCorrectionRule[];
   missedBubbles: MissedBubbleSample[];
+  frameTemplates: FrameTemplate[];
+  pageSnapshots: Record<string, SavedPageSnapshot>;
 }
 
 const STORAGE_KEY = 'mangareader_ocr_corrections_v1';
 
 function createEmptyDb(): OcrCorrectionsDatabase {
   return {
-    version: 1,
+    version: 2,
     updatedAt: Date.now(),
     textRules: [],
     missedBubbles: [],
+    frameTemplates: [],
+    pageSnapshots: {},
   };
 }
 
@@ -49,29 +253,49 @@ function emitChange(): void {
   listeners.forEach((cb) => cb());
 }
 
+function normalizeDb(parsed: Partial<OcrCorrectionsDatabase> | null | undefined): OcrCorrectionsDatabase {
+  if (!parsed || typeof parsed !== 'object') return createEmptyDb();
+  return {
+    version: 2,
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    textRules: Array.isArray(parsed.textRules)
+      ? parsed.textRules.filter(
+          (r): r is TextCorrectionRule =>
+            Boolean(r && typeof r.from === 'string' && typeof r.to === 'string')
+        )
+      : [],
+    missedBubbles: Array.isArray(parsed.missedBubbles)
+      ? parsed.missedBubbles.filter(
+          (m): m is MissedBubbleSample =>
+            Boolean(m && typeof m.text === 'string' && typeof m.gender === 'string')
+        )
+      : [],
+    frameTemplates: Array.isArray(parsed.frameTemplates)
+      ? parsed.frameTemplates.filter(
+          (f): f is FrameTemplate =>
+            Boolean(
+              f &&
+                typeof f.id === 'string' &&
+                (f.role === 'auto_character' || f.role === 'neutral') &&
+                f.fingerprint &&
+                Array.isArray(f.fingerprint.borderRgb) &&
+                Array.isArray(f.fingerprint.fillRgb)
+            )
+        )
+      : [],
+    pageSnapshots:
+      parsed.pageSnapshots && typeof parsed.pageSnapshots === 'object'
+        ? parsed.pageSnapshots
+        : {},
+  };
+}
+
 export function loadCorrectionsDb(): OcrCorrectionsDatabase {
   if (typeof window === 'undefined') return createEmptyDb();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createEmptyDb();
-    const parsed = JSON.parse(raw) as Partial<OcrCorrectionsDatabase>;
-    if (!parsed || typeof parsed !== 'object') return createEmptyDb();
-    return {
-      version: 1,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-      textRules: Array.isArray(parsed.textRules)
-        ? parsed.textRules.filter(
-            (r): r is TextCorrectionRule =>
-              Boolean(r && typeof r.from === 'string' && typeof r.to === 'string')
-          )
-        : [],
-      missedBubbles: Array.isArray(parsed.missedBubbles)
-        ? parsed.missedBubbles.filter(
-            (m): m is MissedBubbleSample =>
-              Boolean(m && typeof m.text === 'string' && typeof m.gender === 'string')
-          )
-        : [],
-    };
+    return normalizeDb(JSON.parse(raw) as Partial<OcrCorrectionsDatabase>);
   } catch {
     return createEmptyDb();
   }
@@ -82,7 +306,7 @@ export function saveCorrectionsDb(db: OcrCorrectionsDatabase): void {
   try {
     const next: OcrCorrectionsDatabase = {
       ...db,
-      version: 1,
+      version: 2,
       updatedAt: Date.now(),
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -92,40 +316,122 @@ export function saveCorrectionsDb(db: OcrCorrectionsDatabase): void {
   }
 }
 
+function mergeDbs(base: OcrCorrectionsDatabase, incoming: Partial<OcrCorrectionsDatabase>): OcrCorrectionsDatabase {
+  const inc = normalizeDb(incoming);
+  const rulesByFrom = new Map<string, TextCorrectionRule>();
+  for (const r of base.textRules) rulesByFrom.set(r.from.trim().toLowerCase(), r);
+  for (const r of inc.textRules) {
+    const k = r.from.trim().toLowerCase();
+    if (!k) continue;
+    const existing = rulesByFrom.get(k);
+    if (!existing || r.createdAt >= existing.createdAt) {
+      rulesByFrom.set(k, r);
+    }
+  }
+
+  const missedIds = new Set(base.missedBubbles.map((m) => m.id));
+  const mergedMissed = [...base.missedBubbles];
+  for (const m of inc.missedBubbles) {
+    if (!missedIds.has(m.id)) {
+      mergedMissed.push(m);
+      missedIds.add(m.id);
+    }
+  }
+
+  const tplIds = new Set(base.frameTemplates.map((t) => t.id));
+  const mergedTemplates = [...base.frameTemplates];
+  for (const t of inc.frameTemplates) {
+    if (!tplIds.has(t.id)) {
+      mergedTemplates.push(t);
+      tplIds.add(t.id);
+    }
+  }
+
+  const mergedSnapshots: Record<string, SavedPageSnapshot> = { ...base.pageSnapshots };
+  for (const [key, snap] of Object.entries(inc.pageSnapshots)) {
+    const existing = mergedSnapshots[key];
+    if (!existing || snap.updatedAt >= existing.updatedAt) {
+      mergedSnapshots[key] = snap;
+    }
+  }
+
+  return {
+    version: 2,
+    updatedAt: Date.now(),
+    textRules: Array.from(rulesByFrom.values()),
+    missedBubbles: mergedMissed.slice(0, 600),
+    frameTemplates: mergedTemplates.slice(0, 120),
+    pageSnapshots: mergedSnapshots,
+  };
+}
+
 let bundledLoaded = false;
 
 export async function loadBundledCorrectionsOnce(): Promise<void> {
   if (bundledLoaded || typeof window === 'undefined') return;
   bundledLoaded = true;
   try {
-    const res = await fetch('/ocr-corrections.json', { cache: 'no-cache' });
+    // Prefer live server file (/api/corrections) with fallback to static /ocr-corrections.json
+    let res = await fetch('/api/corrections', { cache: 'no-cache' });
+    if (!res.ok) {
+      res = await fetch('/ocr-corrections.json', { cache: 'no-cache' });
+    }
     if (!res.ok) return;
     const bundled = (await res.json()) as Partial<OcrCorrectionsDatabase>;
-    if (!bundled || !Array.isArray(bundled.textRules)) return;
-    const local = loadCorrectionsDb();
-    const existingKeys = new Set(
-      local.textRules.map((r) => r.from.trim().toLowerCase())
-    );
-    let added = false;
-    for (const rule of bundled.textRules) {
-      if (!rule || typeof rule.from !== 'string' || typeof rule.to !== 'string') continue;
-      const key = rule.from.trim().toLowerCase();
-      if (!key || existingKeys.has(key)) continue;
-      local.textRules.push({
-        id: rule.id || `bundled-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        from: rule.from.trim(),
-        to: rule.to.trim(),
-        gender: rule.gender,
-        note: rule.note,
-        createdAt: rule.createdAt || Date.now(),
-      });
-      existingKeys.add(key);
-      added = true;
-    }
-    if (added) saveCorrectionsDb(local);
+    const merged = mergeDbs(loadCorrectionsDb(), bundled);
+    saveCorrectionsDb(merged);
   } catch {
-    // Offline or no bundled file yet — completely harmless
+    // Offline or no bundled file yet — harmless
   }
+}
+
+export async function persistCorrectionsToServer(db?: OcrCorrectionsDatabase): Promise<boolean> {
+  const payload = db ?? loadCorrectionsDb();
+  saveCorrectionsDb(payload);
+  try {
+    const res = await fetch('/api/corrections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export function buildPageSnapshotKey(
+  pageTitle: string | undefined,
+  width: number,
+  height: number
+): string {
+  const cleanTitle = (pageTitle || 'page').trim().toLowerCase().slice(0, 80);
+  return `${cleanTitle}::${Math.round(width)}x${Math.round(height)}`;
+}
+
+export function savePageSnapshot(
+  pageKey: string,
+  pageTitle: string | undefined,
+  blocks: OcrGroupedBlock[]
+): OcrCorrectionsDatabase {
+  const db = loadCorrectionsDb();
+  db.pageSnapshots[pageKey] = {
+    pageKey,
+    pageTitle,
+    updatedAt: Date.now(),
+    blocks: blocks.map((b, i) => ({
+      ...b,
+      id: i + 1,
+      bbox: b.bbox ? { ...b.bbox } : undefined,
+    })),
+  };
+  saveCorrectionsDb(db);
+  return db;
+}
+
+export function getPageSnapshot(pageKey: string): SavedPageSnapshot | null {
+  const db = loadCorrectionsDb();
+  return db.pageSnapshots[pageKey] ?? null;
 }
 
 function escapeRegex(value: string): string {
@@ -165,7 +471,10 @@ export function recordTextCorrection(params: {
     const key = fromVal.trim().toLowerCase();
     const idx = db.textRules.findIndex((r) => r.from.trim().toLowerCase() === key);
     const rule: TextCorrectionRule = {
-      id: idx >= 0 ? db.textRules[idx].id : `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id:
+        idx >= 0
+          ? db.textRules[idx].id
+          : `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       from: fromVal.trim(),
       to: toVal.trim(),
       gender,
@@ -176,7 +485,6 @@ export function recordTextCorrection(params: {
     else db.textRules.unshift(rule);
   };
 
-  // Learn full corrected phrase + optional single-word diff (e.g. "Мах" -> "Маг")
   upsertRule(cleanFrom, cleanTo, params.gender);
   const wordDiff = extractSingleWordDiff(cleanFrom, cleanTo);
   if (wordDiff) {
@@ -187,33 +495,270 @@ export function recordTextCorrection(params: {
   return db;
 }
 
-export function recordMissedBubble(sample: Omit<MissedBubbleSample, 'id' | 'createdAt'>): OcrCorrectionsDatabase {
+export function recordMissedBubble(
+  sample: Omit<MissedBubbleSample, 'id' | 'createdAt'>
+): OcrCorrectionsDatabase {
   const db = loadCorrectionsDb();
-  db.missedBubbles.unshift({
+  // Deduplicate if same pageKey and heavily overlapping bbox already saved
+  const existingIdx = sample.bbox
+    ? db.missedBubbles.findIndex(
+        (m) =>
+          m.pageKey === sample.pageKey &&
+          m.bbox &&
+          boxesOverlapRatio(m.bbox, sample.bbox!) > 0.55
+      )
+    : -1;
+  const entry: MissedBubbleSample = {
     ...sample,
-    id: `missed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id:
+      existingIdx >= 0
+        ? db.missedBubbles[existingIdx].id
+        : `missed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     createdAt: Date.now(),
-  });
-  if (db.missedBubbles.length > 500) {
-    db.missedBubbles = db.missedBubbles.slice(0, 500);
+  };
+  if (existingIdx >= 0) db.missedBubbles[existingIdx] = entry;
+  else db.missedBubbles.unshift(entry);
+  if (db.missedBubbles.length > 600) {
+    db.missedBubbles = db.missedBubbles.slice(0, 600);
   }
   saveCorrectionsDb(db);
   return db;
 }
 
-export function applyCorrectionsToText(rawText: string): {
+export function recordFrameTemplate(params: {
+  id?: string;
+  label: string;
+  role: FrameTemplateRole;
+  shape?: FrameShape;
+  description?: string;
+  previewDataUrl?: string;
+  isBuiltin?: boolean;
+  fingerprint: FrameVisualFingerprint;
+}): OcrCorrectionsDatabase {
+  const db = loadCorrectionsDb();
+  const shape = params.shape ?? suggestFrameShape(params.fingerprint);
+  const existingIdx = params.id ? db.frameTemplates.findIndex((t) => t.id === params.id) : -1;
+  const tpl: FrameTemplate = {
+    id: params.id || `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label: params.label.trim() || (params.role === 'neutral' ? 'Рамка Рассказчика' : 'Рамка М/Ж (авто)'),
+    role: params.role,
+    shape,
+    description: params.description?.trim() || undefined,
+    previewDataUrl: params.previewDataUrl,
+    isBuiltin: params.isBuiltin,
+    fingerprint: params.fingerprint,
+    createdAt: Date.now(),
+  };
+  if (existingIdx >= 0) db.frameTemplates[existingIdx] = tpl;
+  else db.frameTemplates.unshift(tpl);
+  if (db.frameTemplates.length > 300) {
+    db.frameTemplates = db.frameTemplates.slice(0, 300);
+  }
+  saveCorrectionsDb(db);
+  return db;
+}
+
+export function updateFrameTemplate(
+  id: string,
+  patch: Partial<Pick<FrameTemplate, 'label' | 'role' | 'shape' | 'description'>>
+): OcrCorrectionsDatabase {
+  const db = loadCorrectionsDb();
+  const idx = db.frameTemplates.findIndex((t) => t.id === id);
+  if (idx >= 0) {
+    db.frameTemplates[idx] = {
+      ...db.frameTemplates[idx],
+      ...patch,
+    };
+    saveCorrectionsDb(db);
+  }
+  return db;
+}
+
+export function removeFrameTemplate(id: string): OcrCorrectionsDatabase {
+  const db = loadCorrectionsDb();
+  db.frameTemplates = db.frameTemplates.filter((t) => t.id !== id);
+  saveCorrectionsDb(db);
+  return db;
+}
+
+function rgbToLuma(r: number, g: number, b: number): number {
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function rgbToSaturation(r: number, g: number, b: number): number {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max === 0 ? 0 : (max - min) / max;
+}
+
+/**
+ * Extracts a compact visual fingerprint of a frame's outer border and interior background
+ * (ignoring inner text strokes so only the frame's appearance is remembered).
+ */
+export function extractFrameFingerprintFromCanvas(
+  canvas: HTMLCanvasElement
+): FrameVisualFingerprint {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || w < 8 || h < 8) {
+    return {
+      borderRgb: [30, 30, 30],
+      fillRgb: [250, 250, 250],
+      borderLuma: 30,
+      fillLuma: 250,
+      saturation: 0,
+      contrast: 220,
+      aspectRatio: Math.max(0.2, Math.min(5, w / Math.max(1, h))),
+    };
+  }
+
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const borderR: number[] = [];
+  const borderG: number[] = [];
+  const borderB: number[] = [];
+  const fillR: number[] = [];
+  const fillG: number[] = [];
+  const fillB: number[] = [];
+
+  const band = Math.max(2, Math.min(8, Math.round(Math.min(w, h) * 0.08)));
+  for (let y = 0; y < h; y += Math.max(1, Math.floor(h / 48))) {
+    for (let x = 0; x < w; x += Math.max(1, Math.floor(w / 48))) {
+      const idx = (y * w + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const onEdge = x < band || x >= w - band || y < band || y >= h - band;
+      if (onEdge) {
+        borderR.push(r);
+        borderG.push(g);
+        borderB.push(b);
+      } else {
+        fillR.push(r);
+        fillG.push(g);
+        fillB.push(b);
+      }
+    }
+  }
+
+  const avg = (arr: number[], fallback: number) =>
+    arr.length ? Math.round(arr.reduce((s, v) => s + v, 0) / arr.length) : fallback;
+
+  const median = (arr: number[], fallback: number) => {
+    if (!arr.length) return fallback;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length * 0.5)];
+  };
+
+  // Use median for fill so dark text strokes don't bias the bubble background color
+  const fRgb: [number, number, number] = [
+    median(fillR, 248),
+    median(fillG, 248),
+    median(fillB, 248),
+  ];
+  const bRgb: [number, number, number] = [
+    avg(borderR, 40),
+    avg(borderG, 40),
+    avg(borderB, 40),
+  ];
+  const borderLuma = Math.round(rgbToLuma(bRgb[0], bRgb[1], bRgb[2]));
+  const fillLuma = Math.round(rgbToLuma(fRgb[0], fRgb[1], fRgb[2]));
+  const sat = Number(
+    Math.max(
+      rgbToSaturation(bRgb[0], bRgb[1], bRgb[2]),
+      rgbToSaturation(fRgb[0], fRgb[1], fRgb[2])
+    ).toFixed(3)
+  );
+
+  return {
+    borderRgb: bRgb,
+    fillRgb: fRgb,
+    borderLuma,
+    fillLuma,
+    saturation: sat,
+    contrast: Math.abs(fillLuma - borderLuma),
+    aspectRatio: Number(Math.max(0.2, Math.min(5, w / Math.max(1, h))).toFixed(2)),
+  };
+}
+
+function colorDist(a: [number, number, number], b: [number, number, number]): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+export function matchFrameTemplate(
+  fp: FrameVisualFingerprint,
+  templates: FrameTemplate[]
+): FrameTemplate | null {
+  if (templates.length === 0) return null;
+  let best: FrameTemplate | null = null;
+  let bestScore = Infinity;
+
+  for (const tpl of templates) {
+    const t = tpl.fingerprint;
+    const fillD = colorDist(fp.fillRgb, t.fillRgb);
+    const borderD = colorDist(fp.borderRgb, t.borderRgb);
+    const satD = Math.abs(fp.saturation - t.saturation) * 140;
+    const lumaD = Math.abs(fp.fillLuma - t.fillLuma) * 0.8 + Math.abs(fp.borderLuma - t.borderLuma) * 0.5;
+    const score = fillD * 0.45 + borderD * 0.45 + satD + lumaD * 0.35;
+    if (score < bestScore) {
+      bestScore = score;
+      best = tpl;
+    }
+  }
+
+  return bestScore <= 68 ? best : null;
+}
+
+export function boxesOverlapRatio(
+  a: { x0: number; y0: number; x1: number; y1: number },
+  b: { x0: number; y0: number; x1: number; y1: number }
+): number {
+  const ix0 = Math.max(a.x0, b.x0);
+  const iy0 = Math.max(a.y0, b.y0);
+  const ix1 = Math.min(a.x1, b.x1);
+  const iy1 = Math.min(a.y1, b.y1);
+  const iw = Math.max(0, ix1 - ix0);
+  const ih = Math.max(0, iy1 - iy0);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const areaA = Math.max(1, (a.x1 - a.x0) * (a.y1 - a.y0));
+  const areaB = Math.max(1, (b.x1 - b.x0) * (b.y1 - b.y0));
+  return inter / Math.min(areaA, areaB);
+}
+
+export function getUserLearnedWordSet(db?: OcrCorrectionsDatabase): Set<string> {
+  const target = db ?? loadCorrectionsDb();
+  const words = new Set<string>();
+  const collect = (text: string) => {
+    const matches = text.match(/[\p{Script=Cyrillic}]+(?:-[\p{Script=Cyrillic}]+)*/gu);
+    if (!matches) return;
+    for (const m of matches) {
+      const clean = m.toLowerCase();
+      if (clean.length >= 2) words.add(clean);
+    }
+  };
+  for (const r of target.textRules) collect(r.to);
+  for (const m of target.missedBubbles) collect(m.text);
+  return words;
+}
+
+export function applyCorrectionsToText(
+  rawText: string,
+  options?: { fontStyle?: DetectedFontStyle }
+): {
   text: string;
   genderOverride?: SpeakerGender;
   applied: boolean;
 } {
   if (!rawText.trim()) return { text: rawText, applied: false };
+  const unwrapped = joinHyphenatedWraps(rawText);
   const db = loadCorrectionsDb();
-  if (db.textRules.length === 0) return { text: rawText, applied: false };
 
-  let next = rawText;
+  let next = unwrapped;
   let genderOverride: SpeakerGender | undefined;
-  let applied = false;
+  let applied = unwrapped !== rawText;
 
+  // 1. Apply explicit user text correction rules first (highest priority)
   const sorted = [...db.textRules].sort((a, b) => b.from.length - a.from.length);
   for (const rule of sorted) {
     const cleanFrom = rule.from.trim();
@@ -221,7 +766,6 @@ export function applyCorrectionsToText(rawText: string): {
     const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(cleanFrom)}(?![\\p{L}\\p{N}])`, 'giu');
     if (re.test(next)) {
       next = next.replace(re, (match) => {
-        // Preserve ALL-CAPS style when original OCR word was all uppercase
         if (match === match.toUpperCase() && match !== match.toLowerCase()) {
           return rule.to.toUpperCase();
         }
@@ -237,7 +781,43 @@ export function applyCorrectionsToText(rawText: string): {
     }
   }
 
+  // 2. Verify & repair against built-in Russian manga dictionary + user-learned words
+  // (strips stray slashes like П/ЛЕВАТЬ -> ПЛЕВАТЬ, merges broken splits, fixes unambiguous 1-char confusions)
+  const userWords = getUserLearnedWordSet(db);
+  const verified = verifyAndRepairTextWithDictionary(next, {
+    fontStyle: options?.fontStyle ?? 'print',
+    userWords,
+  });
+  if (verified.text !== next) {
+    next = verified.text;
+    applied = true;
+  }
+
   return { text: next, genderOverride, applied };
+}
+
+export function resolveRoleForTemplate(
+  tpl: FrameTemplate,
+  text: string,
+  previousGender?: SpeakerGender
+): { gender: SpeakerGender; reason: string } {
+  if (tpl.role === 'neutral') {
+    return {
+      gender: 'neutral',
+      reason: `Шаблон рамки «${tpl.label}» (Рассказчик)`,
+    };
+  }
+  const analyzed = analyzeDialogueLine({
+    text,
+    mode: 'fixed',
+    previousGender,
+    frameKind: 'speech',
+    isNarrationBox: false,
+  });
+  return {
+    gender: analyzed.gender === 'female' ? 'female' : 'male',
+    reason: `Шаблон рамки «${tpl.label}» (Авто М/Ж)`,
+  };
 }
 
 export function exportCorrectionsJsonFile(): void {
@@ -257,51 +837,88 @@ export function exportCorrectionsJsonFile(): void {
 
 export function importCorrectionsJsonText(rawJson: string): OcrCorrectionsDatabase {
   const parsed = JSON.parse(rawJson) as Partial<OcrCorrectionsDatabase>;
-  const current = loadCorrectionsDb();
-  const byFrom = new Map<string, TextCorrectionRule>();
-  for (const r of current.textRules) byFrom.set(r.from.trim().toLowerCase(), r);
-  if (Array.isArray(parsed.textRules)) {
-    for (const r of parsed.textRules) {
-      if (!r || typeof r.from !== 'string' || typeof r.to !== 'string') continue;
-      const key = r.from.trim().toLowerCase();
-      if (!key) continue;
-      byFrom.set(key, {
-        id: r.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        from: r.from.trim(),
-        to: r.to.trim(),
-        gender: r.gender,
-        note: r.note,
-        createdAt: r.createdAt || Date.now(),
-      });
-    }
-  }
-  const existingMissedIds = new Set(current.missedBubbles.map((m) => m.id));
-  const mergedMissed = [...current.missedBubbles];
-  if (Array.isArray(parsed.missedBubbles)) {
-    for (const m of parsed.missedBubbles) {
-      if (!m || typeof m.text !== 'string' || typeof m.gender !== 'string') continue;
-      const id = m.id || `missed-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      if (existingMissedIds.has(id)) continue;
-      mergedMissed.push({
-        id,
-        pageTitle: m.pageTitle,
-        text: m.text,
-        gender: m.gender,
-        bbox: m.bbox,
-        createdAt: m.createdAt || Date.now(),
-      });
-      existingMissedIds.add(id);
-    }
+  const merged = mergeDbs(loadCorrectionsDb(), parsed);
+  saveCorrectionsDb(merged);
+  return merged;
+}
+
+export function exportWindowCatalogJsonFile(): number {
+  if (typeof window === 'undefined') return 0;
+  const db = loadCorrectionsDb();
+  const customIds = new Set(db.frameTemplates.map((t) => t.id));
+  const combined = [
+    ...db.frameTemplates,
+    ...BUILTIN_WINDOW_CATALOG.filter((b) => !customIds.has(b.id)),
+  ];
+  const payload = JSON.stringify(
+    {
+      format: 'mangareader-windows',
+      version: 1,
+      updatedAt: Date.now(),
+      count: combined.length,
+      frameTemplates: combined,
+    },
+    null,
+    2
+  );
+  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'window-catalog.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return combined.length;
+}
+
+export function importWindowCatalogJsonText(rawJson: string): {
+  db: OcrCorrectionsDatabase;
+  imported: number;
+} {
+  const parsed = JSON.parse(rawJson) as unknown;
+  let incoming: unknown[] = [];
+  if (Array.isArray(parsed)) incoming = parsed;
+  else if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj.frameTemplates)) incoming = obj.frameTemplates;
+    else if (Array.isArray(obj.windows)) incoming = obj.windows;
   }
 
-  const next: OcrCorrectionsDatabase = {
-    version: 1,
-    updatedAt: Date.now(),
-    textRules: Array.from(byFrom.values()),
-    missedBubbles: mergedMissed.slice(0, 500),
-  };
-  saveCorrectionsDb(next);
-  return next;
+  const db = loadCorrectionsDb();
+  const byId = new Map<string, FrameTemplate>(db.frameTemplates.map((t) => [t.id, t]));
+  let imported = 0;
+
+  for (const raw of incoming) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Partial<FrameTemplate>;
+    if (
+      typeof item.id !== 'string' ||
+      (item.role !== 'auto_character' && item.role !== 'neutral') ||
+      !item.fingerprint ||
+      !Array.isArray(item.fingerprint.borderRgb) ||
+      !Array.isArray(item.fingerprint.fillRgb)
+    ) {
+      continue;
+    }
+    byId.set(item.id, {
+      id: item.id,
+      label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : 'Окно',
+      role: item.role,
+      shape: item.shape ?? suggestFrameShape(item.fingerprint),
+      description: typeof item.description === 'string' ? item.description : undefined,
+      previewDataUrl: typeof item.previewDataUrl === 'string' ? item.previewDataUrl : undefined,
+      isBuiltin: Boolean(item.isBuiltin),
+      fingerprint: item.fingerprint,
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+    });
+    imported++;
+  }
+
+  db.frameTemplates = Array.from(byId.values()).slice(0, 300);
+  saveCorrectionsDb(db);
+  return { db, imported };
 }
 
 export function clearCorrectionsDb(): void {

@@ -24,6 +24,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   highlightCurrentLine: false,
   subtitleFontSize: 18,
   subtitleColor: '#FFFFFF',
+  autoScrollEnabled: false,
   autoScrollSpeed: 48,
   autoScrollPausePct: 80,
 };
@@ -76,9 +77,10 @@ export function loadAppSettings(): AppSettings {
         typeof parsed.subtitleColor === 'string' && /^#[0-9a-f]{6}$/i.test(parsed.subtitleColor)
           ? parsed.subtitleColor
           : DEFAULT_APP_SETTINGS.subtitleColor,
+      autoScrollEnabled: Boolean(parsed.autoScrollEnabled),
       autoScrollSpeed:
         typeof parsed.autoScrollSpeed === 'number' && Number.isFinite(parsed.autoScrollSpeed)
-          ? Math.max(10, Math.min(180, Math.round(parsed.autoScrollSpeed)))
+          ? Math.max(10, Math.min(500, Math.round(parsed.autoScrollSpeed)))
           : DEFAULT_APP_SETTINGS.autoScrollSpeed,
       autoScrollPausePct:
         typeof parsed.autoScrollPausePct === 'number' && Number.isFinite(parsed.autoScrollPausePct)

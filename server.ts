@@ -305,7 +305,7 @@ function resolveStaticDir(publicSubdir: string): string {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '25mb' }));
 
   // Serve bundled Russian Tesseract data, worker/core assets, and ONNX Runtime WASM
   app.use(
@@ -392,6 +392,106 @@ async function startServer() {
     }
     res.status(404).end();
   });
+
+  // Persistent OCR training & corrections database (stored locally in public/ocr-corrections.json)
+  const correctionsFilePath = path.join(resolveStaticDir('tessdata'), '..', 'ocr-corrections.json');
+  app.get('/api/corrections', async (_req: Request, res: Response) => {
+    try {
+      const raw = await fsp.readFile(correctionsFilePath, 'utf-8');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.send(raw);
+    } catch {
+      res.json({
+        version: 2,
+        updatedAt: Date.now(),
+        textRules: [],
+        missedBubbles: [],
+        frameTemplates: [],
+        pageSnapshots: {},
+      });
+    }
+  });
+
+  app.post('/api/corrections', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as Record<string, unknown> | null;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid JSON payload' });
+        return;
+      }
+      const safe = {
+        version: 2,
+        updatedAt: Date.now(),
+        textRules: Array.isArray(body.textRules) ? body.textRules.slice(0, 2000) : [],
+        missedBubbles: Array.isArray(body.missedBubbles) ? body.missedBubbles.slice(0, 1000) : [],
+        frameTemplates: Array.isArray(body.frameTemplates) ? body.frameTemplates.slice(0, 500) : [],
+        pageSnapshots:
+          body.pageSnapshots && typeof body.pageSnapshots === 'object'
+            ? body.pageSnapshots
+            : {},
+      };
+      const tmpPath = `${correctionsFilePath}.tmp`;
+      await fsp.mkdir(path.dirname(correctionsFilePath), { recursive: true });
+      await fsp.writeFile(tmpPath, JSON.stringify(safe, null, 2), 'utf-8');
+      await fsp.rename(tmpPath, correctionsFilePath);
+      res.json({ ok: true, updatedAt: safe.updatedAt });
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save corrections',
+      });
+    }
+  });
+
+  // Persistent custom Russian OCR dictionary (supports 40,000 - 200,000+ words in public/custom-dictionary.txt)
+  const customDictFilePath = path.join(resolveStaticDir('tessdata'), '..', 'custom-dictionary.txt');
+  app.get('/api/dictionary', async (_req: Request, res: Response) => {
+    try {
+      const raw = await fsp.readFile(customDictFilePath, 'utf-8');
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(raw);
+    } catch {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.send('');
+    }
+  });
+
+  app.post(
+    '/api/dictionary',
+    express.text({ type: 'text/plain', limit: '25mb' }),
+    async (req: Request, res: Response) => {
+      try {
+        let rawText = '';
+        if (typeof req.body === 'string') {
+          rawText = req.body;
+        } else if (req.body && typeof req.body === 'object' && Array.isArray((req.body as { words?: unknown }).words)) {
+          rawText = ((req.body as { words: unknown[] }).words)
+            .filter((w): w is string => typeof w === 'string')
+            .join('\n');
+        }
+        const unique = new Set<string>();
+        const wordMatches = rawText.match(/[\p{Script=Cyrillic}]+(?:-[\p{Script=Cyrillic}]+)*/gu) ?? [];
+        for (const w of wordMatches) {
+          const clean = w.toLowerCase();
+          if (clean.length >= 2 && clean.length <= 42) {
+            unique.add(clean);
+            if (unique.size >= 300_000) break;
+          }
+        }
+        const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'ru'));
+        const content = sorted.join('\n');
+        const tmpPath = `${customDictFilePath}.tmp`;
+        await fsp.mkdir(path.dirname(customDictFilePath), { recursive: true });
+        await fsp.writeFile(tmpPath, content, 'utf-8');
+        await fsp.rename(tmpPath, customDictFilePath);
+        res.json({ ok: true, count: sorted.length, updatedAt: Date.now() });
+      } catch (err: unknown) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed to save dictionary',
+        });
+      }
+    }
+  );
 
   // Model readiness endpoint showing pre-installed voices & OCR dictionaries
   app.get('/api/models/status', async (_req: Request, res: Response) => {

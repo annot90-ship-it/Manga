@@ -434,7 +434,7 @@ export function buildComicSeriesFromLibraryFolder(params: {
       originLabel: 'Библиотека программы',
       direction: settings.defaultDirection,
       defaultLang: settings.defaultOcrLang,
-      description: 'Страницы из постоянной памяти библиотеки Manga-Re-St.',
+      description: 'Страницы из постоянной памяти библиотеки Manga-Озвучка.',
       pages,
     },
     startIndex,

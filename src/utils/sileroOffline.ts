@@ -773,14 +773,14 @@ function normalizeTextForSilero(raw: string): string {
     .replace(/!{2,}/g, '!')
     .replace(/\?{2,}/g, '?')
     .replace(/(?<![1-9])[\$§]+/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]{3,}/g, '  ')
     .trim();
 
   const abbr = expandRussianAbbreviations(pre);
   const nums = expandRussianNumbers(abbr);
   const cyr = translitStrayLatin(nums);
   const fixed = applyRussianPronunciationFixes(cyr.toLowerCase());
-  return fixed.replace(/\s+/g, ' ').trim();
+  return fixed.replace(/[ \t]{3,}/g, '  ').trim();
 }
 
 // ---------- ONNX Stress & Yo Accentor (1:1 port of ngram_accentor.py) ----------

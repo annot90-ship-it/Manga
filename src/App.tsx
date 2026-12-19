@@ -34,6 +34,7 @@ import type {
 } from './types/manga';
 import { loadAppSettings, saveAppSettings } from './utils/appSettings';
 import { loadBundledCorrectionsOnce } from './utils/ocrCorrectionsStore';
+import { loadCustomDictionaryOnce } from './utils/russianMangaDict';
 import {
   addLibraryFiles,
   buildComicSeriesFromLibraryFolder,
@@ -114,6 +115,7 @@ export function App() {
 
   useEffect(() => {
     void loadBundledCorrectionsOnce();
+    void loadCustomDictionaryOnce();
   }, []);
   const [addMangaUrl, setAddMangaUrl] = useState('');
   const [externalBrowserUrl, setExternalBrowserUrl] = useState<string | null>(null);
@@ -539,7 +541,7 @@ export function App() {
               </div>
               <div className="min-w-0">
                 <div className="truncate text-lg font-bold tracking-tight text-white">
-                  Manga-Re-St
+                  Manga-Озвучка
                 </div>
                 <div className="truncate text-[11px] text-[#94A3B8]">
                   Читай. Слушай. Наслаждайся.
@@ -1101,7 +1103,7 @@ export function App() {
                   <BookOpen className="h-4 w-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-white">Manga-Re-St v1.0.0</h2>
+                  <h2 className="text-sm font-semibold text-white">Manga-Озвучка v1.0.0</h2>
                   <p className="text-[11px] text-[#94A3B8]">
                     Автономная студия чтения, озвучки и записи манги
                   </p>

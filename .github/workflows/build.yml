@@ -1,4 +1,4 @@
-name: MangaReader Windows Installer
+name: Manga-Ozvuchka Windows Installer & ZIP
 
 on:
   push:
@@ -33,30 +33,52 @@ jobs:
       - name: Pre-fetch Russian Silero TTS and rus OCR models
         run: npm run prefetch-models
 
+      - name: Ensure custom dictionary file exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "public/custom-dictionary.txt")) {
+            New-Item -ItemType File -Path "public/custom-dictionary.txt" -Force | Out-Null
+          }
+
       - name: Type-check application
         run: npm run lint
 
       - name: Build Windows NSIS installer (.exe)
         run: npm run build:desktop
 
-      - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: MangaReader-Studio-Windows-x64
-          path: release/*.exe
-          if-no-files-found: error
-          retention-days: 1
+      - name: Pack installer into ready ZIP archive
+        shell: pwsh
+        run: |
+          $exeFiles = Get-ChildItem -Path "release/*.exe"
+          if (-not $exeFiles) {
+            throw "No .exe installer found in release/"
+          }
+          Compress-Archive -Path $exeFiles.FullName -DestinationPath "release/Manga-Ozvuchka-Windows-x64.zip" -CompressionLevel Fastest -Force
+          Get-ChildItem -Path "release/"
 
-      - name: Publish installer to GitHub Releases
+      - name: Upload ready ZIP artifact in Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: Manga-Ozvuchka-Windows-x64
+          path: release/Manga-Ozvuchka-Windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish installer and ZIP to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest-windows' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'MangaReader Studio (Windows x64)' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Manga-Озвучка (Windows x64)' }}
           body: |
-            Автоматическая сборка установщика **MangaReader Studio** для Windows x64.
-            Включает офлайн-озвучку Silero v5 RU и русский словарь OCR (rus).
-          files: release/*.exe
+            Автоматическая сборка **Manga-Озвучка** для Windows x64.
+            Включает:
+            - установщик `.exe` и готовый архив `.zip`;
+            - офлайн-озвучку **Silero v5 RU** и русский OCR (**Tesseract rus**);
+            - встроенный словарь манги, справочник окон и ваши сохранённые правки.
+          files: |
+            release/*.exe
+            release/*.zip
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
           make_latest: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
         env:

@@ -41,7 +41,7 @@
   },
   "build": {
     "appId": "com.mangareader.studio",
-    "productName": "MangaReader Studio",
+    "productName": "Manga-Озвучка",
     "directories": {
       "output": "release"
     },
@@ -53,6 +53,8 @@
       "package.json",
       "public/ort/**/*",
       "public/tessdata/**/*",
+      "public/ocr-corrections.json",
+      "public/custom-dictionary.txt",
       "!node_modules/**/*"
     ],
     "extraResources": [
@@ -70,7 +72,7 @@
           ]
         }
       ],
-      "artifactName": "MangaReader-Studio-Setup-${version}.${ext}"
+      "artifactName": "Manga-Ozvuchka-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
