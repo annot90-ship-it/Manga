@@ -64,6 +64,7 @@ import {
   exportNarratedVideoWebm,
 } from '../utils/mediaExporter';
 import {
+  expandBboxToEnclosingFrame,
   findQuietGutterY,
   runComicOcr,
   runOcrOnSingleCropWithMeta,
@@ -84,11 +85,12 @@ import {
   clearCorrectionsDb,
   exportCorrectionsJsonFile,
   extractFrameFingerprintFromCanvas,
+  findPageSnapshot,
   FRAME_SHAPE_LABELS,
-  getPageSnapshot,
   getUserLearnedWordSet,
   importCorrectionsJsonText,
   isBboxIgnoredOnPage,
+  isSamePageKey,
   loadCorrectionsDb,
   matchDistinctBuiltinTemplate,
   matchFrameTemplate,
@@ -535,6 +537,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   };
   const bandInFlightRef = useRef<Map<string, Promise<OcrGroupedBlock[]>>>(new Map());
   const readBlockKeysRef = useRef<Set<string>>(persistedReadBlockKeys);
+  const lastScanCorrectionsTsRef = useRef<number>(0);
   const pageVersionsRef = useRef<Map<string, ComicPage>>(new Map());
   const liveLoopSessionRef = useRef(0);
   const liveLoopActiveIdRef = useRef(0);
@@ -851,6 +854,190 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     [getMiddleReadingWindow]
   );
 
+  const invalidateActivePageScanCache = useCallback(() => {
+    const page = activePageRef.current;
+    if (!page) return;
+    const prefix = `${page.id}:`;
+    for (const key of ocrCacheRef.current.keys()) {
+      if (key.startsWith(prefix)) ocrCacheRef.current.delete(key);
+    }
+    for (const key of scannedBandsRef.current.keys()) {
+      if (key.startsWith(prefix)) scannedBandsRef.current.delete(key);
+    }
+    for (const key of ocrCacheOrderRef.current.keys()) {
+      if (key.startsWith(prefix)) ocrCacheOrderRef.current.delete(key);
+    }
+    if (fullPageOcrRef.current?.pageId === page.id) {
+      fullPageOcrRef.current = null;
+      persistedFullPageOcr = null;
+    }
+  }, []);
+
+  const applyTrainingPassToBlocks = useCallback(
+    (
+      tileSet: CanvasTileSet,
+      page: ComicPage,
+      inputBlocks: OcrGroupedBlock[],
+      dbSnapshot: OcrCorrectionsDatabase
+    ): OcrGroupedBlock[] => {
+      const nextBlocks = [...inputBlocks];
+      const pageSnapKey = buildPageSnapshotKey(
+        page.title,
+        tileSet.width,
+        tileSet.totalHeight
+      );
+      const savedSnap = findPageSnapshot(dbSnapshot, pageSnapKey);
+      const savedMissedForPage = dbSnapshot.missedBubbles.filter(
+        (m) => Boolean(m.pageKey && isSamePageKey(m.pageKey, pageSnapKey) && m.bbox)
+      );
+
+      // Append saved missed bubbles that OCR skipped on this page
+      for (const mb of savedMissedForPage) {
+        if (!mb.bbox) continue;
+        const alreadyPresent = nextBlocks.some(
+          (blk) => blk.bbox && boxesOverlapRatio(blk.bbox, mb.bbox!) > 0.45
+        );
+        if (!alreadyPresent) {
+          nextBlocks.push({
+            id: nextBlocks.length + 1,
+            text: mb.text,
+            gender: mb.gender,
+            genderReason: 'Обучение (сохранённая рамка)',
+            emotion: mb.gender === 'neutral' ? 'narration' : 'calm',
+            aiConfidence: 100,
+            confidence: 100,
+            bbox: { ...mb.bbox },
+          });
+        }
+      }
+
+      // Apply saved snapshot overrides (manual text/role/moved bbox) and any snapshot-only blocks
+      if (savedSnap && savedSnap.blocks.length > 0) {
+        for (const sb of savedSnap.blocks) {
+          if (!sb.bbox) continue;
+          const matchIdx = nextBlocks.findIndex(
+            (blk) => blk.bbox && boxesOverlapRatio(blk.bbox, sb.bbox!) > 0.42
+          );
+          if (matchIdx >= 0) {
+            nextBlocks[matchIdx] = {
+              ...nextBlocks[matchIdx],
+              text: sb.text,
+              gender: sb.gender,
+              genderReason: sb.genderReason || 'Обучение (снимок страницы)',
+              bbox: { ...sb.bbox },
+            };
+          } else {
+            nextBlocks.push({
+              ...sb,
+              bbox: { ...sb.bbox },
+            });
+          }
+        }
+      }
+
+      // Filter out any region previously deleted as empty/false-positive on this page
+      const filteredNextBlocks = nextBlocks.filter(
+        (blk) => !blk.bbox || !isBboxIgnoredOnPage(pageSnapKey, blk.bbox, dbSnapshot)
+      );
+
+      filteredNextBlocks.sort((a, b) => {
+        const ay = a.bbox?.y0 ?? 0;
+        const by = b.bbox?.y0 ?? 0;
+        if (Math.abs(ay - by) > 28) return ay - by;
+        return (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0);
+      });
+
+      const sampleCanvas = document.createElement('canvas');
+      let prevCharGender: SpeakerGender | undefined;
+
+      return filteredNextBlocks.map((b, idx) => {
+        const corrected = applyCorrectionsToText(b.text);
+        let nextGender: SpeakerGender = corrected.genderOverride ?? b.gender;
+        let nextReason = corrected.applied
+          ? `${b.genderReason} · автоправка`
+          : b.genderReason;
+
+        // Match visual frame template against the REAL outer enclosing border (not tight text bbox)
+        const isManualRole = /обучение|добавлено|вручную/i.test(b.genderReason || '');
+        if (b.bbox && !corrected.genderOverride && !isManualRole) {
+          const expanded = expandBboxToEnclosingFrame(tileSet, b.bbox);
+          const sampleBox = expanded.bbox;
+          const sw = Math.max(8, Math.round(sampleBox.x1 - sampleBox.x0));
+          const sh = Math.max(8, Math.round(sampleBox.y1 - sampleBox.y0));
+          sampleCanvas.width = Math.min(96, sw);
+          sampleCanvas.height = Math.min(96, sh);
+          const sctx = sampleCanvas.getContext('2d');
+          if (sctx) {
+            drawTileSetRegion(
+              tileSet,
+              sampleBox.x0,
+              sampleBox.y0,
+              sw,
+              sh,
+              sctx,
+              0,
+              0,
+              sampleCanvas.width,
+              sampleCanvas.height
+            );
+            const fp = extractFrameFingerprintFromCanvas(sampleCanvas);
+            const matchedTpl =
+              (dbSnapshot.frameTemplates.length > 0
+                ? matchFrameTemplate(fp, dbSnapshot.frameTemplates, expanded.detectedShape)
+                : null) ?? matchDistinctBuiltinTemplate(fp);
+            if (matchedTpl) {
+              const resolved = resolveRoleForTemplate(
+                matchedTpl,
+                corrected.text,
+                prevCharGender
+              );
+              nextGender = resolved.gender;
+              nextReason = resolved.reason;
+            }
+          }
+        }
+
+        if (nextGender === 'male' || nextGender === 'female') {
+          prevCharGender = nextGender;
+        }
+
+        return {
+          ...b,
+          id: idx + 1,
+          text: corrected.text,
+          gender: nextGender,
+          genderReason: nextReason,
+        };
+      });
+    },
+    []
+  );
+
+  const handleCorrectionsDbUpdated = useCallback(
+    (nextDb: OcrCorrectionsDatabase) => {
+      setCorrectionsDb(nextDb);
+      invalidateActivePageScanCache();
+      const page = activePageRef.current;
+      const tileSet = tileSetRef.current;
+      const currentRes = ocrResultRef.current;
+      if (page && tileSet && currentRes) {
+        const updatedBlocks = applyTrainingPassToBlocks(
+          tileSet,
+          page,
+          currentRes.groupedBlocks,
+          nextDb
+        );
+        const updatedRes: OcrRunResult = {
+          ...currentRes,
+          groupedBlocks: updatedBlocks,
+        };
+        ocrResultRef.current = updatedRes;
+        setOcrResult(updatedRes);
+      }
+    },
+    [applyTrainingPassToBlocks, invalidateActivePageScanCache]
+  );
+
   const ensureOcrForRange = useCallback(
     async (
       tileSet: CanvasTileSet,
@@ -933,6 +1120,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               setScanStatus('Захват текста с экрана...');
             }
 
+            const activeDbForOcr = loadCorrectionsDb();
             const stripRes = await runComicOcr({
               canvas: tileSet,
               page,
@@ -940,6 +1128,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               direction: dir,
               mode: settingsRef.current.pipelineMode,
               regionY: { y0, y1 },
+              userWords: getUserLearnedWordSet(activeDbForOcr),
               signal,
               onProgress: (st, pct) => {
                 if (!background) {
@@ -994,136 +1183,15 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               }
             }
 
-            // Apply learned OCR rules, visual frame templates, saved page snapshot overrides & missed bubbles
+            // Apply learned OCR rules, visual frame templates (outer border), saved page snapshot overrides & missed bubbles
             const dbSnapshot = loadCorrectionsDb();
-            const pageSnapKey = buildPageSnapshotKey(
-              page.title,
-              tileSet.width,
-              tileSet.totalHeight
+            const reindexedBlocks = applyTrainingPassToBlocks(
+              tileSet,
+              page,
+              nextBlocks,
+              dbSnapshot
             );
-            const savedSnap = getPageSnapshot(pageSnapKey);
-            const savedMissedForPage = dbSnapshot.missedBubbles.filter(
-              (m) => m.pageKey === pageSnapKey && m.bbox
-            );
-
-            // Append saved missed bubbles that OCR skipped on this page
-            for (const mb of savedMissedForPage) {
-              if (!mb.bbox) continue;
-              const alreadyPresent = nextBlocks.some(
-                (blk) => blk.bbox && boxesOverlapRatio(blk.bbox, mb.bbox!) > 0.45
-              );
-              if (!alreadyPresent) {
-                nextBlocks.push({
-                  id: nextBlocks.length + 1,
-                  text: mb.text,
-                  gender: mb.gender,
-                  genderReason: 'Обучение (сохранённая рамка)',
-                  emotion: mb.gender === 'neutral' ? 'narration' : 'calm',
-                  aiConfidence: 100,
-                  confidence: 100,
-                  bbox: { ...mb.bbox },
-                });
-              }
-            }
-
-            // Apply saved snapshot overrides (manual text/role/moved bbox) and any snapshot-only blocks
-            if (savedSnap && savedSnap.blocks.length > 0) {
-              for (const sb of savedSnap.blocks) {
-                if (!sb.bbox) continue;
-                const matchIdx = nextBlocks.findIndex(
-                  (blk) => blk.bbox && boxesOverlapRatio(blk.bbox, sb.bbox!) > 0.42
-                );
-                if (matchIdx >= 0) {
-                  nextBlocks[matchIdx] = {
-                    ...nextBlocks[matchIdx],
-                    text: sb.text,
-                    gender: sb.gender,
-                    genderReason: sb.genderReason || 'Обучение (снимок страницы)',
-                    bbox: { ...sb.bbox },
-                  };
-                } else {
-                  nextBlocks.push({
-                    ...sb,
-                    bbox: { ...sb.bbox },
-                  });
-                }
-              }
-            }
-
-            // Filter out any region previously deleted as empty/false-positive on this page
-            const filteredNextBlocks = nextBlocks.filter(
-              (blk) => !blk.bbox || !isBboxIgnoredOnPage(pageSnapKey, blk.bbox, dbSnapshot)
-            );
-            nextBlocks.length = 0;
-            nextBlocks.push(...filteredNextBlocks);
-
-            nextBlocks.sort((a, b) => {
-              const ay = a.bbox?.y0 ?? 0;
-              const by = b.bbox?.y0 ?? 0;
-              if (Math.abs(ay - by) > 28) return ay - by;
-              return (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0);
-            });
-
-            const sampleCanvas = document.createElement('canvas');
-            let prevCharGender: SpeakerGender | undefined;
-
-            const reindexedBlocks = nextBlocks.map((b, idx) => {
-              const corrected = applyCorrectionsToText(b.text);
-              let nextGender: SpeakerGender = corrected.genderOverride ?? b.gender;
-              let nextReason = corrected.applied
-                ? `${b.genderReason} · автоправка`
-                : b.genderReason;
-
-              // Match visual frame template (user-trained first, then distinctive built-in catalog frames)
-              const isManualRole = /обучение|добавлено|вручную/i.test(b.genderReason || '');
-              if (b.bbox && !corrected.genderOverride && !isManualRole) {
-                const sw = Math.max(8, Math.round(b.bbox.x1 - b.bbox.x0));
-                const sh = Math.max(8, Math.round(b.bbox.y1 - b.bbox.y0));
-                sampleCanvas.width = Math.min(96, sw);
-                sampleCanvas.height = Math.min(96, sh);
-                const sctx = sampleCanvas.getContext('2d');
-                if (sctx) {
-                  drawTileSetRegion(
-                    tileSet,
-                    b.bbox.x0,
-                    b.bbox.y0,
-                    sw,
-                    sh,
-                    sctx,
-                    0,
-                    0,
-                    sampleCanvas.width,
-                    sampleCanvas.height
-                  );
-                  const fp = extractFrameFingerprintFromCanvas(sampleCanvas);
-                  const matchedTpl =
-                    (dbSnapshot.frameTemplates.length > 0
-                      ? matchFrameTemplate(fp, dbSnapshot.frameTemplates)
-                      : null) ?? matchDistinctBuiltinTemplate(fp);
-                  if (matchedTpl) {
-                    const resolved = resolveRoleForTemplate(
-                      matchedTpl,
-                      corrected.text,
-                      prevCharGender
-                    );
-                    nextGender = resolved.gender;
-                    nextReason = resolved.reason;
-                  }
-                }
-              }
-
-              if (nextGender === 'male' || nextGender === 'female') {
-                prevCharGender = nextGender;
-              }
-
-              return {
-                ...b,
-                id: idx + 1,
-                text: corrected.text,
-                gender: nextGender,
-                genderReason: nextReason,
-              };
-            });
+            lastScanCorrectionsTsRef.current = dbSnapshot.updatedAt;
 
             const nextLines = [...mergedResult.lines];
             for (const ln of stripRes.lines) {
@@ -1513,6 +1581,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     if (persistedFullPageOcr && persistedFullPageOcr.pageId !== page.id) {
       persistedFullPageOcr = null;
       fullPageOcrRef.current = null;
+    }
+    // If training database changed since the previous scan, clear active page cache so fresh scan applies everything
+    if (!background && lastScanCorrectionsTsRef.current !== loadCorrectionsDb().updatedAt) {
+      invalidateActivePageScanCache();
     }
     setReadMemoryCount(readBlockKeysRef.current.size);
 
@@ -2955,10 +3027,17 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 void file.text().then((raw) => {
                   try {
                     const next = importCorrectionsJsonText(raw);
-                    setCorrectionsDb(next);
+                    handleCorrectionsDbUpdated(next);
                     setTrainingStatus(
-                      `Загружено: ${next.textRules.length} правил, ${next.frameTemplates.length} рамок`
+                      `Применено: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок — сохранение...`
                     );
+                    void persistCorrectionsToServer(next).then((saved) => {
+                      setTrainingStatus(
+                        saved
+                          ? `Импортировано и сохранено: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок`
+                          : `Импортировано локально: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок`
+                      );
+                    });
                   } catch {
                     setTrainingStatus('Ошибка чтения JSON файла');
                   }
@@ -3481,11 +3560,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     previewDataUrl: frameTemplateDraft.previewDataUrl,
                     fingerprint: frameTemplateDraft.fingerprint,
                   });
-                  setCorrectionsDb(nextDb);
+                  handleCorrectionsDbUpdated(nextDb);
                   const roleTitle =
                     frameTemplateDraft.role === 'neutral' ? 'Рассказчик' : 'Авто М/Ж';
                   setFrameTemplateDraft(null);
-                  setTrainingStatus(`Рамка запомнена (${roleTitle}) — сохраните обучение`);
+                  setTrainingStatus(`Рамка запомнена и применена (${roleTitle}) — сохраните обучение`);
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#059669]"
               >
@@ -4448,7 +4527,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                           tileSetRef.current.totalHeight
                         );
                         return correctionsDb.ignoredRegions
-                          .filter((ig) => ig.pageKey === pageSnapKey)
+                          .filter((ig) => isSamePageKey(ig.pageKey, pageSnapKey))
                           .map((ig) => (
                             <div
                               key={ig.id}
@@ -4931,7 +5010,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             initialTab={catalogModal.tab}
             correctionsDb={correctionsDb}
             userWords={getUserLearnedWordSet(correctionsDb)}
-            onUpdateCorrectionsDb={setCorrectionsDb}
+            onUpdateCorrectionsDb={handleCorrectionsDbUpdated}
             onStatus={(msg) => setTrainingStatus(msg)}
             onClose={() => setCatalogModal((prev) => ({ ...prev, open: false }))}
           />,

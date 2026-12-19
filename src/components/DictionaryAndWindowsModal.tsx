@@ -18,6 +18,7 @@ import {
   FRAME_SHAPE_LABELS,
   exportWindowCatalogJsonFile,
   importWindowCatalogJsonText,
+  persistCorrectionsToServer,
   recordFrameTemplate,
   removeFrameTemplate,
   updateFrameTemplate,
@@ -562,7 +563,14 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                         try {
                           const res = importWindowCatalogJsonText(raw);
                           onUpdateCorrectionsDb(res.db);
-                          setWindowNotice(`Импортировано окон: ${res.imported}.`);
+                          void persistCorrectionsToServer(res.db).then((saved) => {
+                            setWindowNotice(
+                              saved
+                                ? `Импортировано и сохранено окон: ${res.imported}.`
+                                : `Импортировано окон: ${res.imported} (локально).`
+                            );
+                          });
+                          setWindowNotice(`Импортировано окон: ${res.imported}...`);
                         } catch {
                           setWindowNotice('Ошибка чтения файла window-catalog.json.');
                         }

@@ -824,7 +824,12 @@ export function saveCorrectionsDb(db: OcrCorrectionsDatabase): void {
   }
 }
 
-function mergeDbs(base: OcrCorrectionsDatabase, incoming: Partial<OcrCorrectionsDatabase>): OcrCorrectionsDatabase {
+function mergeDbs(
+  base: OcrCorrectionsDatabase,
+  incoming: Partial<OcrCorrectionsDatabase>,
+  options?: { preferIncoming?: boolean }
+): OcrCorrectionsDatabase {
+  const preferIncoming = Boolean(options?.preferIncoming);
   const inc = normalizeDb(incoming);
   const rulesByFrom = new Map<string, TextCorrectionRule>();
   for (const r of base.textRules) rulesByFrom.set(r.from.trim().toLowerCase(), r);
@@ -832,42 +837,35 @@ function mergeDbs(base: OcrCorrectionsDatabase, incoming: Partial<OcrCorrections
     const k = r.from.trim().toLowerCase();
     if (!k) continue;
     const existing = rulesByFrom.get(k);
-    if (!existing || r.createdAt >= existing.createdAt) {
+    if (!existing || preferIncoming || r.createdAt >= existing.createdAt) {
       rulesByFrom.set(k, r);
     }
   }
 
-  const missedIds = new Set(base.missedBubbles.map((m) => m.id));
-  const mergedMissed = [...base.missedBubbles];
-  for (const m of inc.missedBubbles) {
-    if (!missedIds.has(m.id)) {
-      mergedMissed.push(m);
-      missedIds.add(m.id);
+  const mergeById = <T extends { id: string; createdAt: number }>(
+    baseItems: T[],
+    incItems: T[],
+    limit: number
+  ): T[] => {
+    const byId = new Map<string, T>();
+    for (const item of baseItems) byId.set(item.id, item);
+    for (const item of incItems) {
+      const existing = byId.get(item.id);
+      if (!existing || preferIncoming || item.createdAt >= existing.createdAt) {
+        byId.set(item.id, item);
+      }
     }
-  }
+    return Array.from(byId.values()).slice(0, limit);
+  };
 
-  const tplIds = new Set(base.frameTemplates.map((t) => t.id));
-  const mergedTemplates = [...base.frameTemplates];
-  for (const t of inc.frameTemplates) {
-    if (!tplIds.has(t.id)) {
-      mergedTemplates.push(t);
-      tplIds.add(t.id);
-    }
-  }
-
-  const igIds = new Set(base.ignoredRegions.map((ig) => ig.id));
-  const mergedIgnored = [...base.ignoredRegions];
-  for (const ig of inc.ignoredRegions) {
-    if (!igIds.has(ig.id)) {
-      mergedIgnored.push(ig);
-      igIds.add(ig.id);
-    }
-  }
+  const mergedMissed = mergeById(base.missedBubbles, inc.missedBubbles, 600);
+  const mergedTemplates = mergeById(base.frameTemplates, inc.frameTemplates, 300);
+  const mergedIgnored = mergeById(base.ignoredRegions, inc.ignoredRegions, 800);
 
   const mergedSnapshots: Record<string, SavedPageSnapshot> = { ...base.pageSnapshots };
   for (const [key, snap] of Object.entries(inc.pageSnapshots)) {
     const existing = mergedSnapshots[key];
-    if (!existing || snap.updatedAt >= existing.updatedAt) {
+    if (!existing || preferIncoming || snap.updatedAt >= existing.updatedAt) {
       mergedSnapshots[key] = snap;
     }
   }
@@ -876,9 +874,9 @@ function mergeDbs(base: OcrCorrectionsDatabase, incoming: Partial<OcrCorrections
     version: 2,
     updatedAt: Date.now(),
     textRules: Array.from(rulesByFrom.values()),
-    missedBubbles: mergedMissed.slice(0, 600),
-    frameTemplates: mergedTemplates.slice(0, 300),
-    ignoredRegions: mergedIgnored.slice(0, 800),
+    missedBubbles: mergedMissed,
+    frameTemplates: mergedTemplates,
+    ignoredRegions: mergedIgnored,
     pageSnapshots: mergedSnapshots,
   };
 }
@@ -918,6 +916,30 @@ export async function persistCorrectionsToServer(db?: OcrCorrectionsDatabase): P
   }
 }
 
+export function normalizePageTitle(pageTitle: string | undefined): string {
+  const raw = (pageTitle || 'page').trim().replace(/^.*[\\/]/, '');
+  const withoutExt = raw.replace(/\.(jpe?g|png|webp|avif|bmp|gif|tiff?)$/i, '');
+  return withoutExt.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'page';
+}
+
+function splitPageSnapshotKey(key: string): { title: string; dims: string } {
+  const sep = key.lastIndexOf('::');
+  if (sep < 0) return { title: key, dims: '' };
+  return {
+    title: key.slice(0, sep),
+    dims: key.slice(sep + 2),
+  };
+}
+
+export function isSamePageKey(storedKey: string, currentKey: string): boolean {
+  if (!storedKey || !currentKey) return false;
+  if (storedKey === currentKey) return true;
+  const a = splitPageSnapshotKey(storedKey);
+  const b = splitPageSnapshotKey(currentKey);
+  if (!a.dims || a.dims !== b.dims) return false;
+  return normalizePageTitle(a.title) === normalizePageTitle(b.title);
+}
+
 export function buildPageSnapshotKey(
   pageTitle: string | undefined,
   width: number,
@@ -947,9 +969,24 @@ export function savePageSnapshot(
   return db;
 }
 
+export function findPageSnapshot(
+  db: OcrCorrectionsDatabase,
+  pageKey: string
+): SavedPageSnapshot | null {
+  if (db.pageSnapshots[pageKey]) return db.pageSnapshots[pageKey];
+  let best: SavedPageSnapshot | null = null;
+  for (const [storedKey, snap] of Object.entries(db.pageSnapshots)) {
+    if (!isSamePageKey(storedKey, pageKey)) continue;
+    if (!best || snap.updatedAt > best.updatedAt) {
+      best = snap;
+    }
+  }
+  return best;
+}
+
 export function getPageSnapshot(pageKey: string): SavedPageSnapshot | null {
   const db = loadCorrectionsDb();
-  return db.pageSnapshots[pageKey] ?? null;
+  return findPageSnapshot(db, pageKey);
 }
 
 function escapeRegex(value: string): string {
@@ -1240,7 +1277,7 @@ export function isBboxIgnoredOnPage(
 ): boolean {
   const target = db ?? loadCorrectionsDb();
   return target.ignoredRegions.some(
-    (ig) => ig.pageKey === pageKey && boxesOverlapRatio(ig.bbox, bbox) >= 0.42
+    (ig) => isSamePageKey(ig.pageKey, pageKey) && boxesOverlapRatio(ig.bbox, bbox) >= 0.42
   );
 }
 
@@ -1251,20 +1288,19 @@ function rgbToLuma(r: number, g: number, b: number): number {
 function rgbToSaturation(r: number, g: number, b: number): number {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
-  return max === 0 ? 0 : (max - min) / max;
+  if (max < 24) return 0;
+  return (max - min) / Math.max(max, 48);
 }
 
 /**
- * Extracts a compact visual fingerprint of a frame's outer border and interior background
- * (ignoring inner text strokes so only the frame's appearance is remembered).
+ * Pure RGBA fingerprint extractor shared between canvas UI and automated tests.
  */
-export function extractFrameFingerprintFromCanvas(
-  canvas: HTMLCanvasElement
+export function extractFrameFingerprintFromRgba(
+  data: Uint8ClampedArray | Uint8Array,
+  w: number,
+  h: number
 ): FrameVisualFingerprint {
-  const w = canvas.width;
-  const h = canvas.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx || w < 8 || h < 8) {
+  if (w < 8 || h < 8) {
     return {
       borderRgb: [30, 30, 30],
       fillRgb: [250, 250, 250],
@@ -1276,10 +1312,7 @@ export function extractFrameFingerprintFromCanvas(
     };
   }
 
-  const data = ctx.getImageData(0, 0, w, h).data;
-  const borderR: number[] = [];
-  const borderG: number[] = [];
-  const borderB: number[] = [];
+  const borderPixels: Array<{ r: number; g: number; b: number; luma: number; dist: number }> = [];
   const fillR: number[] = [];
   const fillG: number[] = [];
   const fillB: number[] = [];
@@ -1293,9 +1326,7 @@ export function extractFrameFingerprintFromCanvas(
       const b = data[idx + 2];
       const onEdge = x < band || x >= w - band || y < band || y >= h - band;
       if (onEdge) {
-        borderR.push(r);
-        borderG.push(g);
-        borderB.push(b);
+        borderPixels.push({ r, g, b, luma: rgbToLuma(r, g, b), dist: 0 });
       } else {
         fillR.push(r);
         fillG.push(g);
@@ -1303,9 +1334,6 @@ export function extractFrameFingerprintFromCanvas(
       }
     }
   }
-
-  const avg = (arr: number[], fallback: number) =>
-    arr.length ? Math.round(arr.reduce((s, v) => s + v, 0) / arr.length) : fallback;
 
   const median = (arr: number[], fallback: number) => {
     if (!arr.length) return fallback;
@@ -1319,13 +1347,22 @@ export function extractFrameFingerprintFromCanvas(
     median(fillG, 248),
     median(fillB, 248),
   ];
+  const fillLuma = Math.round(rgbToLuma(fRgb[0], fRgb[1], fRgb[2]));
+
+  // Select the strongest-contrast pixels in the outer band (the actual drawn border stroke,
+  // insensitive to a few pixels of leaked interior fill or outer scene margin).
+  for (const px of borderPixels) {
+    px.dist = Math.abs(px.luma - fillLuma);
+  }
+  borderPixels.sort((a, b) => b.dist - a.dist);
+  const keepCount = Math.max(1, Math.ceil(borderPixels.length * 0.35));
+  const selected = borderPixels.slice(0, keepCount);
   const bRgb: [number, number, number] = [
-    avg(borderR, 40),
-    avg(borderG, 40),
-    avg(borderB, 40),
+    median(selected.map((p) => p.r), 40),
+    median(selected.map((p) => p.g), 40),
+    median(selected.map((p) => p.b), 40),
   ];
   const borderLuma = Math.round(rgbToLuma(bRgb[0], bRgb[1], bRgb[2]));
-  const fillLuma = Math.round(rgbToLuma(fRgb[0], fRgb[1], fRgb[2]));
   const sat = Number(
     Math.max(
       rgbToSaturation(bRgb[0], bRgb[1], bRgb[2]),
@@ -1344,13 +1381,60 @@ export function extractFrameFingerprintFromCanvas(
   };
 }
 
+/**
+ * Extracts a compact visual fingerprint of a frame's outer border and interior background
+ * (ignoring inner text strokes so only the frame's appearance is remembered).
+ */
+export function extractFrameFingerprintFromCanvas(
+  canvas: HTMLCanvasElement
+): FrameVisualFingerprint {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || w < 8 || h < 8) {
+    return extractFrameFingerprintFromRgba(new Uint8ClampedArray(0), w, h);
+  }
+  const data = ctx.getImageData(0, 0, w, h).data;
+  return extractFrameFingerprintFromRgba(data, w, h);
+}
+
 function colorDist(a: [number, number, number], b: [number, number, number]): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
+export type DetectedFrameGeometry = 'rect_box' | 'spiky' | 'speech' | null;
+
+const RECT_FAMILY_SHAPES = new Set<FrameShape>([
+  'rect',
+  'dark_box',
+  'angular_box',
+  'scroll_panel',
+  'floating_black',
+  'floating_color',
+  'chapter_title',
+  'caption',
+  'chat_blue',
+  'phone_message',
+  'radio_box',
+  'system',
+  'system_quest',
+  'system_alert',
+  'system_reward',
+]);
+
+const SPIKY_FAMILY_SHAPES = new Set<FrameShape>(['spiky', 'jagged_burst']);
+
+function templateShapeFamily(shape: FrameShape | undefined): DetectedFrameGeometry {
+  if (!shape) return null;
+  if (RECT_FAMILY_SHAPES.has(shape)) return 'rect_box';
+  if (SPIKY_FAMILY_SHAPES.has(shape)) return 'spiky';
+  return 'speech';
+}
+
 export function matchFrameTemplate(
   fp: FrameVisualFingerprint,
-  templates: FrameTemplate[]
+  templates: FrameTemplate[],
+  detectedShape?: DetectedFrameGeometry
 ): FrameTemplate | null {
   if (templates.length === 0) return null;
   let best: FrameTemplate | null = null;
@@ -1362,7 +1446,27 @@ export function matchFrameTemplate(
     const borderD = colorDist(fp.borderRgb, t.borderRgb);
     const satD = Math.abs(fp.saturation - t.saturation) * 140;
     const lumaD = Math.abs(fp.fillLuma - t.fillLuma) * 0.8 + Math.abs(fp.borderLuma - t.borderLuma) * 0.5;
-    const score = fillD * 0.45 + borderD * 0.45 + satD + lumaD * 0.35;
+    const ratioD = Math.min(
+      18,
+      Math.abs(Math.log(Math.max(0.2, fp.aspectRatio || 1) / Math.max(0.2, t.aspectRatio || 1))) * 12
+    );
+
+    let shapeAdj = 0;
+    if (detectedShape) {
+      const tplFamily = templateShapeFamily(tpl.shape);
+      if (tplFamily === detectedShape) {
+        shapeAdj = -10;
+      } else if (tplFamily !== null) {
+        if (detectedShape === 'rect_box' || tplFamily === 'rect_box') {
+          shapeAdj = 80;
+        } else {
+          // Both are speech/spiky character bubbles — gentle preference for exact type
+          shapeAdj = 14;
+        }
+      }
+    }
+
+    const score = fillD * 0.45 + borderD * 0.45 + satD + lumaD * 0.35 + ratioD + shapeAdj;
     if (score < bestScore) {
       bestScore = score;
       best = tpl;
@@ -1530,7 +1634,7 @@ export function exportCorrectionsJsonFile(): void {
 
 export function importCorrectionsJsonText(rawJson: string): OcrCorrectionsDatabase {
   const parsed = JSON.parse(rawJson) as Partial<OcrCorrectionsDatabase>;
-  const merged = mergeDbs(loadCorrectionsDb(), parsed);
+  const merged = mergeDbs(loadCorrectionsDb(), parsed, { preferIncoming: true });
   saveCorrectionsDb(merged);
   return merged;
 }
