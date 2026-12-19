@@ -1613,8 +1613,15 @@ function detectEnclosingBubbleRing(
   }
 
   // Must enclose both horizontal sides AND at least one vertical side
-  // Permit partially clipped speech frames: rays that run off the page edge are not counted as hits.
-  if (enclosedRays < 10 || !leftHit || !rightHit || !(topHit || bottomHit)) {
+  // Permit partially clipped speech frames near a page edge: off-canvas rays are not counted as hits.
+  const nearCanvasEdge =
+    roi.x0 <= 24 || roi.y0 <= 24 || roi.x1 >= canvas.width - 24 || roi.y1 >= canvas.height - 24;
+  if (
+    enclosedRays < 10 ||
+    (!leftHit && !nearCanvasEdge) ||
+    (!rightHit && !nearCanvasEdge) ||
+    (!(topHit || bottomHit) && !nearCanvasEdge)
+  ) {
     return null;
   }
 
@@ -3765,7 +3772,7 @@ export async function runComicOcr(params: {
                 if (!isColorPanel && isArtworkNoiseRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
-                if (!isNeutralPanel && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                if (!isNeutralPanel && !isColorPanel && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
                 const roiDocBox = {
