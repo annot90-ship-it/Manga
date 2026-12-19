@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "updatedAt": 1734523200000,
+  "version": 2,
+  "updatedAt": 1797700800000,
   "textRules": [
     {
       "id": "seed-fu-0dollar",
@@ -10,5 +10,8 @@
       "createdAt": 1734523200000
     }
   ],
-  "missedBubbles": []
+  "missedBubbles": [],
+  "frameTemplates": [],
+  "ignoredRegions": [],
+  "pageSnapshots": {}
 }

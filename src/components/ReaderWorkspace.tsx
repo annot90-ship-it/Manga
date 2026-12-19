@@ -90,6 +90,7 @@ import {
   importCorrectionsJsonText,
   isBboxIgnoredOnPage,
   loadCorrectionsDb,
+  matchDistinctBuiltinTemplate,
   matchFrameTemplate,
   persistCorrectionsToServer,
   recordFrameTemplate,
@@ -1063,8 +1064,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               return (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0);
             });
 
-            const sampleCanvas =
-              dbSnapshot.frameTemplates.length > 0 ? document.createElement('canvas') : null;
+            const sampleCanvas = document.createElement('canvas');
             let prevCharGender: SpeakerGender | undefined;
 
             const reindexedBlocks = nextBlocks.map((b, idx) => {
@@ -1074,15 +1074,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 ? `${b.genderReason} · автоправка`
                 : b.genderReason;
 
-              // Match visual frame template if this block wasn't explicitly set by manual override
+              // Match visual frame template (user-trained first, then distinctive built-in catalog frames)
               const isManualRole = /обучение|добавлено|вручную/i.test(b.genderReason || '');
-              if (
-                sampleCanvas &&
-                dbSnapshot.frameTemplates.length > 0 &&
-                b.bbox &&
-                !corrected.genderOverride &&
-                !isManualRole
-              ) {
+              if (b.bbox && !corrected.genderOverride && !isManualRole) {
                 const sw = Math.max(8, Math.round(b.bbox.x1 - b.bbox.x0));
                 const sh = Math.max(8, Math.round(b.bbox.y1 - b.bbox.y0));
                 sampleCanvas.width = Math.min(96, sw);
@@ -1102,7 +1096,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     sampleCanvas.height
                   );
                   const fp = extractFrameFingerprintFromCanvas(sampleCanvas);
-                  const matchedTpl = matchFrameTemplate(fp, dbSnapshot.frameTemplates);
+                  const matchedTpl =
+                    (dbSnapshot.frameTemplates.length > 0
+                      ? matchFrameTemplate(fp, dbSnapshot.frameTemplates)
+                      : null) ?? matchDistinctBuiltinTemplate(fp);
                   if (matchedTpl) {
                     const resolved = resolveRoleForTemplate(
                       matchedTpl,

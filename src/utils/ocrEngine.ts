@@ -1058,14 +1058,36 @@ function isFadedGrayTextBlock(
   const whiteFrac = whitePx / samples;
   const chromaFrac = chromaPx / samples;
 
-  // Must be predominantly gray-on-white without crisp black ink
-  return (
+  let blueInk = 0;
+  for (let y = 0; y < ch; y += stepY) {
+    for (let x = 0; x < cw; x += stepX) {
+      const idx = (y * cw + x) * 4;
+      const r = pixels[idx];
+      const g = pixels[idx + 1];
+      const b = pixels[idx + 2];
+      const lum = r * 0.3 + g * 0.59 + b * 0.11;
+      if (lum >= 90 && lum < 220 && b >= r + 10) blueInk++;
+    }
+  }
+  const blueInkFrac = blueInk / samples;
+
+  // Must be predominantly gray-on-white OR small printed blue/slate chat comment text on white
+  const isGrayComment =
     dark95Frac < 0.012 &&
     whiteFrac >= 0.38 &&
     chromaFrac < 0.12 &&
     maxLum - minLum >= 32 &&
-    ((cw >= 90 && ch >= 20 && midGrayInkFrac >= 0.025) || midGrayInkFrac >= 0.045)
-  );
+    ((cw >= 90 && ch >= 20 && midGrayInkFrac >= 0.025) || midGrayInkFrac >= 0.045);
+
+  const isBlueChatComment =
+    whiteFrac >= 0.62 &&
+    blueInkFrac >= 0.016 &&
+    chromaFrac < 0.32 &&
+    maxLum - minLum >= 28 &&
+    cw >= 72 &&
+    ch >= 14;
+
+  return isGrayComment || isBlueChatComment;
 }
 
 function isFadedLowContrastRegion(
@@ -1149,6 +1171,11 @@ function isFadedLowContrastRegion(
     maxLum - minLum >= 36 &&
     ((cw >= 90 && ch >= 20 && paleGrayFrac >= 0.025) || paleGrayFrac >= 0.045)
   ) {
+    return false;
+  }
+
+  // Allow small printed blue/slate chat/forum comments on white (like bottom-right of demo 1.jpg)
+  if (whiteFrac >= 0.62 && chromaFrac < 0.32 && maxLum - minLum >= 28 && paleGrayFrac >= 0.018) {
     return false;
   }
 
@@ -1309,8 +1336,10 @@ function detectEnclosingBubbleRing(
     return 'rect_box';
   }
 
-  // Detect sharp outward spikes / angular polygon shout bubbles (e.g. Photos 4 & 5)
+  // Detect sharp outward spikes / angular polygon shout bubbles (Photos 4 & 5)
+  // AND dense jagged black sunburst borders (demo 1.jpg / dfb668a2)
   let spikePeaks = 0;
+  let highFreqOscillations = 0;
   for (let i = 0; i < numRays; i++) {
     const curr = radii[i];
     const prev = radii[(i - 1 + numRays) % numRays];
@@ -1320,8 +1349,11 @@ function detectEnclosingBubbleRing(
     if (curr >= neighborAvg * 1.18 && curr - neighborAvg >= 12) {
       spikePeaks++;
     }
+    if (Math.abs(curr - prev) >= 5 && Math.abs(curr - next) >= 5 && (curr - prev) * (curr - next) > 0) {
+      highFreqOscillations++;
+    }
   }
-  if (spikePeaks >= 2) {
+  if (spikePeaks >= 2 || highFreqOscillations >= 5) {
     return 'spiky';
   }
 

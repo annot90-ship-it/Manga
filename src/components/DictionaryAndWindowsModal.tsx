@@ -14,12 +14,14 @@ import {
 } from 'lucide-react';
 import {
   BUILTIN_WINDOW_CATALOG,
+  FRAME_SHAPE_GROUPS,
   FRAME_SHAPE_LABELS,
   exportWindowCatalogJsonFile,
   importWindowCatalogJsonText,
   recordFrameTemplate,
   removeFrameTemplate,
   updateFrameTemplate,
+  type FrameCatalogGroup,
   type FrameShape,
   type FrameTemplate,
   type FrameTemplateRole,
@@ -66,15 +68,7 @@ interface DictionaryAndWindowsModalProps {
   onClose: () => void;
 }
 
-const SHAPE_OPTIONS: FrameShape[] = [
-  'oval',
-  'spiky',
-  'thought',
-  'rect',
-  'dark_box',
-  'system',
-  'caption',
-];
+const SHAPE_OPTIONS = Object.keys(FRAME_SHAPE_LABELS) as FrameShape[];
 
 const GENDER_CATEGORIES: GenderRuleCategory[] = [
   'selfVerbs',
@@ -105,6 +99,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
   const [testStyle, setTestStyle] = useState<DetectedFontStyle>('print');
 
   const [windowNotice, setWindowNotice] = useState('');
+  const [windowGroupFilter, setWindowGroupFilter] = useState<'all' | FrameCatalogGroup>('all');
   const [genderDb, setGenderDb] = useState<GenderRulesDatabase>(() => getGenderRulesDb());
   const [maleCategory, setMaleCategory] = useState<GenderRuleCategory>('selfVerbs');
   const [femaleCategory, setFemaleCategory] = useState<GenderRuleCategory>('selfVerbs');
@@ -670,12 +665,48 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
               </div>
 
               {/* Built-in visual reference catalog */}
-              <div className="space-y-2 pt-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                  Стандартные типы окон (встроенный справочник)
+              <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    Справочник рамок (манга / манхва / маньхуа / LitRPG — {BUILTIN_WINDOW_CATALOG.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {([
+                      ['all', `Все (${BUILTIN_WINDOW_CATALOG.length})`],
+                      [
+                        'character',
+                        `Персонажи М/Ж (${BUILTIN_WINDOW_CATALOG.filter((t) => FRAME_SHAPE_GROUPS[t.shape ?? 'oval'] === 'character').length})`,
+                      ],
+                      [
+                        'narrator',
+                        `Рассказчик (${BUILTIN_WINDOW_CATALOG.filter((t) => FRAME_SHAPE_GROUPS[t.shape ?? 'oval'] === 'narrator').length})`,
+                      ],
+                      [
+                        'system_chat',
+                        `Система / чат (${BUILTIN_WINDOW_CATALOG.filter((t) => FRAME_SHAPE_GROUPS[t.shape ?? 'oval'] === 'system_chat').length})`,
+                      ],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setWindowGroupFilter(key)}
+                        className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
+                          windowGroupFilter === key
+                            ? 'bg-[#10B981] text-white'
+                            : 'bg-[#0B0F17] text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {BUILTIN_WINDOW_CATALOG.map((tpl) => {
+                  {BUILTIN_WINDOW_CATALOG.filter(
+                    (tpl) =>
+                      windowGroupFilter === 'all' ||
+                      FRAME_SHAPE_GROUPS[tpl.shape ?? 'oval'] === windowGroupFilter
+                  ).map((tpl) => {
                     const alreadyAdded = customIds.has(tpl.id);
                     return (
                       <div

@@ -14,31 +14,90 @@ export type FrameTemplateRole = 'auto_character' | 'neutral';
 
 export type FrameShape =
   | 'oval'
+  | 'round_circle'
   | 'spiky'
+  | 'jagged_burst'
   | 'thought'
+  | 'whisper'
+  | 'wavy'
+  | 'double_border'
+  | 'dark_bubble'
+  | 'colored_speech'
+  | 'cloud_soft'
   | 'rect'
   | 'dark_box'
-  | 'system'
-  | 'caption'
-  | 'whisper'
-  | 'dark_bubble'
   | 'angular_box'
+  | 'scroll_panel'
+  | 'floating_black'
+  | 'floating_color'
+  | 'chapter_title'
+  | 'caption'
+  | 'chat_blue'
+  | 'phone_message'
+  | 'radio_box'
+  | 'system'
+  | 'system_quest'
   | 'system_alert'
-  | 'system_quest';
+  | 'system_reward';
+
+export type FrameCatalogGroup = 'character' | 'narrator' | 'system_chat';
+
+export const FRAME_SHAPE_GROUPS: Record<FrameShape, FrameCatalogGroup> = {
+  oval: 'character',
+  round_circle: 'character',
+  spiky: 'character',
+  jagged_burst: 'character',
+  thought: 'character',
+  whisper: 'character',
+  wavy: 'character',
+  double_border: 'character',
+  dark_bubble: 'character',
+  colored_speech: 'character',
+  cloud_soft: 'character',
+  rect: 'narrator',
+  dark_box: 'narrator',
+  angular_box: 'narrator',
+  scroll_panel: 'narrator',
+  floating_black: 'narrator',
+  floating_color: 'narrator',
+  chapter_title: 'narrator',
+  caption: 'narrator',
+  chat_blue: 'system_chat',
+  phone_message: 'system_chat',
+  radio_box: 'system_chat',
+  system: 'system_chat',
+  system_quest: 'system_chat',
+  system_alert: 'system_chat',
+  system_reward: 'system_chat',
+};
 
 export const FRAME_SHAPE_LABELS: Record<FrameShape, string> = {
   oval: 'Овальное облако',
-  spiky: 'Шипастое (крик)',
+  round_circle: 'Круглое компактное облако',
+  spiky: 'Угловатое шипастое (крик)',
+  jagged_burst: 'Рваный чёрный ореол (всплеск)',
   thought: 'Облачко мыслей',
-  rect: 'Прямоугольная плашка',
-  dark_box: 'Тёмная плашка',
-  system: 'Системное окно',
-  caption: 'Серый комментарий',
   whisper: 'Шёпот (пунктирная рамка)',
+  wavy: 'Волнистое / дрожащее облако',
+  double_border: 'Двойная рамка (телепатия)',
   dark_bubble: 'Тёмное облако речи',
+  colored_speech: 'Цветное облако (дух / магия)',
+  cloud_soft: 'Пушистое облако (воспоминание)',
+  rect: 'Прямоугольная плашка',
+  dark_box: 'Тёмная плашка (нарратив)',
   angular_box: 'Угловая / скошенная панель',
-  system_alert: 'Системное предупреждение',
+  scroll_panel: 'Свиток / пергамент (маньхуа)',
+  floating_black: 'Текст на чёрном фоне',
+  floating_color: 'Текст на цветном фоне',
+  chapter_title: 'Заголовок главы / сцены',
+  caption: 'Серый комментарий / сноска',
+  chat_blue: 'Мелкий голубой чат / форум',
+  phone_message: 'Сообщение телефона / чата',
+  radio_box: 'Радио / громкоговоритель',
+  system: 'Системное окно (Статус)',
   system_quest: 'Системное окно задания',
+  system_alert: 'Системное предупреждение',
+  system_reward: 'Системная награда (золото)',
 };
 
 export interface TextCorrectionRule {
@@ -83,16 +142,17 @@ export interface FrameTemplate {
 }
 
 /**
- * Built-in visual reference catalog explaining standard manga / manhwa / LitRPG window types
- * for characters (auto M/F) and narrator (neutral).
+ * Built-in visual reference catalog covering Korean manhwa, Chinese manhua,
+ * Japanese manga, webtoon chat comments, and LitRPG system window types.
  */
 export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
+  // --- Группа 1: Персонажи (Авто М/Ж) ---
   {
     id: 'builtin-oval-speech',
     label: 'Овальное облачко (Реплика)',
     role: 'auto_character',
     shape: 'oval',
-    description: 'Белое овальное или круглое облачко с тонким чёрным контуром — обычная речь персонажей.',
+    description: 'Белое овальное облачко с тонким чёрным контуром и хвостиком — стандартная речь персонажей.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [28, 32, 42],
@@ -106,11 +166,29 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
     createdAt: 0,
   },
   {
+    id: 'builtin-round-circle',
+    label: 'Круглое компактное облачко',
+    role: 'auto_character',
+    shape: 'round_circle',
+    description: 'Небольшой круг с тонким контуром (например «АХ…», «Э?», «НАКОНЕЦ-ТО…») — короткая реплика.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [20, 24, 30],
+      fillRgb: [254, 254, 254],
+      borderLuma: 23,
+      fillLuma: 254,
+      saturation: 0.01,
+      contrast: 231,
+      aspectRatio: 1.0,
+    },
+    createdAt: 0,
+  },
+  {
     id: 'builtin-spiky-shout',
-    label: 'Шипастое облачко (Крик / Эмоция)',
+    label: 'Угловатое шипастое облачко (Крик)',
     role: 'auto_character',
     shape: 'spiky',
-    description: 'Белое облачко с острыми лучами или рваным жирным контуром — крик, шок, ярость персонажа.',
+    description: 'Белый многоугольник с длинными острыми шипами по углам — громкая или эмоциональная реплика персонажа.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [15, 18, 24],
@@ -124,11 +202,29 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
     createdAt: 0,
   },
   {
+    id: 'builtin-jagged-burst',
+    label: 'Рваный чёрный ореол (Всплеск)',
+    role: 'auto_character',
+    shape: 'jagged_burst',
+    description: 'Плотная корона из частых чёрных зубцов вокруг белого центра (как в демо 1.jpg) — резкая мысль, шок, крик.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [10, 10, 14],
+      fillRgb: [255, 255, 255],
+      borderLuma: 10,
+      fillLuma: 255,
+      saturation: 0,
+      contrast: 245,
+      aspectRatio: 1.25,
+    },
+    createdAt: 0,
+  },
+  {
     id: 'builtin-thought-cloud',
-    label: 'Облачко мыслей (Пузырьки / Пунктир)',
+    label: 'Облачко мыслей (Пузырьки)',
     role: 'auto_character',
     shape: 'thought',
-    description: 'Светлое облачко с мягким, пунктирным или волнистым контуром — внутренний монолог героя.',
+    description: 'Светлое облачко с мягким или пунктирным контуром и цепочкой кружков — внутренний монолог героя.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [100, 116, 139],
@@ -142,11 +238,121 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
     createdAt: 0,
   },
   {
+    id: 'builtin-whisper-bubble',
+    label: 'Шёпот (пунктирная рамка)',
+    role: 'auto_character',
+    shape: 'whisper',
+    description: 'Светлое компактное облако с пунктирным или очень тонким серым контуром — тихая речь и шёпот.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [150, 156, 165],
+      fillRgb: [250, 250, 250],
+      borderLuma: 155,
+      fillLuma: 250,
+      saturation: 0.04,
+      contrast: 95,
+      aspectRatio: 1.35,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-wavy-bubble',
+    label: 'Волнистое / дрожащее облако',
+    role: 'auto_character',
+    shape: 'wavy',
+    description: 'Овал с волнистой линией контура — испуг, усталость, дрожащий голос, стон или эхо.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [48, 52, 64],
+      fillRgb: [250, 251, 253],
+      borderLuma: 52,
+      fillLuma: 251,
+      saturation: 0.05,
+      contrast: 199,
+      aspectRatio: 1.4,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-double-border',
+    label: 'Двойная рамка (Телепатия / Связь)',
+    role: 'auto_character',
+    shape: 'double_border',
+    description: 'Облако с двойным контуром — телепатия, передача голоса магией или внутренний диалог в культивации.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [64, 72, 96],
+      fillRgb: [248, 250, 255],
+      borderLuma: 72,
+      fillLuma: 250,
+      saturation: 0.08,
+      contrast: 178,
+      aspectRatio: 1.5,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-dark-speech-bubble',
+    label: 'Тёмное облако речи (Злодей / Монстр)',
+    role: 'auto_character',
+    shape: 'dark_bubble',
+    description: 'Чёрный или тёмно-серый овал с белым текстом — низкий/искажённый голос, дух, демон или драматичная реплика.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [210, 218, 230],
+      fillRgb: [20, 24, 34],
+      borderLuma: 216,
+      fillLuma: 23,
+      saturation: 0.12,
+      contrast: 193,
+      aspectRatio: 1.45,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-colored-speech',
+    label: 'Цветное облако (Дух / Магия / Особый)',
+    role: 'auto_character',
+    shape: 'colored_speech',
+    description: 'Пастельное или цветное облако речи (розовое, фиолетовое, мятное) — особый персонаж, магия, фея.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [147, 51, 234],
+      fillRgb: [245, 233, 255],
+      borderLuma: 102,
+      fillLuma: 238,
+      saturation: 0.42,
+      contrast: 136,
+      aspectRatio: 1.4,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-cloud-soft',
+    label: 'Пушистое облачко (Мечты / Флешбэк)',
+    role: 'auto_character',
+    shape: 'cloud_soft',
+    description: 'Мягкое фестончатое облако без острых углов — воспоминания, нежная речь, грёзы (часто в сёдзё/маньхуа).',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [110, 120, 145],
+      fillRgb: [255, 252, 254],
+      borderLuma: 121,
+      fillLuma: 253,
+      saturation: 0.06,
+      contrast: 132,
+      aspectRatio: 1.5,
+    },
+    createdAt: 0,
+  },
+
+  // --- Группа 2: Рассказчик и вне-рамочный текст (neutral) ---
+  {
     id: 'builtin-rect-narration',
     label: 'Прямоугольная плашка (Светлая)',
     role: 'neutral',
     shape: 'rect',
-    description: 'Ровный белый или кремовый прямоугольник с чёткими углами — слова рассказчика и описания.',
+    description: 'Ровный белый или кремовый прямоугольник с чёткими углами — речь рассказчика, время и место действия.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [30, 41, 59],
@@ -161,91 +367,19 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
   },
   {
     id: 'builtin-dark-narration',
-    label: 'Тёмная плашка (Нарратив / Заголовок)',
+    label: 'Тёмная плашка (Нарратив)',
     role: 'neutral',
     shape: 'dark_box',
-    description: 'Чёрный или тёмно-серый блок с белым текстом — повествование рассказчика, мысли мира, заголовки.',
+    description: 'Чёрный или тёмно-серый прямоугольник с белым текстом — повествование, описание событий и вставки.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [226, 232, 240],
       fillRgb: [18, 22, 32],
       borderLuma: 230,
       fillLuma: 22,
-      saturation: 0.18,
+      saturation: 0.14,
       contrast: 208,
       aspectRatio: 2.3,
-    },
-    createdAt: 0,
-  },
-  {
-    id: 'builtin-system-window',
-    label: 'Системное окно (Статус / Квест / LitRPG)',
-    role: 'neutral',
-    shape: 'system',
-    description: 'Синее, голубое или тёмно-неоновое окно с рамкой — сообщения Системы, навыки, уровни, награды.',
-    isBuiltin: true,
-    fingerprint: {
-      borderRgb: [56, 189, 248],
-      fillRgb: [12, 30, 61],
-      borderLuma: 156,
-      fillLuma: 28,
-      saturation: 0.78,
-      contrast: 128,
-      aspectRatio: 1.85,
-    },
-    createdAt: 0,
-  },
-  {
-    id: 'builtin-gray-caption',
-    label: 'Серый комментарий / сноска',
-    role: 'neutral',
-    shape: 'caption',
-    description: 'Мелкий серый или бледный текст на белом фоне без жирной рамки — пояснения и заметки автора.',
-    isBuiltin: true,
-    fingerprint: {
-      borderRgb: [180, 188, 198],
-      fillRgb: [255, 255, 255],
-      borderLuma: 186,
-      fillLuma: 255,
-      saturation: 0.05,
-      contrast: 69,
-      aspectRatio: 2.4,
-    },
-    createdAt: 0,
-  },
-  {
-    id: 'builtin-whisper-bubble',
-    label: 'Шёпот (пунктирная рамка)',
-    role: 'auto_character',
-    shape: 'whisper',
-    description: 'Светлое компактное облако с пунктирным или очень тонким контуром. Часто обозначает тихую речь; форма сама по себе не гарантирует шёпот.',
-    isBuiltin: true,
-    fingerprint: {
-      borderRgb: [150, 156, 165],
-      fillRgb: [250, 250, 250],
-      borderLuma: 155,
-      fillLuma: 250,
-      saturation: 0.04,
-      contrast: 95,
-      aspectRatio: 1.35,
-    },
-    createdAt: 0,
-  },
-  {
-    id: 'builtin-dark-speech-bubble',
-    label: 'Тёмное облако речи',
-    role: 'auto_character',
-    shape: 'dark_bubble',
-    description: 'Тёмная округлая или овальная реплика с контрастным светлым текстом. Может обозначать необычный голос, монстра или стилистически выделенную речь; назначение зависит от сцены.',
-    isBuiltin: true,
-    fingerprint: {
-      borderRgb: [210, 218, 230],
-      fillRgb: [20, 24, 34],
-      borderLuma: 216,
-      fillLuma: 23,
-      saturation: 0.12,
-      contrast: 193,
-      aspectRatio: 1.45,
     },
     createdAt: 0,
   },
@@ -254,7 +388,7 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
     label: 'Угловая / скошенная панель',
     role: 'neutral',
     shape: 'angular_box',
-    description: 'Прямоугольное сообщение с обрезанными углами, многоугольным контуром или технологическими декоративными элементами. Геометрию нужно подтверждать по изображению.',
+    description: 'Плашка со срезанными углами или технологической фаской — аналитическая сводка, дата, локация.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [80, 110, 145],
@@ -268,11 +402,193 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
     createdAt: 0,
   },
   {
+    id: 'builtin-scroll-panel',
+    label: 'Свиток / пергамент (Маньхуа)',
+    role: 'neutral',
+    shape: 'scroll_panel',
+    description: 'Бежевая, кремовая или золотистая плашка-свиток — характерна для китайских маньхуа о культивации и истории.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [146, 98, 48],
+      fillRgb: [248, 235, 204],
+      borderLuma: 107,
+      fillLuma: 235,
+      saturation: 0.45,
+      contrast: 128,
+      aspectRatio: 2.1,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-floating-black',
+    label: 'Белый текст на чёрном фоне',
+    role: 'neutral',
+    shape: 'floating_black',
+    description: 'Заглавные белые буквы прямо на чёрном переходе страницы (как в демо 1.jpg) — голос рассказчика.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [8, 8, 12],
+      fillRgb: [12, 12, 16],
+      borderLuma: 9,
+      fillLuma: 12,
+      saturation: 0.05,
+      contrast: 225,
+      aspectRatio: 2.6,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-floating-color',
+    label: 'Текст на цветном фоне экрана',
+    role: 'neutral',
+    shape: 'floating_color',
+    description: 'Чёткие русские слова поверх цветной сцены/градиента (сценарий, не логотипы на одежде и машинах) — рассказчик.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [24, 30, 44],
+      fillRgb: [232, 224, 210],
+      borderLuma: 30,
+      fillLuma: 224,
+      saturation: 0.16,
+      contrast: 194,
+      aspectRatio: 2.4,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-chapter-title',
+    label: 'Заголовок главы / крупная вставка',
+    role: 'neutral',
+    shape: 'chapter_title',
+    description: 'Крупный жирный текст без рамки (например «ОБЗОР НА 5700 ЗНАКОВ», «ГЛАВА 12») — рассказчик.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [18, 22, 28],
+      fillRgb: [255, 255, 255],
+      borderLuma: 22,
+      fillLuma: 255,
+      saturation: 0,
+      contrast: 233,
+      aspectRatio: 3.1,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-gray-caption',
+    label: 'Серый комментарий / сноска',
+    role: 'neutral',
+    shape: 'caption',
+    description: 'Мелкий серый или бледный текст на белом фоне без жирной рамки — отзывы, пояснения и заметки автора.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [180, 188, 198],
+      fillRgb: [255, 255, 255],
+      borderLuma: 186,
+      fillLuma: 255,
+      saturation: 0.05,
+      contrast: 69,
+      aspectRatio: 2.4,
+    },
+    createdAt: 0,
+  },
+
+  // --- Группа 3: Чат, экраны и Системные окна (neutral) ---
+  {
+    id: 'builtin-chat-blue',
+    label: 'Мелкий голубой чат / форум',
+    role: 'neutral',
+    shape: 'chat_blue',
+    description: 'Небольшой печатный голубой или сине-серый текст комментариев без рамки (как внизу демо 1.jpg) — обязательно читается рассказчиком.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [96, 148, 210],
+      fillRgb: [250, 252, 255],
+      borderLuma: 139,
+      fillLuma: 252,
+      saturation: 0.48,
+      contrast: 113,
+      aspectRatio: 3.2,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-phone-message',
+    label: 'Сообщение мессенджера / телефона',
+    role: 'neutral',
+    shape: 'phone_message',
+    description: 'Скруглённая плашка-пузырь внутри экрана смартфона (зелёная, голубая или светло-серая) — переписка.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [180, 210, 240],
+      fillRgb: [220, 240, 255],
+      borderLuma: 205,
+      fillLuma: 237,
+      saturation: 0.28,
+      contrast: 32,
+      aspectRatio: 2.1,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-radio-box',
+    label: 'Радио / громкоговоритель / трансляция',
+    role: 'neutral',
+    shape: 'radio_box',
+    description: 'Прямоугольная рамка с молнией или зубчатой стрелкой — голос из телефона, рации, динамика, экрана.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [55, 65, 81],
+      fillRgb: [241, 245, 249],
+      borderLuma: 64,
+      fillLuma: 244,
+      saturation: 0.08,
+      contrast: 180,
+      aspectRatio: 1.9,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-system-window',
+    label: 'Системное окно (Статус / LitRPG)',
+    role: 'neutral',
+    shape: 'system',
+    description: 'Синее, голубое или тёмно-неоновое голографическое окно с рамкой — сообщения Системы, навыки, уровни.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [56, 189, 248],
+      fillRgb: [12, 30, 61],
+      borderLuma: 156,
+      fillLuma: 28,
+      saturation: 0.78,
+      contrast: 128,
+      aspectRatio: 1.85,
+    },
+    createdAt: 0,
+  },
+  {
+    id: 'builtin-system-quest',
+    label: 'Системное окно задания (Квест)',
+    role: 'neutral',
+    shape: 'system_quest',
+    description: 'Игровая панель с заголовком, целью, условиями и наградой — читается ровным голосом Системы/рассказчика.',
+    isBuiltin: true,
+    fingerprint: {
+      borderRgb: [70, 175, 225],
+      fillRgb: [18, 38, 66],
+      borderLuma: 145,
+      fillLuma: 32,
+      saturation: 0.68,
+      contrast: 113,
+      aspectRatio: 1.7,
+    },
+    createdAt: 0,
+  },
+  {
     id: 'builtin-system-alert',
     label: 'Системное предупреждение / штраф',
     role: 'neutral',
     shape: 'system_alert',
-    description: 'Системная панель с акцентным красным, оранжевым или контрастным цветом для опасности, штрафа или провала. Цвет — визуальный признак, не самостоятельная гарантия значения.',
+    description: 'Красная или оранжевая рамка опасности, провала задания, тревоги или смертельного штрафа.',
     isBuiltin: true,
     fingerprint: {
       borderRgb: [248, 90, 72],
@@ -286,34 +602,93 @@ export const BUILTIN_WINDOW_CATALOG: FrameTemplate[] = [
     createdAt: 0,
   },
   {
-    id: 'builtin-system-quest',
-    label: 'Системное окно задания',
+    id: 'builtin-system-reward',
+    label: 'Системная награда / артефакт (золото)',
     role: 'neutral',
-    shape: 'system_quest',
-    description: 'Структурированная игровая панель с заголовком и блоками цели, условий, награды или статуса. Обычно использует ровную рамку и технологический стиль; внутри может быть несколько текстовых зон.',
+    shape: 'system_reward',
+    description: 'Золотая или янтарная сияющая панель получения титула, редкого предмета, достижения или S-ранга.',
     isBuiltin: true,
     fingerprint: {
-      borderRgb: [70, 175, 225],
-      fillRgb: [18, 38, 66],
-      borderLuma: 145,
-      fillLuma: 32,
-      saturation: 0.68,
-      contrast: 113,
-      aspectRatio: 1.7,
+      borderRgb: [245, 190, 55],
+      fillRgb: [52, 38, 16],
+      borderLuma: 192,
+      fillLuma: 40,
+      saturation: 0.78,
+      contrast: 152,
+      aspectRatio: 1.85,
     },
     createdAt: 0,
   },
 ];
 
 export function suggestFrameShape(fp: FrameVisualFingerprint): FrameShape {
-  if (fp.fillLuma < 85 && fp.saturation >= 0.28) return 'system';
-  if (fp.fillLuma < 85) return 'dark_box';
-  if (fp.saturation >= 0.35 && (fp.borderRgb[2] > fp.borderRgb[0] + 20 || fp.fillRgb[2] > fp.fillRgb[0] + 18)) {
+  const [fr, fg, fb] = fp.fillRgb;
+  const [br, bg, bb] = fp.borderRgb;
+  if (fp.fillLuma < 85 && fp.saturation >= 0.35) {
+    if (br > bg + 60 && br > bb + 60 && bg < 130) return 'system_alert';
+    if (br > 180 && bg > 140 && bb < 100) return 'system_reward';
     return 'system';
   }
+  if (fp.fillLuma < 85) {
+    if (fp.borderLuma < 40) return 'floating_black';
+    return fp.aspectRatio < 1.55 ? 'dark_bubble' : 'dark_box';
+  }
+  if (fp.fillLuma > 215 && fr > fb + 22 && fg > fb + 10) {
+    return 'scroll_panel';
+  }
+  if (fp.saturation >= 0.28 && fp.fillLuma > 220 && bb > br + 25) {
+    return fp.aspectRatio >= 2.3 ? 'chat_blue' : 'phone_message';
+  }
+  if (fp.saturation >= 0.30 && fp.fillLuma > 200) {
+    return 'colored_speech';
+  }
   if (fp.contrast < 95 && fp.fillLuma > 220) return 'caption';
+  if (fp.aspectRatio >= 2.6 && fp.fillLuma > 235) return 'chapter_title';
   if (fp.aspectRatio >= 1.95) return 'rect';
+  if (fp.aspectRatio <= 1.15) return 'round_circle';
   return 'oval';
+}
+
+/**
+ * Matches only visually distinctive built-in catalog frames (system windows,
+ * gold rewards, red alerts, parchment scrolls, dark boxes, blue chat, gray captions)
+ * so white oval speech bubbles and white rectangular narrator boxes are still separated by geometry.
+ */
+export function matchDistinctBuiltinTemplate(
+  fp: FrameVisualFingerprint
+): FrameTemplate | null {
+  const [br, bg, bb] = fp.borderRgb;
+  const [fr, fg, fb] = fp.fillRgb;
+
+  // Dark neon/colored system panels
+  if (fp.fillLuma < 88 && fp.saturation >= 0.32) {
+    if (br > bg + 55 && br > bb + 55) {
+      return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'system_alert') ?? null;
+    }
+    if (br > 170 && bg > 125 && bb < 110) {
+      return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'system_reward') ?? null;
+    }
+    if (bb > br + 35 || fb > fr + 14) {
+      return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'system') ?? null;
+    }
+  }
+  // Parchment / cultivation scroll panel
+  if (fp.fillLuma >= 200 && fr >= fb + 22 && fg >= fb + 10 && fp.saturation >= 0.14) {
+    return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'scroll_panel') ?? null;
+  }
+  // Small printed blue chat comments on white background (like demo 1.jpg)
+  if (fp.fillLuma >= 228 && bb >= br + 20 && fp.contrast <= 145 && fp.aspectRatio >= 2.0) {
+    return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'chat_blue') ?? null;
+  }
+  // Pastel colored speech bubble (e.g. lavender/pink/mint spirit speech)
+  if (fp.fillLuma >= 210 && fp.saturation >= 0.25 && fp.aspectRatio <= 1.9 && !(fr >= fb + 22 && fg >= fb + 10)) {
+    return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'colored_speech') ?? null;
+  }
+  // Pure dark floating text or dark narration box
+  if (fp.fillLuma < 52 && fp.saturation < 0.25 && fp.aspectRatio >= 1.55) {
+    return BUILTIN_WINDOW_CATALOG.find((t) => t.shape === 'floating_black') ?? null;
+  }
+  return null;
 }
 
 export interface IgnoredRegion {

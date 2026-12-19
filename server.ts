@@ -475,7 +475,7 @@ async function startServer() {
           const clean = w.toLowerCase();
           if (clean.length >= 2 && clean.length <= 42) {
             unique.add(clean);
-            if (unique.size >= 300_000) break;
+            if (unique.size >= 350_000) break;
           }
         }
         const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'ru'));

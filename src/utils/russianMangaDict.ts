@@ -219,7 +219,7 @@ const CURSIVE_CONFUSION_GROUPS: Record<string, string[]> = {
   е: ['ё', 'с', 'о'],
   ё: ['е'],
   о: ['а', 'с', 'е'],
-  а: ['о', 'д', 'я'],
+  а: ['о', 'д', 'л', 'я'],
   д: ['а', 'л'],
   р: ['в', 'ь', 'г'],
   в: ['р', 'б', 'з'],
@@ -246,12 +246,30 @@ const PRINT_CONFUSION_PAIRS: Record<string, string[]> = {
   ь: ['ъ'],
   ъ: ['ь'],
   п: ['л', 'н'],
-  л: ['п'],
+  л: ['п', 'д', 'а'],
+  д: ['л', 'а'],
+  а: ['д', 'л'],
   г: ['т'],
   т: ['г'],
 };
 
+// Strict visual-only OCR pairs allowed on protected Russian word endings
+// (last 2 chars when len >= 5, last char when len === 4).
+// Prevents mutating real grammatical endings into a wrong case, gender, or tense.
+const ENDING_SAFE_PAIRS: Record<string, string> = {
+  е: 'ёс',
+  ё: 'е',
+  ь: 'ъ',
+  ъ: 'ь',
+  и: 'й',
+  й: 'и',
+  с: 'е',
+  о: '0',
+  з: '3',
+};
+
 const CYRILLIC_ALPHABET = 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя';
+const MAX_CUSTOM_DICT_WORDS = 350_000;
 
 const BASE_DICT_SET = new Set<string>(BASE_DICT_RAW.map((w) => w.toLowerCase()));
 const customDictWords = new Set<string>();
@@ -385,7 +403,7 @@ export function parseDictionaryFileText(rawText: string): string[] {
       const clean = m.toLowerCase();
       if (clean.length >= 2 && clean.length <= 42) {
         unique.add(clean);
-        if (unique.size >= 300_000) return;
+        if (unique.size >= MAX_CUSTOM_DICT_WORDS) return;
       }
     }
   };
@@ -403,7 +421,7 @@ export function parseDictionaryFileText(rawText: string): string[] {
       if (list) {
         for (const item of list) {
           if (typeof item === 'string') addToken(item);
-          if (unique.size >= 300_000) break;
+          if (unique.size >= MAX_CUSTOM_DICT_WORDS) break;
         }
         return Array.from(unique);
       }
@@ -417,7 +435,7 @@ export function parseDictionaryFileText(rawText: string): string[] {
     const s = line.trim();
     if (!s || s.startsWith('#') || s.startsWith('//')) continue;
     addToken(s);
-    if (unique.size >= 300_000) break;
+    if (unique.size >= MAX_CUSTOM_DICT_WORDS) break;
   }
   return Array.from(unique);
 }
@@ -455,7 +473,7 @@ export async function setCustomDictionaryWords(
     if (!customDictWords.has(clean)) {
       customDictWords.add(clean);
       added++;
-      if (customDictWords.size >= 300_000) break;
+      if (customDictWords.size >= MAX_CUSTOM_DICT_WORDS) break;
     }
   }
   if (mode === 'replace') {
@@ -521,7 +539,7 @@ export async function loadCustomDictionaryOnce(): Promise<DictionaryStats> {
         if (!BASE_DICT_SET.has(w) && !customDictWords.has(w)) {
           customDictWords.add(w);
           changed = true;
-          if (customDictWords.size >= 300_000) break;
+          if (customDictWords.size >= MAX_CUSTOM_DICT_WORDS) break;
         }
       }
     }
@@ -691,34 +709,58 @@ function findSingleSubstitutionMatch(
     }
   }
 
-  // 2. O(L * K) hash lookup against ACTIVE_DICT_SET (fast even with 40,000 - 200,000+ words!)
-  let matched: string | null = null;
-  let matchCount = 0;
+  // 2. O(L * K) hash lookup against ACTIVE_DICT_SET (fast even with 275,000+ words!)
+  // Pass A: strict visual OCR confusion pairs on stem/root positions (fixes internal л↔п/д/а etc.)
+  //         and ONLY ENDING_SAFE_PAIRS on the protected ending (last 2 chars for len >= 5, last 1 for len === 4).
+  const isEndingPos = (idx: number) => (len >= 5 ? idx >= len - 2 : idx === len - 1);
 
-  for (let i = 0; i < len; i++) {
-    const origCh = lowerWord[i];
-    if (!origCh) continue;
-    const prefix = lowerWord.slice(0, i);
-    const suffix = lowerWord.slice(i + 1);
-    const candidateChars =
-      len >= 8 ? CYRILLIC_ALPHABET : (confusionMap[origCh] ?? []).join('');
-    if (!candidateChars) continue;
+  const scanPass = (allowFullAlphabetOnStem: boolean): string | null => {
+    let matched: string | null = null;
+    let matchCount = 0;
 
-    for (let k = 0; k < candidateChars.length; k++) {
-      const altCh = candidateChars[k];
-      if (!altCh || altCh === origCh) continue;
-      const cand = `${prefix}${altCh}${suffix}`;
-      if (ACTIVE_DICT_SET.has(cand)) {
-        if (cand !== matched) {
-          matched = cand;
-          matchCount++;
-          if (matchCount > 1) return null; // Ambiguous — do NOT guess!
+    for (let i = 0; i < len; i++) {
+      const origCh = lowerWord[i];
+      if (!origCh) continue;
+      const ending = isEndingPos(i);
+      // Never iterate full alphabet on endings — protect Russian grammatical endings!
+      if (allowFullAlphabetOnStem && ending) continue;
+
+      const candidateChars = ending
+        ? (ENDING_SAFE_PAIRS[origCh] ?? '')
+        : allowFullAlphabetOnStem
+          ? CYRILLIC_ALPHABET
+          : (confusionMap[origCh] ?? []).join('');
+      if (!candidateChars) continue;
+
+      const prefix = lowerWord.slice(0, i);
+      const suffix = lowerWord.slice(i + 1);
+
+      for (let k = 0; k < candidateChars.length; k++) {
+        const altCh = candidateChars[k];
+        if (!altCh || altCh === origCh) continue;
+        const cand = `${prefix}${altCh}${suffix}`;
+        if (ACTIVE_DICT_SET.has(cand)) {
+          if (cand !== matched) {
+            matched = cand;
+            matchCount++;
+            if (matchCount > 1) return null; // Ambiguous — do NOT guess!
+          }
         }
       }
     }
+
+    return matchCount === 1 ? matched : null;
+  };
+
+  const visualHit = scanPass(false);
+  if (visualHit) return visualHit;
+
+  // Pass B: only for long words (len >= 8) and strictly on non-ending root/internal positions
+  if (len >= 8) {
+    return scanPass(true);
   }
 
-  return matchCount === 1 ? matched : null;
+  return null;
 }
 
 /**

@@ -20,4 +20,23 @@ export const DEMO_SERIES: ComicSeries[] = [
       },
     ],
   },
+  {
+    id: 'test-atlas-26-frames',
+    title: 'Тестовый атлас рамок (720×22000)',
+    nativeTitle: 'test-manhwa-720x22000.jpg',
+    origin: 'manhwa',
+    originLabel: 'Тест ИИ',
+    direction: 'vertical',
+    defaultLang: 'rus',
+    description:
+      'Синтетическая длинная полоса 720×22000 со всеми 26 типами облачков, плашек, системных окон LitRPG, мелким голубым чатом и логотипами-приманками на машине и одежде.',
+    pages: [
+      {
+        id: 'test-atlas-page-1',
+        title: 'Атлас 26 рамок (720×22000)',
+        imageSrc: '/test-manhwa-720x22000.jpg',
+        caption: 'Все 26 типов окон + тест фильтра логотипов',
+      },
+    ],
+  },
 ];
