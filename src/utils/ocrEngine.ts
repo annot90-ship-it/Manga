@@ -1613,7 +1613,8 @@ function detectEnclosingBubbleRing(
   }
 
   // Must enclose both horizontal sides AND at least one vertical side
-  if (enclosedRays < 14 || !leftHit || !rightHit || !(topHit || bottomHit)) {
+  // Permit partially clipped speech frames: rays that run off the page edge are not counted as hits.
+  if (enclosedRays < 10 || !leftHit || !rightHit || !(topHit || bottomHit)) {
     return null;
   }
 
@@ -1676,7 +1677,7 @@ function detectEnclosingBubbleRing(
       highFreqOscillations++;
     }
   }
-  if (spikePeaks >= 2 || highFreqOscillations >= 5) {
+  if (spikePeaks >= 2 || highFreqOscillations >= 5 || (enclosedRays < 18 && (spikePeaks >= 1 || highFreqOscillations >= 3))) {
     return 'spiky';
   }
 
