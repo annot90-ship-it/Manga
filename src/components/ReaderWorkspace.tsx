@@ -1382,7 +1382,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           }
 
           const blockKey = makeBlockKey(page.id, nextBlock);
-          isSpeakingNowRef.current = true;
+          isSpeakingNowRef.current = false;
           activeLiveBlockRef.current = nextBlock;
           setSpeakingBlockId(nextBlock.id);
           setSelectedBlockId(nextBlock.id);
@@ -1409,6 +1409,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               },
               onStartSpeaking: () => {
                 if (liveLoopSessionRef.current !== sessionId) return;
+                isSpeakingNowRef.current = true;
                 setSpeakingBlockId(nextBlock.id);
                 // Prefetch upcoming blocks sequentially at low priority ONLY after current audio starts!
                 if (upcoming.length > 0 && liveReadingRef.current) {
