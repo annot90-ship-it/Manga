@@ -5,9 +5,11 @@ import {
   Download,
   LayoutTemplate,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -36,9 +38,23 @@ import {
   type DetectedFontStyle,
   type DictionaryStats,
 } from '../utils/russianMangaDict';
+import {
+  GENDER_RULE_CATEGORY_LABELS,
+  addGenderRuleEntry,
+  exportGenderRulesJsonFile,
+  getGenderRulesDb,
+  getGenderRulesStats,
+  importGenderRulesJsonText,
+  removeGenderRuleEntry,
+  resetGenderRulesToDefaults,
+  subscribeGenderRules,
+  type GenderRuleCategory,
+  type GenderRulesDatabase,
+} from '../utils/genderRulesStore';
+import { analyzeDialogueLine } from '../utils/voiceAi';
 import { WindowShapePreview } from './WindowShapePreview';
 
-export type CatalogModalTab = 'dictionary' | 'windows';
+export type CatalogModalTab = 'dictionary' | 'windows' | 'gender';
 
 interface DictionaryAndWindowsModalProps {
   open: boolean;
@@ -58,6 +74,14 @@ const SHAPE_OPTIONS: FrameShape[] = [
   'dark_box',
   'system',
   'caption',
+];
+
+const GENDER_CATEGORIES: GenderRuleCategory[] = [
+  'selfVerbs',
+  'selfAdjectives',
+  'selfIdentities',
+  'names',
+  'phrases',
 ];
 
 export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps> = ({
@@ -81,17 +105,33 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
   const [testStyle, setTestStyle] = useState<DetectedFontStyle>('print');
 
   const [windowNotice, setWindowNotice] = useState('');
+  const [genderDb, setGenderDb] = useState<GenderRulesDatabase>(() => getGenderRulesDb());
+  const [maleCategory, setMaleCategory] = useState<GenderRuleCategory>('selfVerbs');
+  const [femaleCategory, setFemaleCategory] = useState<GenderRuleCategory>('selfVerbs');
+  const [maleDraft, setMaleDraft] = useState('');
+  const [femaleDraft, setFemaleDraft] = useState('');
+  const [genderTestPhrase, setGenderTestPhrase] = useState('Моя сестра пришла, но я сам всё сделаю.');
+  const [genderNotice, setGenderNotice] = useState('');
+
   const dictFileRef = useRef<HTMLInputElement | null>(null);
   const windowFileRef = useRef<HTMLInputElement | null>(null);
+  const genderFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, open]);
 
   useEffect(() => {
-    return subscribeDictionary(() => {
+    const unsubDict = subscribeDictionary(() => {
       setDictStats(getDictionaryStats());
     });
+    const unsubGender = subscribeGenderRules(() => {
+      setGenderDb(getGenderRulesDb());
+    });
+    return () => {
+      unsubDict();
+      unsubGender();
+    };
   }, []);
 
   if (!open) return null;
@@ -220,6 +260,24 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
               <span>Справочник окон</span>
               <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono-tabular text-[10px]">
                 {correctionsDb.frameTemplates.length + BUILTIN_WINDOW_CATALOG.filter((b) => !customIds.has(b.id)).length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('gender')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                tab === 'gender'
+                  ? 'bg-[#A855F7] text-white'
+                  : 'bg-[#0B0F17] text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Голос М/Ж</span>
+              <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono-tabular text-[10px]">
+                {(() => {
+                  const st = getGenderRulesStats(genderDb);
+                  return st.maleCount + st.femaleCount;
+                })()}
               </span>
             </button>
           </div>
@@ -467,7 +525,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                 )}
               </div>
             </>
-          ) : (
+          ) : tab === 'windows' ? (
             <>
               {/* Window catalog actions */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#243044] bg-[#161E2E] p-3">
@@ -669,6 +727,265 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                 </div>
               </div>
             </>
+          ) : (
+            (() => {
+              const genderStats = getGenderRulesStats(genderDb);
+              const testRes = genderTestPhrase.trim()
+                ? analyzeDialogueLine({
+                    text: genderTestPhrase.trim(),
+                    mode: 'fixed',
+                    frameKind: 'speech',
+                  })
+                : null;
+
+              const renderSideEditor = (
+                side: 'male' | 'female',
+                title: string,
+                accentBorder: string,
+                accentBadge: string,
+                accentBtn: string,
+                activeCategory: GenderRuleCategory,
+                setActiveCategory: (cat: GenderRuleCategory) => void,
+                draft: string,
+                setDraft: (val: string) => void
+              ) => {
+                const items = genderDb[side][activeCategory];
+                const handleAdd = () => {
+                  const trimmed = draft.trim();
+                  if (!trimmed) return;
+                  const next = addGenderRuleEntry(side, activeCategory, trimmed);
+                  setGenderDb(next);
+                  setDraft('');
+                  setGenderNotice(
+                    `Обновлён ${side === 'male' ? 'мужской' : 'женский'} справочник (${GENDER_RULE_CATEGORY_LABELS[activeCategory]}).`
+                  );
+                };
+
+                return (
+                  <div className={`flex flex-col gap-2.5 rounded-xl border ${accentBorder} bg-[#161E2E] p-3`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-semibold text-white">{title}</div>
+                      <span className={`rounded px-2 py-0.5 font-mono-tabular text-[10px] font-semibold ${accentBadge}`}>
+                        {side === 'male' ? genderStats.maleCount : genderStats.femaleCount} правил
+                      </span>
+                    </div>
+
+                    <select
+                      value={activeCategory}
+                      onChange={(e) => setActiveCategory(e.target.value as GenderRuleCategory)}
+                      className="w-full rounded-lg border border-[#334155] bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-white focus:outline-none"
+                    >
+                      {GENDER_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {GENDER_RULE_CATEGORY_LABELS[cat]} ({genderDb[side][cat].length})
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAdd();
+                          }
+                        }}
+                        placeholder="Добавить (можно через запятую)..."
+                        className="min-w-0 flex-1 rounded-lg border border-[#243044] bg-[#0B0F17] px-2.5 py-1.5 text-[11px] text-white placeholder:text-[#64748B] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAdd}
+                        disabled={!draft.trim()}
+                        className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-40 ${accentBtn}`}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="max-h-52 flex-1 overflow-y-auto rounded-lg border border-[#243044] bg-[#0B0F17] p-2">
+                      {items.length === 0 ? (
+                        <div className="py-4 text-center text-[10.5px] text-[#64748B]">
+                          Пока пусто — добавьте свои слова или фразы выше.
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {items.map((entry) => (
+                            <span
+                              key={entry}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#334155] bg-[#161E2E] px-2 py-0.5 text-[10.5px] text-[#E2E8F0]"
+                            >
+                              <span>{entry}</span>
+                              <button
+                                type="button"
+                                aria-label={`Удалить ${entry}`}
+                                onClick={() => {
+                                  const next = removeGenderRuleEntry(side, activeCategory, entry);
+                                  setGenderDb(next);
+                                }}
+                                className="text-[#64748B] hover:text-[#FCA5A5]"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              };
+
+              return (
+                <>
+                  {/* Header info & Import/Export/Reset */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#243044] bg-[#161E2E] p-3">
+                    <div className="max-w-md space-y-0.5">
+                      <div className="font-semibold text-white">
+                        Два справочника определения голоса (Мужской / Женский)
+                      </div>
+                      <p className="text-[11px] leading-snug text-[#94A3B8]">
+                        Если реплика неоднозначна или в ней говорят о другом человеке («моя сестра пришла», «эта девушка была права»), всегда выбирается{' '}
+                        <strong className="text-[#93C5FD]">мужской голос по умолчанию</strong>.
+                        Женский включается только при чётком признаке 1-го лица из женского справочника.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportGenderRulesJsonFile();
+                          setGenderNotice('Скачан gender-rules.json.');
+                        }}
+                        className="flex items-center gap-1 rounded-lg bg-[#A855F7] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#9333EA]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Экспорт JSON</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => genderFileRef.current?.click()}
+                        className="flex items-center gap-1 rounded-lg border border-[#334155] bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Импорт JSON</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fresh = resetGenderRulesToDefaults();
+                          setGenderDb(fresh);
+                          setGenderNotice('Оба справочника сброшены к стандартным правилам.');
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-[#334155] bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-[#CBD5E1] hover:border-[#EF4444]/50 hover:text-white"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Сброс</span>
+                      </button>
+                      <input
+                        ref={genderFileRef}
+                        type="file"
+                        accept="application/json,.json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          void file.text().then((raw) => {
+                            try {
+                              const next = importGenderRulesJsonText(raw);
+                              setGenderDb(next);
+                              const st = getGenderRulesStats(next);
+                              setGenderNotice(
+                                `Импортировано правил — Муж: ${st.maleCount}, Жен: ${st.femaleCount} (сохранено в public/gender-rules.json).`
+                              );
+                            } catch {
+                              setGenderNotice('Ошибка чтения файла gender-rules.json.');
+                            }
+                          });
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {genderNotice && (
+                    <div className="flex items-center gap-1.5 rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1.5 text-[11px] text-[#6EE7B7]">
+                      <Check className="h-3.5 w-3.5 shrink-0" />
+                      <span>{genderNotice}</span>
+                    </div>
+                  )}
+
+                  {/* Live Phrase Tester */}
+                  <div className="space-y-2 rounded-xl border border-[#243044] bg-[#161E2E] p-3">
+                    <div className="flex items-center gap-1.5 font-semibold text-white">
+                      <Search className="h-3.5 w-3.5 text-[#A855F7]" />
+                      <span>Тест определения голоса по реплике</span>
+                    </div>
+                    <input
+                      type="text"
+                      value={genderTestPhrase}
+                      onChange={(e) => setGenderTestPhrase(e.target.value)}
+                      placeholder="Введите реплику (например: «Я готова, пошли!» или «Моя сестра пришла.»)"
+                      className="w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-2.5 py-1.5 text-xs text-white focus:border-[#A855F7] focus:outline-none"
+                    />
+                    {testRes && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0B0F17] px-3 py-2 text-[11px]">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              testRes.gender === 'female'
+                                ? 'bg-[#EC4899]/20 text-[#F9A8D4]'
+                                : testRes.gender === 'male'
+                                  ? 'bg-[#3B82F6]/20 text-[#93C5FD]'
+                                  : 'bg-[#F59E0B]/20 text-[#FCD34D]'
+                            }`}
+                          >
+                            {testRes.gender === 'female'
+                              ? 'Женский'
+                              : testRes.gender === 'male'
+                                ? 'Мужской'
+                                : 'Рассказчик'}
+                          </span>
+                          <span className="font-mono-tabular text-[#94A3B8]">
+                            {testRes.confidence}%
+                          </span>
+                        </div>
+                        <span className="text-[#CBD5E1]">{testRes.reason}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dual Male / Female Catalog Editors */}
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {renderSideEditor(
+                      'male',
+                      'Мужской справочник',
+                      'border-[#3B82F6]/40',
+                      'bg-[#3B82F6]/20 text-[#93C5FD]',
+                      'bg-[#2563EB] hover:bg-[#1D4ED8]',
+                      maleCategory,
+                      setMaleCategory,
+                      maleDraft,
+                      setMaleDraft
+                    )}
+                    {renderSideEditor(
+                      'female',
+                      'Женский справочник',
+                      'border-[#EC4899]/40',
+                      'bg-[#EC4899]/20 text-[#F9A8D4]',
+                      'bg-[#DB2777] hover:bg-[#BE185D]',
+                      femaleCategory,
+                      setFemaleCategory,
+                      femaleDraft,
+                      setFemaleDraft
+                    )}
+                  </div>
+                </>
+              );
+            })()
           )}
         </div>
       </div>

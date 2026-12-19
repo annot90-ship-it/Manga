@@ -493,6 +493,45 @@ async function startServer() {
     }
   );
 
+  // Persistent dual Male/Female Russian voice rule catalogs (public/gender-rules.json)
+  const genderRulesFilePath = path.join(resolveStaticDir('tessdata'), '..', 'gender-rules.json');
+  app.get('/api/gender-rules', async (_req: Request, res: Response) => {
+    try {
+      const raw = await fsp.readFile(genderRulesFilePath, 'utf-8');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(raw);
+    } catch {
+      res.status(404).json({ error: 'Not created yet' });
+    }
+  });
+
+  app.post('/api/gender-rules', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as Record<string, unknown> | null;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid JSON payload' });
+        return;
+      }
+      const safe = {
+        format: 'mangareader-gender-rules',
+        version: 1,
+        updatedAt: Date.now(),
+        male: body.male && typeof body.male === 'object' ? body.male : {},
+        female: body.female && typeof body.female === 'object' ? body.female : {},
+      };
+      const tmpPath = `${genderRulesFilePath}.tmp`;
+      await fsp.mkdir(path.dirname(genderRulesFilePath), { recursive: true });
+      await fsp.writeFile(tmpPath, JSON.stringify(safe, null, 2), 'utf-8');
+      await fsp.rename(tmpPath, genderRulesFilePath);
+      res.json({ ok: true, updatedAt: safe.updatedAt });
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save gender rules',
+      });
+    }
+  });
+
   // Model readiness endpoint showing pre-installed voices & OCR dictionaries
   app.get('/api/models/status', async (_req: Request, res: Response) => {
     const checkFile = async (dir: string, file: string, label: string, group: string) => {

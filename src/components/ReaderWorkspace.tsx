@@ -2768,6 +2768,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 Справочник окон
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setCatalogModal({ open: true, tab: 'gender' })}
+              className="w-full rounded-md border border-[#334155] bg-[#161E2E] px-1.5 py-1 text-[10px] font-semibold text-[#D8B4FE] transition-colors hover:border-[#A855F7] hover:text-white"
+            >
+              Справочник голоса (М / Ж)
+            </button>
           </div>
 
           <button

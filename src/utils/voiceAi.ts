@@ -1,4 +1,5 @@
 import type { PipelineMode } from '../types/manga';
+import { getGenderRulesDb } from './genderRulesStore';
 
 export type SpeakerGender = 'female' | 'male' | 'neutral';
 export type EmotionTone = 'calm' | 'intense' | 'question' | 'suspense' | 'narration';
@@ -17,65 +18,72 @@ export interface VoiceAnalysis {
   reason: string;
 }
 
-const LEGACY_FEMALE = new Set([
-  'сказала',
-  'подумала',
-  'сделала',
-  'ответила',
-  'спросила',
-  'улыбнулась',
-  'посмотрела',
-  'решила',
-  'прошептала',
-  'крикнула',
-  'была',
+// Nouns/adjectives ending in -ла/-ала/-ила/-ела/-ыла that are NOT 1st-person feminine verbs
+const NOT_SPEAKER_FEM_NOUNS = new Set([
+  'сила', 'школа', 'стрела', 'пчела', 'пила', 'зола', 'скала', 'хвала',
+  'дела', 'тела', 'зеркала', 'крыла', 'стекла', 'села', 'мала', 'цела',
+  'бела', 'милая', 'мгла', 'игла', 'юла', 'смола', 'удила', 'свекла',
+  'свёкла', 'чернила', 'правила', 'перила', 'белила', 'могила', 'вилла',
+  'горилла', 'акула', 'скула', 'капсула', 'формула', 'гранула', 'фабула',
 ]);
 
-const LEGACY_MALE = new Set([
-  'сказал',
-  'подумал',
-  'сделал',
-  'ответил',
-  'спросил',
-  'улыбнулся',
-  'посмотрел',
-  'решил',
-  'прошептал',
-  'крикнул',
-  'был',
+// Preceding words that indicate the following verb/adjective describes someone ELSE (2nd or 3rd person)
+const THIRD_PERSON_FEM_SUBJECTS = new Set([
+  'она', 'её', 'ее', 'эта', 'та', 'сама', 'сестра', 'сестрёнка', 'сестренка',
+  'мать', 'мама', 'матушка', 'жена', 'дочь', 'дочка', 'девушка', 'девочка',
+  'девчонка', 'женщина', 'подруга', 'принцесса', 'королева', 'императрица',
+  'герцогиня', 'леди', 'госпожа', 'ведьма', 'святая', 'служанка', 'героиня',
+  'злодейка', 'тётя', 'тетя', 'бабушка', 'невеста', 'супруга', 'ты', 'вы',
+  'не', 'уж', 'точно', 'будто', 'словно', 'вроде',
 ]);
 
-// Strong 1st/2nd-person & character lexical markers for Russian comic dialogue
-const FEMALE_STRONG = [
-  'сказала', 'подумала', 'сделала', 'ответила', 'спросила', 'улыбнулась',
-  'посмотрела', 'решила', 'прошептала', 'крикнула', 'была', 'думала',
-  'знала', 'хотела', 'устала', 'ждала', 'могла', 'смогла', 'поняла',
-  'увидела', 'забыла', 'осталась', 'пришла', 'ушла', 'боялась', 'надеялась',
-  'готова', 'уверена', 'рада', 'должна', 'согласна', 'виновата', 'жива',
-  'сама', 'одна', 'моя', 'девочка', 'девушка', 'подруга', 'госпожа',
-];
+const THIRD_PERSON_MALE_SUBJECTS = new Set([
+  'он', 'его', 'этот', 'тот', 'брат', 'братец', 'отец', 'папа', 'батя',
+  'муж', 'супруг', 'сын', 'парень', 'мужчина', 'мужик', 'мальчик', 'юноша',
+  'друг', 'наставник', 'учитель', 'мастер', 'старейшина', 'старик', 'дед',
+  'король', 'принц', 'император', 'герцог', 'лорд', 'господин', 'рыцарь',
+  'герой', 'злодей', 'воин', 'враг', 'он-то', 'ты', 'вы',
+]);
 
-const FEMALE_VERB_ENDING_RE = /(?:лась|ала|яла|ила|ела|ыла|ула|шла|рла|зла|жла|кла|бла|вла|гла|пла|дла|мла|нла|сла|фла|хла|чла|щла)$/u;
+// Strong modifiers immediately before a verb/adjective that indicate the subject is NOT the speaker
+const NON_SPEAKER_STRICT_SUBJECTS = new Set([
+  'она', 'он', 'ты', 'вы', 'эта', 'этот', 'та', 'тот', 'кто', 'который', 'которая',
+  'сестра', 'сестрёнка', 'сестренка', 'мать', 'мама', 'матушка', 'жена', 'супруга',
+  'дочь', 'дочка', 'девушка', 'девочка', 'девчонка', 'женщина', 'подруга',
+  'принцесса', 'королева', 'императрица', 'герцогиня', 'леди', 'госпожа',
+  'ведьма', 'святая', 'служанка', 'героиня', 'злодейка', 'тётя', 'тетя',
+  'бабушка', 'невеста', 'брат', 'братец', 'отец', 'папа', 'батя', 'муж',
+  'сын', 'парень', 'мужчина', 'мужик', 'мальчик', 'юноша', 'друг', 'наставник',
+  'учитель', 'мастер', 'старейшина', 'старик', 'дед', 'король', 'принц',
+  'император', 'герцог', 'лорд', 'господин', 'рыцарь', 'герой', 'злодей', 'воин',
+  'враг', 'его', 'её', 'ее', 'твой', 'твоя', 'ваш', 'ваша', 'их',
+]);
 
-const MALE_STRONG = [
-  'сказал', 'подумал', 'сделал', 'ответил', 'спросил', 'улыбнулся',
-  'посмотрел', 'решил', 'прошептал', 'крикнул', 'был', 'думал',
-  'знал', 'хотел', 'устал', 'ждал', 'мог', 'смог', 'понял',
-  'увидел', 'забыл', 'остался', 'пришёл', 'пришел', 'ушёл', 'ушел',
-  'опоздал', 'проиграл', 'оставил', 'готов', 'уверен', 'рад', 'должен',
-  'согласен', 'виноват', 'жив', 'сам', 'один', 'парень', 'наставник',
-  'старейшина', 'господин', 'клинок', 'фланг',
-];
+// Skip negation / adverb particles when looking back for the real grammatical subject
+const SKIP_MODIFIERS = new Set([
+  'не', 'уже', 'ещё', 'еще', 'всё', 'все', 'тоже', 'также', 'же', 'ли', 'бы',
+  'просто', 'очень', 'совсем', 'только', 'даже', 'ведь', 'вдруг', 'сразу',
+  'сама', 'сам', 'точно', 'буквально', 'наконец', 'снова', 'опять', 'всегда',
+  'никогда', 'действительно', 'наверное', 'пожалуй', 'чуть', 'едва', 'так',
+  'здесь', 'тут', 'там', 'теперь', 'сейчас', 'потом', 'раньше', 'вчера', 'сегодня',
+  'была', 'был', 'стала', 'стал', 'оказалась', 'оказался', 'казалась', 'казался',
+]);
 
-const FEMALE_NAMES = [
-  'соён', 'харука', 'юэ', 'линь', 'сакура', 'аой', 'юна', 'мина', 'хина',
-  'анна', 'мария', 'елена', 'алиса', 'катя',
-];
+function getEffectivePrevSubject(words: string[], index: number): string {
+  for (let j = index - 1; j >= 0 && j >= index - 3; j--) {
+    const candidate = words[j];
+    if (SKIP_MODIFIERS.has(candidate)) continue;
+    return candidate;
+  }
+  return '';
+}
 
-const MALE_NAMES = [
-  'минхо', 'кэндзи', 'сюань', 'наставник', 'такаси', 'рэн', 'чон', 'джун',
-  'иван', 'алексей', 'дмитрий', 'артём', 'максим',
-];
+function isPhraseMatch(cleanText: string, phrase: string): boolean {
+  const norm = phrase.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!norm) return false;
+  const paddedText = ` ${cleanText} `;
+  return paddedText.includes(` ${norm} `);
+}
 
 const HEADER_START_RE =
   /^(глава|пролог|эпилог|том|часть|акт|сцена|интерлюдия|экстра|бонус|конец|продолжение|день|ночь|утро|вечер|спустя|позже|тем временем|в это время|между тем|ранее|накануне|локация|место|система|уведомление|после пролога|предисловие|финал)\b/i;
@@ -95,6 +103,9 @@ const FIRST_SECOND_PERSON_RE =
 
 const FIRST_PERSON_PRONOUN_RE =
   /(^|\s)(я|мне|меня|мной|мною|мой|моя|моё|мое|мои)(?=\s|$|[.,!?;:])/i;
+
+// Subject "я" explicitly acting as the speaker (unlike "моя сестра пришла")
+const FIRST_PERSON_SUBJECT_YA_RE = /(^|\s)я(?=\s|$|[.,!?;:])/i;
 
 const THIRD_PERSON_PROSE_RE =
   /(^|\s)(он|она|они|его|её|их|история|легенда|прошло|прошёл|прошла|наступила|наступил|случилось|казалось|находился|находилась|жил|жила|существовал|существовала|оставался|оставалась)(?=\s|$|[.,!?;:])/i;
@@ -146,53 +157,28 @@ export function analyzeDialogueLine(params: {
     text,
     mode,
     speakerName,
-    previousGender,
     isNarrationBox = false,
     frameKind = 'speech',
     isHeaderCandidate = false,
   } = params;
 
+  const rules = getGenderRulesDb();
+  const maleVerbs = new Set(rules.male.selfVerbs);
+  const maleAdj = new Set(rules.male.selfAdjectives);
+  const femaleVerbs = new Set(rules.female.selfVerbs);
+  const femaleAdj = new Set(rules.female.selfAdjectives);
+  const allFemaleNames = new Set(rules.female.names);
+  const allMaleNames = new Set(rules.male.names);
+
   const trimmed = text.trim();
   const cleanLower = text
     .toLowerCase()
     .replace(/[.,!?:;"'()«»…—–-]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
-  const words = cleanLower.split(/\s+/).filter(Boolean);
+  const words = cleanLower.split(' ').filter(Boolean);
+  const hasYaSubject = FIRST_PERSON_SUBJECT_YA_RE.test(cleanLower);
   const hasFirstPersonPronoun = FIRST_PERSON_PRONOUN_RE.test(cleanLower);
-
-  if (mode === 'legacy') {
-    if (
-      isNarrationBox ||
-      frameKind === 'rect_box' ||
-      frameKind === 'dark_box' ||
-      frameKind === 'title_banner' ||
-      frameKind === 'floating_caption' ||
-      isHeaderCandidate
-    ) {
-      return {
-        gender: 'neutral',
-        emotion: 'narration',
-        confidence: 92,
-        reason: 'Текст вне облачка (рассказчик)',
-      };
-    }
-    const hasF = words.some((w) =>
-      LEGACY_FEMALE.has(w) ||
-      FEMALE_STRONG.includes(w) ||
-      FEMALE_NAMES.includes(w) ||
-      (w.length >= 6 && FEMALE_VERB_ENDING_RE.test(w))
-    );
-    const hasM =
-      words.some((w) => LEGACY_MALE.has(w) || MALE_STRONG.includes(w)) ||
-      (hasFirstPersonPronoun && words.some((w) => w.endsWith('л') || w.endsWith('лся')));
-    const gender: SpeakerGender = hasF && !hasM ? 'female' : 'male';
-    return {
-      gender,
-      emotion: 'calm',
-      confidence: 42,
-      reason: hasF ? 'Наследие C++: глагол жен. рода' : 'Наследие C++: голос по умолчанию',
-    };
-  }
 
   const isExplicitNarrationFrame =
     isNarrationBox ||
@@ -202,6 +188,37 @@ export function analyzeDialogueLine(params: {
     frameKind === 'floating_caption' ||
     isHeaderCandidate;
 
+  if (mode === 'legacy') {
+    if (isExplicitNarrationFrame) {
+      return {
+        gender: 'neutral',
+        emotion: 'narration',
+        confidence: 92,
+        reason: 'Текст вне облачка (рассказчик)',
+      };
+    }
+    let legacyF = false;
+    let legacyM = false;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (NOT_SPEAKER_FEM_NOUNS.has(w)) continue;
+      const prevSubj = getEffectivePrevSubject(words, i);
+      if (NON_SPEAKER_STRICT_SUBJECTS.has(prevSubj)) continue;
+      if (femaleVerbs.has(w) || femaleAdj.has(w)) legacyF = true;
+      if (maleVerbs.has(w) || maleAdj.has(w)) legacyM = true;
+    }
+    const gender: SpeakerGender = legacyF && !legacyM ? 'female' : 'male';
+    return {
+      gender,
+      emotion: 'calm',
+      confidence: 55,
+      reason:
+        gender === 'female'
+          ? 'Женский справочник: глагол/прил. 1-го лица'
+          : 'Мужской голос по умолчанию',
+    };
+  }
+
   const emotion = detectEmotion(text, isExplicitNarrationFrame);
   const hasPersonalSpeech =
     FIRST_SECOND_PERSON_RE.test(cleanLower) || /[«"„]/.test(trimmed);
@@ -209,7 +226,7 @@ export function analyzeDialogueLine(params: {
   const isCharacterBubble =
     !isExplicitNarrationFrame && (frameKind === 'speech' || frameKind === 'spiky');
 
-  // 1. Explicit speaker name clue if annotated
+  // 1. Explicit speaker name clue if annotated (checked against dual male/female name catalogs)
   if (speakerName) {
     const sLower = speakerName.toLowerCase();
     if (sLower.includes('рассказчик') || sLower.includes('автор') || sLower.includes('система')) {
@@ -220,20 +237,20 @@ export function analyzeDialogueLine(params: {
         reason: 'Авторский текст / рассказчик',
       };
     }
-    if (FEMALE_NAMES.some((n) => sLower.includes(n))) {
+    if (rules.female.names.some((n) => sLower.includes(n))) {
       return {
         gender: 'female',
         emotion,
         confidence: 94,
-        reason: `персонаж ${speakerName}`,
+        reason: `персонаж ${speakerName} (жен. справочник)`,
       };
     }
-    if (MALE_NAMES.some((n) => sLower.includes(n))) {
+    if (rules.male.names.some((n) => sLower.includes(n))) {
       return {
         gender: 'male',
         emotion,
         confidence: 94,
-        reason: `персонаж ${speakerName}`,
+        reason: `персонаж ${speakerName} (муж. справочник)`,
       };
     }
   }
@@ -280,75 +297,134 @@ export function analyzeDialogueLine(params: {
     };
   }
 
-  // 5. Morphological & 1st/2nd person verb/adjective cues for character speech
+  // 5. Evaluate dual Russian Male & Female reference catalogs (no double counting, no blind turn-flip)
   let femaleScore = 0;
   let maleScore = 0;
-  const reasons: string[] = [];
+  const femaleReasons: string[] = [];
+  const maleReasons: string[] = [];
 
+  // 5a. Explicit self-identity phrases ("я принцесса", "я девушка", "я брат", "я парень")
+  for (const phrase of rules.female.selfIdentities) {
+    if (isPhraseMatch(cleanLower, phrase)) {
+      femaleScore += 4.5;
+      femaleReasons.push(`жен. самоидентификация «${phrase}»`);
+      break;
+    }
+  }
+  for (const phrase of rules.male.selfIdentities) {
+    if (isPhraseMatch(cleanLower, phrase)) {
+      maleScore += 4.5;
+      maleReasons.push(`муж. самоидентификация «${phrase}»`);
+      break;
+    }
+  }
+
+  // 5b. Custom user phrases from each catalog
+  for (const phrase of rules.female.phrases) {
+    if (isPhraseMatch(cleanLower, phrase)) {
+      femaleScore += 3.0;
+      femaleReasons.push(`жен. фраза «${phrase}»`);
+    }
+  }
+  for (const phrase of rules.male.phrases) {
+    if (isPhraseMatch(cleanLower, phrase)) {
+      maleScore += 3.0;
+      maleReasons.push(`муж. фраза «${phrase}»`);
+    }
+  }
+
+  // 5c. Single-pass per-word verb / short-adjective check with 2nd/3rd-person subject guard
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
-    const prev = i > 0 ? words[i - 1] : '';
+    if (w.length < 3) continue;
 
-    if (FEMALE_STRONG.includes(w) || FEMALE_NAMES.includes(w) ||
-      (w.length >= 6 && FEMALE_VERB_ENDING_RE.test(w))) {
-      const weight = hasFirstPersonPronoun ? 3.5 : prev === 'я' ? 3.5 : prev === 'ты' ? 1.0 : 2.1;
-      femaleScore += weight;
-      reasons.push(`маркер «${w}»`);
-    }
-    if (MALE_STRONG.includes(w)) {
-      const weight = hasFirstPersonPronoun ? 3.5 : prev === 'я' ? 3.5 : prev === 'ты' ? 1.0 : 2.0;
-      maleScore += weight;
-      reasons.push(`маркер «${w}»`);
-    }
+    // Never confuse mentioned character names inside dialogue ("Анна ушла") with the speaker
+    if (allFemaleNames.has(w) || allMaleNames.has(w)) continue;
 
-    // Morphological heuristic scans the whole first-person phrase, not only the word after "я".
-    if (hasFirstPersonPronoun && w.length >= 4) {
-      if (w.endsWith('лась') || w.endsWith('ла')) {
-        femaleScore += 2.8;
-        reasons.push(`1-е лицо ж.р. «${w}»`);
-      } else if (w.endsWith('лся') || w.endsWith('л')) {
-        maleScore += 2.6;
-        reasons.push(`1-е лицо м.р. «${w}»`);
+    const prevSubj = getEffectivePrevSubject(words, i);
+    const isAboutOther =
+      NON_SPEAKER_STRICT_SUBJECTS.has(prevSubj) ||
+      allFemaleNames.has(prevSubj) ||
+      allMaleNames.has(prevSubj);
+
+    // Also skip if immediately preceded by a known 3rd-person fem/male noun/pronoun
+    const isDirectFemThird = THIRD_PERSON_FEM_SUBJECTS.has(prevSubj);
+    const isDirectMaleThird = THIRD_PERSON_MALE_SUBJECTS.has(prevSubj);
+    const isDirectlyAboutYa = prevSubj === 'я';
+
+    let matchedWord = false;
+
+    if (!isAboutOther && !isDirectFemThird && !NOT_SPEAKER_FEM_NOUNS.has(w)) {
+      if (femaleVerbs.has(w) || femaleAdj.has(w)) {
+        // Require stronger evidence when there is no "я" subject in the line
+        const weight = isDirectlyAboutYa ? 4.0 : hasYaSubject ? 3.2 : hasFirstPersonPronoun ? 1.8 : 2.1;
+        femaleScore += weight;
+        femaleReasons.push(`жен. справочник «${w}»`);
+        matchedWord = true;
       }
     }
 
-    // Japanese / Korean / English hints
-    if (['彼女', '私', 'あたし', '언니', '누나', 'she', 'her'].includes(w)) {
-      femaleScore += 2.0;
+    if (!matchedWord && !isAboutOther && !isDirectMaleThird) {
+      if (maleVerbs.has(w) || maleAdj.has(w)) {
+        const weight = isDirectlyAboutYa ? 4.0 : hasYaSubject ? 3.2 : hasFirstPersonPronoun ? 1.8 : 2.1;
+        maleScore += weight;
+        maleReasons.push(`муж. справочник «${w}»`);
+        matchedWord = true;
+      }
     }
-    if (['俺', '僕', 'お前', '형', '오빠', 'he', 'him'].includes(w)) {
-      maleScore += 2.0;
+
+    // Fallback morphology ONLY if word wasn't already matched AND line explicitly has "я"
+    // AND the word is NOT attached to a 2nd/3rd-person subject or a feminine noun.
+    if (!matchedWord && hasYaSubject && !isAboutOther && w.length >= 4) {
+      if (!NOT_SPEAKER_FEM_NOUNS.has(w) && (w.endsWith('лась') || w.endsWith('ла'))) {
+        femaleScore += 2.4;
+        femaleReasons.push(`1-е лицо ж.р. «${w}»`);
+      } else if (w.endsWith('лся') || w.endsWith('л')) {
+        maleScore += 2.4;
+        maleReasons.push(`1-е лицо м.р. «${w}»`);
+      }
+    }
+
+    // Foreign first-person pronoun cues
+    if (['私', 'あたし'].includes(w)) {
+      femaleScore += 2.5;
+      femaleReasons.push(`маркер «${w}»`);
+    }
+    if (['俺', '僕'].includes(w)) {
+      maleScore += 2.5;
+      maleReasons.push(`маркер «${w}»`);
     }
   }
 
-  // 6. Only infer female from an explicit previous male->female turn change.
-  if (isCharacterBubble && femaleScore === 0 && maleScore === 0 &&
-    previousGender === 'male' && !hasFirstPersonPronoun) {
-    femaleScore += 1.2;
-    reasons.push('чередование после мужской реплики');
-  }
-
-  // 7. A character with no gender markers defaults to male; narration stays neutral.
-  if (femaleScore === 0 && maleScore === 0) {
+  // 6. Strict rule: ONLY switch to female when femaleScore clearly beats maleScore (>= 2.0).
+  //    In all uncertain, neutral, or 3rd-person cases -> ALWAYS default to male!
+  if (femaleScore > maleScore && femaleScore >= 2.0) {
+    const delta = femaleScore - maleScore;
+    const confidence = Math.min(98, Math.round(66 + delta * 9));
     return {
-      gender: isCharacterBubble ? 'male' : 'neutral',
-      emotion: isCharacterBubble ? emotion : 'narration',
-      confidence: 70,
-      reason: isCharacterBubble
-        ? 'Нет женских маркеров — мужской голос по умолчанию'
-        : 'Описание / заголовок (рассказчик)',
+      gender: 'female',
+      emotion,
+      confidence,
+      reason: femaleReasons.slice(0, 2).join(', ') || 'Женский справочник',
     };
   }
 
-  const gender: SpeakerGender = femaleScore > maleScore ? 'female' : 'male';
-  const delta = Math.abs(femaleScore - maleScore);
-  const confidence = Math.min(98, Math.round(64 + delta * 11));
+  if (maleScore > 0) {
+    const delta = Math.max(0, maleScore - femaleScore);
+    const confidence = Math.min(98, Math.round(68 + delta * 9));
+    return {
+      gender: 'male',
+      emotion,
+      confidence,
+      reason: maleReasons.slice(0, 2).join(', ') || 'Мужской справочник',
+    };
+  }
 
   return {
-    gender,
+    gender: 'male',
     emotion,
-    confidence,
-    reason: reasons.slice(0, 2).join(', ') || 'Контекстный анализ реплики',
+    confidence: 75,
+    reason: 'Не определено точно — мужской голос по умолчанию',
   };
 }
 

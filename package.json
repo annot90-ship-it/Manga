@@ -55,6 +55,7 @@
       "public/tessdata/**/*",
       "public/ocr-corrections.json",
       "public/custom-dictionary.txt",
+      "public/gender-rules.json",
       "!node_modules/**/*"
     ],
     "extraResources": [

@@ -34,6 +34,7 @@ import type {
 } from './types/manga';
 import { loadAppSettings, saveAppSettings } from './utils/appSettings';
 import { loadBundledCorrectionsOnce } from './utils/ocrCorrectionsStore';
+import { loadGenderRulesOnce } from './utils/genderRulesStore';
 import { loadCustomDictionaryOnce } from './utils/russianMangaDict';
 import {
   addLibraryFiles,
@@ -116,6 +117,7 @@ export function App() {
   useEffect(() => {
     void loadBundledCorrectionsOnce();
     void loadCustomDictionaryOnce();
+    void loadGenderRulesOnce();
   }, []);
   const [addMangaUrl, setAddMangaUrl] = useState('');
   const [externalBrowserUrl, setExternalBrowserUrl] = useState<string | null>(null);
