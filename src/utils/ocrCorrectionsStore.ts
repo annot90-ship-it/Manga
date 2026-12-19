@@ -1,4 +1,9 @@
-import { analyzeDialogueLine, joinHyphenatedWraps, type SpeakerGender } from './voiceAi';
+import {
+  analyzeDialogueLine,
+  collapseOcrRepetitionLoops,
+  joinHyphenatedWraps,
+  type SpeakerGender,
+} from './voiceAi';
 import {
   verifyAndRepairTextWithDictionary,
   type DetectedFontStyle,
@@ -1096,6 +1101,13 @@ export function applyCorrectionsToText(
   });
   if (verified.text !== next) {
     next = verified.text;
+    applied = true;
+  }
+
+  // 3. Guard against OCR word/phrase repetition loops (e.g. a word repeated 3-10x)
+  const deduped = collapseOcrRepetitionLoops(next);
+  if (deduped.collapsedCount > 0) {
+    next = deduped.text;
     applied = true;
   }
 

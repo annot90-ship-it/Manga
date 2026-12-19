@@ -7,6 +7,7 @@ import {
   warmUpSilero,
 } from './sileroOffline';
 import {
+  collapseOcrRepetitionLoops,
   expandVocalScreamDashes,
   joinHyphenatedWraps,
   type EmotionTone,
@@ -266,7 +267,7 @@ async function playWavBufferWithTimbre(params: {
 }
 
 function prepareSpeechText(text: string): string {
-  const joined = joinHyphenatedWraps(text);
+  const joined = collapseOcrRepetitionLoops(joinHyphenatedWraps(text)).text;
   const expanded = expandVocalScreamDashes(joined)
     .replace(/(?<!\p{L})(\p{Lu}{2,})(?!\p{L})/gu, (word) => word.toLowerCase());
   // Preserve intentional double spaces created by expandVocalScreamDashes ("а  а  а")

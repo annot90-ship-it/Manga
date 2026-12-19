@@ -548,4 +548,130 @@ export function expandVocalScreamDashes(text: string): string {
   );
 }
 
+const REPEATABLE_INTERJECTIONS = new Set([
+  'а', 'о', 'э', 'у', 'и', 'ы', 'ха', 'хе', 'хи', 'хо', 'аха', 'эхе', 'ихи', 'ого',
+  'ох', 'ах', 'эх', 'ух', 'ой', 'ай', 'мм', 'ммм', 'гм', 'хм', 'тс', 'тсс', 'бр',
+  'да', 'нет', 'ну', 'стой', 'эй', 'фу', 'га', 'гы', 'бу', 'мяу', 'гав', 'тик', 'так',
+  'тук', 'кап', 'топ', 'хлоп', 'бум', 'бах', 'бац',
+]);
+
+function normalizeLoopToken(tok: string): string {
+  return tok.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+}
+
+/**
+ * Collapses OCR hallucination loops (e.g. a word repeated 3-10x or a 2-8 word phrase
+ * repeated 2+ times consecutively) while preserving natural Russian laughter, stutters,
+ * and brief emphatic repeats like "Нет, нет!" or "Ха ха ха".
+ */
+export function collapseOcrRepetitionLoops(raw: string): {
+  text: string;
+  collapsedCount: number;
+  maxRun: number;
+} {
+  if (!raw || !raw.trim()) return { text: raw, collapsedCount: 0, maxRun: 1 };
+  let tokens = raw.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length < 3) return { text: raw.trim(), collapsedCount: 0, maxRun: 1 };
+
+  let collapsedCount = 0;
+  let maxRun = 1;
+
+  // Pass 1: Collapse consecutive identical words (loops like "слово слово слово слово...")
+  const dedupWords: string[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const normCur = normalizeLoopToken(tokens[i]);
+    if (!normCur) {
+      dedupWords.push(tokens[i]);
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < tokens.length && normalizeLoopToken(tokens[j]) === normCur) {
+      j++;
+    }
+    const runLen = j - i;
+    if (runLen > maxRun) maxRun = runLen;
+
+    const isRepeatableSound = REPEATABLE_INTERJECTIONS.has(normCur);
+    const hasPunct = /[!?…,.;:]/.test(tokens[i]) || (j > i + 1 && /[!?…,.;:]/.test(tokens[i + 1]));
+
+    if (isRepeatableSound) {
+      // Allow up to 3 natural sounds ("ха ха ха", "да, да, да!"), collapse extreme OCR loops (4+)
+      const keep = Math.min(runLen, 3);
+      for (let k = 0; k < keep; k++) dedupWords.push(tokens[i + k]);
+      if (runLen > keep) {
+        const lastPunct = tokens[j - 1].match(/[!?….,;:]+$/u)?.[0] ?? '';
+        const lastKept = dedupWords[dedupWords.length - 1];
+        if (lastPunct && !/[!?….,;:]+$/u.test(lastKept)) {
+          dedupWords[dedupWords.length - 1] = `${lastKept}${lastPunct}`;
+        }
+        collapsedCount += runLen - keep;
+      }
+    } else if (runLen >= 3) {
+      // Any regular word repeated 3+ times consecutively is an OCR loop -> keep 1 (preserve trailing punct)
+      const first = tokens[i];
+      const last = tokens[j - 1];
+      const lastPunct = last.match(/[!?….,;:]+$/u)?.[0] ?? '';
+      const firstClean = first.replace(/[!?….,;:]+$/u, '');
+      dedupWords.push(lastPunct ? `${firstClean}${lastPunct}` : first);
+      collapsedCount += runLen - 1;
+    } else if (runLen === 2 && normCur.length >= 4 && !hasPunct) {
+      // Long non-interjection word repeated back-to-back with no punctuation ("жизнь жизнь") -> keep 1
+      dedupWords.push(tokens[i]);
+      collapsedCount += 1;
+    } else {
+      for (let k = 0; k < runLen; k++) dedupWords.push(tokens[i + k]);
+    }
+    i = j;
+  }
+  tokens = dedupWords;
+
+  // Pass 2: Collapse consecutive repeated multi-word n-grams (2 to 8 words, e.g. "быть может быть может")
+  for (let n = Math.min(8, Math.floor(tokens.length / 2)); n >= 2; n--) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const norms = tokens.map(normalizeLoopToken);
+      for (let start = 0; start + n * 2 <= tokens.length; start++) {
+        const firstSlice = norms.slice(start, start + n);
+        if (firstSlice.some((w) => !w)) continue;
+        let repeats = 1;
+        while (start + (repeats + 1) * n <= tokens.length) {
+          let allMatch = true;
+          for (let k = 0; k < n; k++) {
+            if (norms[start + repeats * n + k] !== firstSlice[k]) {
+              allMatch = false;
+              break;
+            }
+          }
+          if (!allMatch) break;
+          repeats++;
+        }
+        if (repeats >= 2) {
+          // Keep the first copy (carry over trailing punctuation from last copy if missing)
+          const lastTok = tokens[start + repeats * n - 1];
+          const lastPunct = lastTok.match(/[!?….,;:]+$/u)?.[0] ?? '';
+          const keptEndTok = tokens[start + n - 1];
+          if (lastPunct && !/[!?….,;:]+$/u.test(keptEndTok)) {
+            tokens[start + n - 1] = `${keptEndTok}${lastPunct}`;
+          }
+          tokens.splice(start + n, (repeats - 1) * n);
+          collapsedCount += (repeats - 1) * n;
+          if (repeats > maxRun) maxRun = repeats;
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    text: tokens.join(' '),
+    collapsedCount,
+    maxRun,
+  };
+}
+
+
 

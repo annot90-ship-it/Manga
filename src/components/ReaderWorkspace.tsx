@@ -2174,7 +2174,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         ts,
         bbox,
         ocrLangRef.current,
-        getUserLearnedWordSet()
+        getUserLearnedWordSet(),
+        { expandPx: target === 'edit' ? 4 : 0 }
       );
       const corrected = applyCorrectionsToText(ocr.text, { fontStyle: ocr.fontStyle });
       if (target === 'edit') {
@@ -2299,10 +2300,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             userWords,
           }).text
         : '';
-      const effectiveOcr = verifyAndRepairTextWithDictionary(
-        joinHyphenatedWraps(ocr.text || cleanedHint),
-        { fontStyle: ocr.fontStyle, userWords }
-      ).text;
+      const rawEffective = ocr.text
+        ? applyCorrectionsToText(ocr.text, { fontStyle: ocr.fontStyle }).text
+        : cleanedHint;
+      const effectiveOcr = rawEffective;
       setTextTrainerDraft({
         bbox,
         ocrText: effectiveOcr,
