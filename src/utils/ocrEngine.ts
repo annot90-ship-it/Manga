@@ -1535,8 +1535,8 @@ function detectEnclosingBubbleRing(
   const cx = (roi.x0 + roi.x1) / 2;
   const cy = (roi.y0 + roi.y1) / 2;
 
-  const interiorMinLum = allowColorPanelInterior ? 72 : allowGrayPanelInterior ? 124 : 188;
-  const borderMaxLum = allowColorPanelInterior ? 68 : allowGrayPanelInterior ? 118 : 155;
+  const interiorMinLum = allowColorPanelInterior ? 28 : allowGrayPanelInterior ? 124 : 188;
+  const borderMaxLum = allowColorPanelInterior ? 18 : allowGrayPanelInterior ? 118 : 155;
 
   const numRays = 24;
   let enclosedRays = 0;
