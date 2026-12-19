@@ -2239,12 +2239,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setSingleCropOcrBusy(true);
     setTrainingStatus('Распознавание текста в выбранной рамке...');
     try {
+      const ocrBbox = expandBboxToEnclosingFrame(ts, bbox).bbox;
       const ocr = await runOcrOnSingleCropWithMeta(
         ts,
-        bbox,
+        ocrBbox,
         ocrLangRef.current,
         getUserLearnedWordSet(),
-        { expandPx: target === 'edit' ? 4 : 0 }
+        { expandPx: 0 }
       );
       const corrected = applyCorrectionsToText(ocr.text, { fontStyle: ocr.fontStyle });
       if (target === 'edit') {
@@ -2328,17 +2329,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     const scanRes = ocrResultRef.current;
     let scannedHint = '';
     if (scanRes) {
-      let bestLineOverlap = 0;
-      let bestLineText = '';
-      for (const ln of scanRes.lines) {
-        const ov = boxesOverlapRatio(ln.bbox, bbox);
-        if (ov > 0.35 && ov > bestLineOverlap && ln.text.trim()) {
-          bestLineOverlap = ov;
-          bestLineText = ln.text.trim();
-        }
-      }
-      if (bestLineText) {
-        scannedHint = bestLineText;
+      const overlappingLines = scanRes.lines
+        .filter((ln) => boxesOverlapRatio(ln.bbox, bbox) > 0.35 && ln.text.trim())
+        .sort((a, b) => {
+          if (Math.abs(a.bbox.y0 - b.bbox.y0) > 8) return a.bbox.y0 - b.bbox.y0;
+          return directionRef.current === 'rtl' ? b.bbox.x0 - a.bbox.x0 : a.bbox.x0 - b.bbox.x0;
+        });
+      if (overlappingLines.length > 0) {
+        scannedHint = joinHyphenatedWraps(overlappingLines.map((ln) => ln.text.trim()).join(' '));
       } else {
         let bestBlkOverlap = 0;
         for (const blk of scanRes.groupedBlocks) {
@@ -2362,7 +2360,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setTrainingStatus('Распознавание образца текста (без добавления озвучки)...');
     try {
       const userWords = getUserLearnedWordSet();
-      const ocr = await runOcrOnSingleCropWithMeta(ts, bbox, ocrLangRef.current, userWords);
+      const ocrBbox = expandBboxToEnclosingFrame(ts, bbox).bbox;
+      const ocr = await runOcrOnSingleCropWithMeta(
+        ts,
+        ocrBbox,
+        ocrLangRef.current,
+        userWords,
+        { expandPx: 0 }
+      );
       const cleanedHint = scannedHint
         ? verifyAndRepairTextWithDictionary(joinHyphenatedWraps(scannedHint), {
             fontStyle: ocr.fontStyle,

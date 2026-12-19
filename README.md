@@ -19,7 +19,7 @@
 ## 📂 Где лежат справочники, модели и файлы проекта
 * **`src/utils/russianMangaDict.ts`** — встроенный **Справочник слов** (1 640 базовых русских слов манги/фэнтези/LitRPG/мурим + разговорная лексика), двойной режим сверки (**печатный** / **прописной**), удаление дробей внутри слов (`П/ЛЕВАТЬ` → `ПЛЕВАТЬ`), быстрый поиск O(L×K) для **40 000–200 000+ слов**, экспорт/импорт **TXT/JSON**.
 * **`public/custom-dictionary.txt`** — сохранённый расширенный пользовательский словарь (читается/пишется через `GET/POST /api/dictionary` + кэш IndexedDB `mangareader_dictionary_db_v1`).
-* **`src/utils/ocrCorrectionsStore.ts`** — **Справочник окон** (`BUILTIN_WINDOW_CATALOG`: 7 стандартных типов облачков, плашек и системных окон LitRPG + ваши захваченные рамки с миниатюрами), правила замен OCR (`textRules`), пропущенные облачка (`missedBubbles`), снимки страниц (`pageSnapshots`), экспорт/импорт **`ocr-corrections.json`** и **`window-catalog.json`**.
+* **`src/utils/ocrCorrectionsStore.ts`** — **Справочник окон** (`BUILTIN_WINDOW_CATALOG`: 26 стандартных типов облачков, плашек и системных окон LitRPG + ваши захваченные рамки с миниатюрами), правила замен OCR (`textRules`), пропущенные облачка (`missedBubbles`), снимки страниц (`pageSnapshots`), экспорт/импорт **`ocr-corrections.json`** и **`window-catalog.json`**.
 * **`public/ocr-corrections.json`** — сохранённая база правок, рамок и снимков страниц (`GET/POST /api/corrections`).
 * **`src/components/DictionaryAndWindowsModal.tsx`** и **`src/components/WindowShapePreview.tsx`** — визуальное окно управления «Справочник слов» и «Справочник окон».
 * **`public/tessdata/rus.traineddata.gz`** — офлайн-модель русского OCR Tesseract.

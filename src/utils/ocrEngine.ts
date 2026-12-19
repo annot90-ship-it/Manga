@@ -310,6 +310,24 @@ function isValidComicText(text: string): boolean {
   return true;
 }
 
+function hasImplausibleRussianGlyphSpacing(
+  text: string,
+  bbox: { x0: number; y0: number; x1: number; y1: number }
+): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || STANDALONE_HERO_RANK_RE.test(trimmed)) return false;
+  const letterCount = (trimmed.match(/[а-яёa-z]/giu) ?? []).length;
+  if (letterCount === 0) return false;
+
+  const width = Math.max(0, bbox.x1 - bbox.x0);
+  const height = Math.max(1, bbox.y1 - bbox.y0);
+  if (height < 7 || width < height * 0.8) return false;
+
+  // Russian glyphs normally occupy substantially less than one line-height each.
+  // Dense CJK title lettering misread as a few Cyrillic letters produces a much wider ratio.
+  return width / (height * letterCount) > 0.95;
+}
+
 function rejoinSpacedCharacters(text: string): string {
   const standaloneWords = new Set(['я', 'и', 'а', 'в', 'к', 'с', 'о', 'у']);
   return text.replace(
@@ -940,8 +958,8 @@ function isNeutralFramedPanelBox(
       const chroma = Math.max(r, g, b) - Math.min(r, g, b);
       if (lum < minLum) minLum = lum;
       if (lum > maxLum) maxLum = lum;
-      if (chroma >= 28) chromaPx++;
-      if (lum >= 120 && chroma < 26) neutralLightMid++;
+      if (chroma >= 50) chromaPx++;
+      if (lum >= 120 && chroma < 46) neutralLightMid++;
       if (lum < 115 && chroma < 28) darkInk++;
       total++;
     }
@@ -951,7 +969,7 @@ function isNeutralFramedPanelBox(
   const chromaFrac = chromaPx / total;
   const bgFrac = neutralLightMid / total;
   const inkFrac = darkInk / total;
-  if (chromaFrac >= 0.12 || bgFrac < 0.52 || inkFrac < 0.012 || inkFrac > 0.42 || maxLum - minLum < 68) {
+  if (chromaFrac >= 0.22 || bgFrac < 0.52 || inkFrac < 0.012 || inkFrac > 0.42 || maxLum - minLum < 68) {
     return false;
   }
 
@@ -1501,7 +1519,7 @@ function detectEnclosingBubbleRing(
 
       // Ignore the first few pixels in case a letter glyph extends to the ROI edge
       if (totalSteps <= 4) {
-        if (lum >= interiorMinLum && chroma < 34) cleanInteriorSteps++;
+        if (lum >= interiorMinLum && chroma < (allowGrayPanelInterior ? 48 : 34)) cleanInteriorSteps++;
         continue;
       }
 
@@ -1514,9 +1532,9 @@ function detectEnclosingBubbleRing(
         break;
       }
 
-      if (lum >= interiorMinLum && chroma < 34) {
+      if (lum >= interiorMinLum && chroma < (allowGrayPanelInterior ? 48 : 34)) {
         cleanInteriorSteps++;
-      } else if (chroma >= 44) {
+      } else if (chroma >= (allowGrayPanelInterior ? 56 : 44)) {
         // Reached colorful outer background right past a thin/pale anti-aliased wall
         if (cleanInteriorSteps >= 5) {
           hitBorderAt = dist;
@@ -1698,7 +1716,7 @@ export function findEnclosingFrameFromRgba(
         if (totalSteps <= 3) {
           if (interiorMode === 'dark') {
             if (Math.abs(lum - baseDarkLum) < 35) cleanInteriorSteps++;
-          } else if (lum >= interiorMinLum && chroma < 38) {
+          } else if (lum >= interiorMinLum && chroma < 48) {
             cleanInteriorSteps++;
           }
           continue;
@@ -1725,9 +1743,9 @@ export function findEnclosingFrameFromRgba(
           }
           break;
         }
-        if (lum >= interiorMinLum && chroma < 38) {
+        if (lum >= interiorMinLum && chroma < 48) {
           cleanInteriorSteps++;
-        } else if (chroma >= 44) {
+        } else if (chroma >= 56) {
           if (cleanInteriorSteps >= 4) {
             hitBorderAt = dist;
             hitX = gx;
@@ -1941,7 +1959,7 @@ function detectTextRoiCandidates(
           if (lum > 175) brightPx++;
           if (lum > 180 && chroma < 38) neutralBrightPx++;
           if (lum > 205) veryBrightPx++;
-          if (lum >= 140 && chroma < 24) neutralLightGrayPx++;
+          if (lum >= 140 && chroma < 44) neutralLightGrayPx++;
           samples++;
         }
       }
@@ -2092,7 +2110,7 @@ function detectTextRoiCandidates(
   }
 
   return {
-    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 24, 24, 40, 4, 3),
+    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 24, 24, 40, 4, 4),
     darkRois: combinedDarkRois,
     darkCellMask: darkBoxMask,
     darkCellHits,
@@ -3238,6 +3256,7 @@ export async function runComicOcr(params: {
               for (const para of block.paragraphs) {
                 for (const line of para.lines) {
                   const cleaned = cleanLine(line.text, mode, userWords);
+                  if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
                   if (!isValidComicText(cleaned)) continue;
                   if (line.confidence < 35) continue;
                   bubbleLines.push({
@@ -3351,6 +3370,7 @@ export async function runComicOcr(params: {
               for (const para of block.paragraphs) {
                 for (const line of para.lines) {
                   const cleaned = cleanLine(line.text, mode, userWords);
+                  if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
                   if (!isValidComicText(cleaned)) continue;
                   if (line.confidence < 52) continue;
 
@@ -3537,6 +3557,7 @@ export async function runComicOcr(params: {
                       for (const dp of db.paragraphs) {
                         for (const dl of dp.lines) {
                           const dc = cleanLine(dl.text, mode, userWords);
+                          if (hasImplausibleRussianGlyphSpacing(dl.text, dl.bbox)) continue;
                           if (!isValidComicText(dc) || dl.confidence < 52) continue;
                           const cx0 = cropX0 + (dl.bbox.x0 - downPad) / targetScale;
                           const cy0 = cropY0 + (dl.bbox.y0 - downPad) / targetScale;
@@ -3709,7 +3730,7 @@ export async function runComicOcr(params: {
                     roiDocBox,
                     matchingLines
                   );
-                  if (hasInternalGap || coverageFrac < (ring ? 0.56 : 0.48)) {
+                  if (hasInternalGap || coverageFrac < (ring ? 0.62 : 0.48)) {
                     return true;
                   }
                   // Also ensure already-covered enclosed rect_box / speech / spiky bubbles get unified groupId & true ring type
@@ -3832,6 +3853,7 @@ export async function runComicOcr(params: {
                     for (const para of block.paragraphs) {
                       for (const line of para.lines) {
                         const cleaned = cleanLine(line.text, mode, userWords);
+                  if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
                         if (!isValidComicText(cleaned)) continue;
                         const bareToken = cleaned
                           .toLowerCase()
@@ -4055,6 +4077,7 @@ export async function runComicOcr(params: {
                   for (const para of block.paragraphs) {
                     for (const line of para.lines) {
                       const cleaned = cleanLine(line.text, mode, userWords);
+                  if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
                       if (!isValidComicText(cleaned)) continue;
                       if (line.confidence < 46) continue;
                       const cyrCount = (cleaned.match(/[а-яё]/gi) ?? []).length;
@@ -4106,6 +4129,7 @@ export async function runComicOcr(params: {
                 for (const para of block.paragraphs) {
                   for (const line of para.lines) {
                     const cleaned = cleanLine(line.text, mode, userWords);
+                  if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
                     if (!isValidComicText(cleaned)) continue;
                     if (line.confidence < 60) continue;
                     const cyrCount = (cleaned.match(/[а-яё]/gi) ?? []).length;
@@ -4887,6 +4911,23 @@ export async function runOcrOnSingleCropWithMeta(
   baseCtx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
   drawSourceRegion(src, x0, y0, sw, sh, baseCtx, borderPad, borderPad, dw, dh);
 
+  const panelRoi: TextRoiCandidate = {
+    x0: borderPad,
+    y0: borderPad,
+    x1: borderPad + dw,
+    y1: borderPad + dh,
+    isDarkBox: false,
+  };
+  const neutralPanelCrop = isNeutralFramedPanelBox(
+    baseCanvas,
+    panelRoi.x0,
+    panelRoi.y0,
+    panelRoi.x1,
+    panelRoi.y1
+  )
+    ? enhanceNeutralPanelCrop(baseCanvas, panelRoi).canvas
+    : null;
+
   // Sample luminance (upper-median background) to detect dark boxes accurately
   const imgData = baseCtx.getImageData(borderPad, borderPad, dw, dh);
   const px = imgData.data;
@@ -4954,10 +4995,11 @@ export async function runOcrOnSingleCropWithMeta(
   })();
   const primaryBin = makePrepCanvas(primaryInvert, true);
   const altBin = makePrepCanvas(!primaryInvert, true);
-  const fontStyle = detectFontStyleFromCanvas(edgeCleanGray);
+  const fontStyle = detectFontStyleFromCanvas(neutralPanelCrop ?? edgeCleanGray);
 
   // Measure actual horizontal text-line bands instead of relying on aspect ratio
-  const lineBands = countHorizontalTextLineBands(edgeCleanGray, borderPad, borderPad, Math.max(8, edgeCleanGray.width - borderPad * 2), Math.max(8, edgeCleanGray.height - borderPad * 2));
+  const lineBandCanvas = neutralPanelCrop ?? edgeCleanGray;
+  const lineBands = countHorizontalTextLineBands(lineBandCanvas, borderPad, borderPad, Math.max(8, lineBandCanvas.width - borderPad * 2), Math.max(8, lineBandCanvas.height - borderPad * 2));
   const isSingleLineCrop = lineBands <= 1 && sh < 130;
 
   // Build ring-removed, 1px-thinned brush-bubble crops lazily ONLY if needed for single-line SFX/italic bubbles
@@ -5058,6 +5100,11 @@ export async function runOcrOnSingleCropWithMeta(
     };
 
     try {
+      // Use the same neutral-panel cleanup as full-page OCR for gray/lavender narrator frames.
+      if (neutralPanelCrop && (await tryPass(neutralPanelCrop, PSM.SINGLE_BLOCK))) {
+        return { text: bestText, fontStyle };
+      }
+
       // NEVER run PSM.SINGLE_LINE or PSM.SINGLE_WORD on multi-line speech bubbles!
       const primaryPsm = isSingleLineCrop ? PSM.SINGLE_LINE : PSM.SINGLE_BLOCK;
       const secondaryPsm = isSingleLineCrop ? PSM.SINGLE_BLOCK : PSM.AUTO;
