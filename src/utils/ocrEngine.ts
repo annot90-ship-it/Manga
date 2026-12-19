@@ -19,6 +19,7 @@ import {
   type SpeakerGender,
 } from './voiceAi';
 import {
+  checkWordInDictionary,
   detectFontStyleFromCanvas,
   stripStraySlashesInsideWords,
   verifyAndRepairTextWithDictionary,
@@ -339,7 +340,9 @@ function cleanLine(raw: string, mode: PipelineMode): string {
   const cleaned = joinHyphenatedWraps(
     stripShortNoise(
       s
-        .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸]/g, '')
+        .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸\\]/g, ' ')
+        .replace(/(?:^|\s)\/+(?=\s|$|\p{L})/gu, ' ')
+        .replace(/(?<=\s|^|\p{L})\/+(?=\s|$)/gu, ' ')
         .replace(/\s+/g, ' ')
         .replace(/([!?…])\s*[,;:'`´′″•·¨¸]+$/u, '$1')
         .trim()
@@ -804,10 +807,10 @@ function isLikelyIllustrationRegion(
   // Clean white/light bubble paper interiors should never be skipped even if outer border touches color
   if (whiteFrac >= 0.50) return false;
 
-  // Hands, skin, clothing folds, armor, and backgrounds have substantial chroma or midtones and lack clean white paper interiors
-  if (colorFrac >= 0.22 && whiteFrac < 0.48) return true;
-  if (midFrac >= 0.42 && whiteFrac < 0.36 && palette.size >= 18) return true;
-  return colorFrac >= 0.28 && palette.size >= 22;
+  // Empty colored sky / gradient backgrounds, skin, clothing folds, armor lack clean white paper interiors
+  if (colorFrac >= 0.16 && whiteFrac < 0.42) return true;
+  if (midFrac >= 0.40 && whiteFrac < 0.36 && palette.size >= 14) return true;
+  return colorFrac >= 0.24 && palette.size >= 18;
 }
 
 /**
@@ -1450,12 +1453,19 @@ function prepareCleanBubbleCrop(
           cw >= w * 0.52 &&
           ch >= h * 0.52);
 
+      const isEdgeArcOrCorner =
+        c.touchesEdge &&
+        fillRatio < 0.48 &&
+        ((cw >= w * 0.28 || ch >= h * 0.28) ||
+          ((c.minX <= 5 || c.maxX >= w - 6) && (c.minY <= 5 || c.maxY >= h - 6)));
+
       const isEdgeFrameOrSpikeWall =
-        isThinEdgeComponent &&
-        w > 42 &&
-        h > 32 &&
-        ((ch >= h * 0.45 && cw <= w * 0.38) ||
-          (cw >= w * 0.68 && ch >= h * 0.32));
+        isEdgeArcOrCorner ||
+        (isThinEdgeComponent &&
+          w > 42 &&
+          h > 32 &&
+          ((ch >= h * 0.32 && cw <= w * 0.40) ||
+            (cw >= w * 0.38 && ch >= h * 0.25)));
 
       if (isEnclosingRing || isEdgeFrameOrSpikeWall) {
         eraseCompIds.add(c.id);
@@ -3056,13 +3066,15 @@ const LATIN_TO_CYRILLIC_LOOKALIKES: Record<string, string> = {
   y: 'у',
 };
 
+const VALID_SINGLE_RU_WORDS = new Set(['я', 'и', 'а', 'в', 'к', 'с', 'о', 'у']);
+
 function cleanSingleCropText(
   rawText: string,
   fontStyle: DetectedFontStyle = 'print',
   userWords?: Iterable<string>
 ): string {
   let s = rawText
-    .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸]/g, '')
+    .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸\\]/g, ' ')
     .replace(/\u00A0/g, ' ');
   s = joinHyphenatedWraps(s)
     .replace(/\r?\n+/g, ' ')
@@ -3070,6 +3082,12 @@ function cleanSingleCropText(
     .trim();
   // Run a second pass after newline/whitespace normalization in case a symbol or NBSP separated hyphen and next word
   s = stripStraySlashesInsideWords(joinHyphenatedWraps(s));
+  // Strip any standalone/leading/trailing slashes left by curved bubble borders (keeping м/с, км/ч, и/или, м/ж)
+  s = s
+    .replace(/(?:^|\s)\/+(?=\s|$|\p{L})/gu, ' ')
+    .replace(/(?<=\s|^|\p{L})\/+(?=\s|$)/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!s) return '';
 
   // Fix bold uppercase "ФУ" misread as "0$" / "O$" / "О$" / "Ф$"
@@ -3097,10 +3115,28 @@ function cleanSingleCropText(
     })
     .join(' ');
 
+  // Remove stray isolated single-letter border-curve artifacts (e.g. "СВОЮ д жизн!" -> "СВОЮ жизн!")
+  const rawTokens = s.split(' ').filter(Boolean);
+  const hasRealWord = rawTokens.some((t) => (t.match(/[а-яёА-ЯЁ]/g) ?? []).length >= 2);
+  const filteredTokens = hasRealWord
+    ? rawTokens.filter((tok) => {
+        const bare = tok.toLowerCase().replace(/[^а-яёa-z0-9]/giu, '');
+        if (!bare) return false;
+        if (bare.length === 1 && !/^\d$/.test(bare) && !VALID_SINGLE_RU_WORDS.has(bare)) {
+          return false;
+        }
+        // Drop lone stray "/" or "\"
+        if (/^[/\\]+$/.test(tok)) return false;
+        return true;
+      })
+    : rawTokens;
+  s = filteredTokens.join(' ');
+
   s = joinHyphenatedWraps(stripStraySlashesInsideWords(s))
     .replace(/\s+([,.;:!?…])/g, '$1')
-    .replace(/([!?…])\s*[,;:'`´′″•·¨¸]+$/u, '$1')
-    .replace(/(?:^|\s)[`´′″•·¨¸]+(?=\s|$)/gu, ' ')
+    .replace(/([!?…])\s*[,;:'`´′″•·¨¸/\\]+$/u, '$1')
+    .replace(/^[,;:'`´′″•·¨¸/\\]+\s*/u, '')
+    .replace(/(?:^|\s)[`´′″•·¨¸/\\]+(?=\s|$)/gu, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
   s = verifyAndRepairTextWithDictionary(s, { fontStyle, userWords }).text;
@@ -3188,9 +3224,235 @@ function hasTrailingEllipsisDots(canvas: HTMLCanvasElement): boolean {
 }
 
 /**
+ * Removes curved, wavy, spiky, and corner bubble border fragments touching the outer edges
+ * of a manual crop box (so arcs like those around speech bubble #27 never turn into "/", "\\",
+ * or stray Cyrillic letters inside Tesseract). Preserves interior text glyphs cleanly.
+ */
+function stripEdgeBorderFragments(
+  srcCanvas: HTMLCanvasElement,
+  contentX: number,
+  contentY: number,
+  contentW: number,
+  contentH: number,
+  binarizeOut = false
+): HTMLCanvasElement {
+  const w = Math.max(8, Math.round(contentW));
+  const h = Math.max(8, Math.round(contentH));
+  const pad = 28;
+  const out = document.createElement('canvas');
+  out.width = w + pad * 2;
+  out.height = h + pad * 2;
+  const octx = out.getContext('2d');
+  if (!octx) return srcCanvas;
+  octx.fillStyle = '#FFFFFF';
+  octx.fillRect(0, 0, out.width, out.height);
+  octx.drawImage(srcCanvas, contentX, contentY, w, h, pad, pad, w, h);
+
+  const img = octx.getImageData(pad, pad, w, h);
+  const d = img.data;
+  const totalPx = w * h;
+  const ink = new Uint8Array(totalPx);
+  for (let i = 0; i < totalPx; i++) {
+    const idx = i * 4;
+    const lum = d[idx] * 0.299 + d[idx + 1] * 0.587 + d[idx + 2] * 0.114;
+    if (lum < 158) ink[i] = 1;
+  }
+
+  // Flood-fill 8-connected components so diagonal curved border arcs stay one piece
+  const compIds = new Int32Array(totalPx).fill(-1);
+  const comps: {
+    id: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    area: number;
+    touchL: boolean;
+    touchR: boolean;
+    touchT: boolean;
+    touchB: boolean;
+  }[] = [];
+  const q = new Int32Array(totalPx);
+  let nextId = 0;
+  const edgeZone = Math.max(4, Math.min(10, Math.round(Math.min(w, h) * 0.025)));
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const start = y * w + x;
+      if (!ink[start] || compIds[start] !== -1) continue;
+      const cid = nextId++;
+      let qh = 0;
+      let qt = 0;
+      q[qt++] = start;
+      compIds[start] = cid;
+      let minX = x;
+      let maxX = x;
+      let minY = y;
+      let maxY = y;
+      let area = 0;
+      let touchL = false;
+      let touchR = false;
+      let touchT = false;
+      let touchB = false;
+
+      while (qh < qt) {
+        const p = q[qh++];
+        const px = p % w;
+        const py = (p - px) / w;
+        area++;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+        if (px <= edgeZone) touchL = true;
+        if (px >= w - 1 - edgeZone) touchR = true;
+        if (py <= edgeZone) touchT = true;
+        if (py >= h - 1 - edgeZone) touchB = true;
+
+        const y0n = py > 0 ? py - 1 : 0;
+        const y1n = py + 1 < h ? py + 1 : h - 1;
+        const x0n = px > 0 ? px - 1 : 0;
+        const x1n = px + 1 < w ? px + 1 : w - 1;
+        for (let ny = y0n; ny <= y1n; ny++) {
+          const rowOff = ny * w;
+          for (let nx = x0n; nx <= x1n; nx++) {
+            const np = rowOff + nx;
+            if (ink[np] && compIds[np] === -1) {
+              compIds[np] = cid;
+              q[qt++] = np;
+            }
+          }
+        }
+      }
+
+      comps.push({ id: cid, minX, maxX, minY, maxY, area, touchL, touchR, touchT, touchB });
+    }
+  }
+
+  // Estimate typical interior letter height so tall curved side arcs stand out immediately
+  const interiorHeights = comps
+    .filter((c) => !(c.touchL || c.touchR || c.touchT || c.touchB) && c.area >= 35)
+    .map((c) => c.maxY - c.minY + 1)
+    .sort((a, b) => a - b);
+  const medianGlyphH =
+    interiorHeights.length >= 3
+      ? interiorHeights[Math.floor(interiorHeights.length * 0.5)]
+      : 0;
+
+  const eraseIds = new Set<number>();
+  let totalInkPx = 0;
+  let erasedInkPx = 0;
+  const outerStrip = Math.max(12, Math.round(Math.min(w, h) * 0.08));
+
+  for (const c of comps) {
+    totalInkPx += c.area;
+    const touchesEdge = c.touchL || c.touchR || c.touchT || c.touchB;
+    if (!touchesEdge) continue;
+
+    const cw = c.maxX - c.minX + 1;
+    const ch = c.maxY - c.minY + 1;
+    const fillRatio = c.area / Math.max(1, cw * ch);
+    const touchesTwoEdges =
+      Number(c.touchL) + Number(c.touchR) + Number(c.touchT) + Number(c.touchB) >= 2;
+    const strokeThickness = c.area / Math.max(1, 2 * (cw + ch));
+
+    const isCornerArc = touchesTwoEdges && fillRatio < 0.56 && (cw >= 14 || ch >= 14);
+    const isLongEdgeArc = fillRatio < 0.45 && (cw >= w * 0.25 || ch >= h * 0.25);
+    const isTallBorderCurve =
+      medianGlyphH > 0 && ch > medianGlyphH * 1.55 && fillRatio < 0.48;
+    const isMarginSliver =
+      (c.touchL && c.maxX <= outerStrip) ||
+      (c.touchR && c.minX >= w - 1 - outerStrip) ||
+      (c.touchT && c.maxY <= outerStrip) ||
+      (c.touchB && c.minY >= h - 1 - outerStrip);
+    const isThinEdgeNoise = strokeThickness <= 6.5 && isMarginSliver;
+    const isEnclosingRing =
+      fillRatio < 0.30 &&
+      cw >= 42 &&
+      ch >= 32 &&
+      comps.some(
+        (other) =>
+          other.id !== c.id &&
+          other.area >= 20 &&
+          other.minX >= c.minX + 5 &&
+          other.maxX <= c.maxX - 5 &&
+          other.minY >= c.minY + 5 &&
+          other.maxY <= c.maxY - 5
+      );
+
+    if (isCornerArc || isLongEdgeArc || isTallBorderCurve || isThinEdgeNoise || isEnclosingRing) {
+      eraseIds.add(c.id);
+      erasedInkPx += c.area;
+    }
+  }
+
+  // Safety guard: never wipe out the entire crop if a giant title fills the box
+  if (eraseIds.size > 0 && totalInkPx > 0 && erasedInkPx < totalInkPx * 0.88 && totalInkPx - erasedInkPx >= 24) {
+    let minKeepX = w;
+    let maxKeepX = 0;
+    let minKeepY = h;
+    let maxKeepY = 0;
+    for (let i = 0; i < totalPx; i++) {
+      const idx = i * 4;
+      if (eraseIds.has(compIds[i])) {
+        d[idx] = 255;
+        d[idx + 1] = 255;
+        d[idx + 2] = 255;
+      } else {
+        const lum = d[idx] * 0.299 + d[idx + 1] * 0.587 + d[idx + 2] * 0.114;
+        if (binarizeOut) {
+          const v = lum < 168 ? 0 : 255;
+          d[idx] = v;
+          d[idx + 1] = v;
+          d[idx + 2] = v;
+        }
+        if (lum < 158) {
+          const px = i % w;
+          const py = (i - px) / w;
+          if (px < minKeepX) minKeepX = px;
+          if (px > maxKeepX) maxKeepX = px;
+          if (py < minKeepY) minKeepY = py;
+          if (py > maxKeepY) maxKeepY = py;
+        }
+      }
+    }
+    octx.putImageData(img, pad, pad);
+
+    if (maxKeepX > minKeepX && maxKeepY > minKeepY) {
+      const trimX = Math.max(0, minKeepX - 8);
+      const trimY = Math.max(0, minKeepY - 8);
+      const trimW = Math.min(w, maxKeepX + 9) - trimX;
+      const trimH = Math.min(h, maxKeepY + 9) - trimY;
+      const trimmed = document.createElement('canvas');
+      trimmed.width = trimW + pad * 2;
+      trimmed.height = trimH + pad * 2;
+      const tctx = trimmed.getContext('2d');
+      if (tctx) {
+        tctx.fillStyle = '#FFFFFF';
+        tctx.fillRect(0, 0, trimmed.width, trimmed.height);
+        tctx.drawImage(out, pad + trimX, pad + trimY, trimW, trimH, pad, pad, trimW, trimH);
+        return trimmed;
+      }
+    }
+  } else if (binarizeOut) {
+    for (let i = 0; i < totalPx; i++) {
+      const idx = i * 4;
+      const lum = d[idx] * 0.299 + d[idx + 1] * 0.587 + d[idx + 2] * 0.114;
+      const v = lum < 168 ? 0 : 255;
+      d[idx] = v;
+      d[idx + 1] = v;
+      d[idx + 2] = v;
+    }
+    octx.putImageData(img, pad, pad);
+  }
+  return out;
+}
+
+/**
  * Runs Russian Tesseract OCR strictly on a single cropped rectangle (used in Training mode
- * for "Распознать рамку" and "Обучение текста"), auto-detects printed vs cursive lettering,
- * and verifies/repairs text against the built-in Russian manga dictionary + user-learned words.
+ * for "Распознать рамку" and "Обучение текста"), strips curved/wavy/spiky bubble border arcs,
+ * auto-detects printed vs cursive lettering, and verifies/repairs text against the built-in
+ * Russian manga dictionary + user-learned words.
  */
 export async function runOcrOnSingleCropWithMeta(
   src: OcrCanvasSource,
@@ -3199,11 +3461,11 @@ export async function runOcrOnSingleCropWithMeta(
   userWords?: Iterable<string>
 ): Promise<{ text: string; fontStyle: DetectedFontStyle }> {
   const { width, height } = getSourceDims(src);
-  const pad = 8;
-  const x0 = Math.max(0, Math.floor(Math.min(bbox.x0, bbox.x1) - pad));
-  const y0 = Math.max(0, Math.floor(Math.min(bbox.y0, bbox.y1) - pad));
-  const x1 = Math.min(width, Math.ceil(Math.max(bbox.x0, bbox.x1) + pad));
-  const y1 = Math.min(height, Math.ceil(Math.max(bbox.y0, bbox.y1) + pad));
+  // IMPORTANT: do NOT expand the user's drawn rectangle outward into bubble borders (pad = 0)
+  const x0 = Math.max(0, Math.floor(Math.min(bbox.x0, bbox.x1)));
+  const y0 = Math.max(0, Math.floor(Math.min(bbox.y0, bbox.y1)));
+  const x1 = Math.min(width, Math.ceil(Math.max(bbox.x0, bbox.x1)));
+  const y1 = Math.min(height, Math.ceil(Math.max(bbox.y0, bbox.y1)));
   const sw = Math.max(8, x1 - x0);
   const sh = Math.max(8, y1 - y0);
 
@@ -3266,11 +3528,13 @@ export async function runOcrOnSingleCropWithMeta(
 
   const primaryInvert = medianLuma < 120;
   const primaryGray = makePrepCanvas(primaryInvert, false);
+  const edgeCleanGray = stripEdgeBorderFragments(primaryGray, borderPad, borderPad, dw, dh, false);
+  const edgeCleanBin = stripEdgeBorderFragments(primaryGray, borderPad, borderPad, dw, dh, true);
   const primaryBin = makePrepCanvas(primaryInvert, true);
   const altBin = makePrepCanvas(!primaryInvert, true);
-  const fontStyle = detectFontStyleFromCanvas(primaryGray);
+  const fontStyle = detectFontStyleFromCanvas(edgeCleanGray);
 
-  // Build ring-removed, 1px-thinned brush-bubble crops (same pipeline that solves "АХ...")
+  // Build ring-removed, 1px-thinned brush-bubble crops (solves circled italic "АХ...")
   const fullRoi: TextRoiCandidate = {
     x0: borderPad,
     y0: borderPad,
@@ -3285,6 +3549,38 @@ export async function runOcrOnSingleCropWithMeta(
   const hasDotsInCrop = hasTrailingEllipsisDots(thinWithDots);
 
   const isSingleLineShape = sh / Math.max(1, sw) < 0.85 || sh < 150;
+  const userWordSet = userWords ? new Set(Array.from(userWords, (w) => w.toLowerCase())) : undefined;
+
+  const scoreCandidate = (rawText: string, cleaned: string, conf: number) => {
+    const cyrCount = (cleaned.match(/[а-яёА-ЯЁ]/g) ?? []).length;
+    const rawGarbageCount = (rawText.match(/[/\\[\]{}|`´′″]/g) ?? []).length;
+    const tokens = cleaned.split(/\s+/).filter(Boolean);
+    let dictHits = 0;
+    let dictCheckable = 0;
+    for (const tok of tokens) {
+      const bare = tok.toLowerCase().replace(/[^а-яё]/giu, '');
+      if (bare.length >= 3) {
+        dictCheckable++;
+        if (checkWordInDictionary(bare, userWordSet)) dictHits++;
+      }
+    }
+    const dictRatio = dictCheckable > 0 ? dictHits / dictCheckable : 0;
+    const bareSingle = cleaned.toLowerCase().replace(/[^а-яё]+/giu, '');
+    const isInterj = SHORT_RUSSIAN_INTERJECTIONS.has(bareSingle);
+    const score =
+      conf +
+      Math.min(120, cyrCount * 6) +
+      dictRatio * 45 +
+      (isInterj ? 22 : 0) -
+      rawGarbageCount * 18;
+    return {
+      score,
+      cyrCount,
+      rawGarbageCount,
+      dictRatio,
+      isInterj,
+    };
+  };
 
   return enqueueOcrTask(lang, async (worker) => {
     let bestText = '';
@@ -3296,21 +3592,26 @@ export async function runOcrOnSingleCropWithMeta(
         user_defined_dpi: '150',
       });
       const res = await worker.recognize(canvas, {}, { blocks: true });
-      let cleaned = cleanSingleCropText(res.data.text || '', fontStyle, userWords);
+      const raw = res.data.text || '';
+      let cleaned = cleanSingleCropText(raw, fontStyle, userWords);
       if (!cleaned) return false;
       if (strippedDots && hasDotsInCrop && !/[.!?…]$/.test(cleaned) && cleaned.length <= 12) {
         cleaned = `${cleaned}...`;
       }
-      const cyrCount = (cleaned.match(/[а-яёА-ЯЁ]/g) ?? []).length;
-      const bare = cleaned.toLowerCase().replace(/[^а-яё]+/giu, '');
-      const isInterj = SHORT_RUSSIAN_INTERJECTIONS.has(bare);
       const conf = res.data.confidence ?? 0;
-      const score = conf + cyrCount * 10 + (isInterj ? 22 : 0);
-      if (score > bestScore) {
-        bestScore = score;
+      const metrics = scoreCandidate(raw, cleaned, conf);
+      if (metrics.score > bestScore) {
+        bestScore = metrics.score;
         bestText = cleaned;
       }
-      return (cyrCount >= 2 && conf >= 56) || (isInterj && conf >= 34);
+      // Early exit ONLY when the result is genuinely clean (no border slashes/backslashes) & confident
+      return (
+        (metrics.rawGarbageCount === 0 &&
+          metrics.cyrCount >= 2 &&
+          conf >= 72 &&
+          (metrics.dictRatio >= 0.5 || metrics.cyrCount <= 4)) ||
+        (metrics.rawGarbageCount === 0 && metrics.isInterj && conf >= 34)
+      );
     };
 
     try {
@@ -3318,11 +3619,16 @@ export async function runOcrOnSingleCropWithMeta(
         ? [PSM.SINGLE_LINE, PSM.SINGLE_BLOCK, PSM.SINGLE_WORD, PSM.SPARSE_TEXT]
         : [PSM.SINGLE_BLOCK, PSM.SINGLE_LINE, PSM.SPARSE_TEXT, PSM.SINGLE_WORD];
 
-      // 1. Primary grayscale pass
+      // 1. Border-arc-stripped crops FIRST (prevents bubble edges turning into "/", "\\", "выть", "д жизн! ви")
+      if (await tryPass(edgeCleanGray, psmOrder[0])) return { text: bestText, fontStyle };
+      if (await tryPass(edgeCleanBin, psmOrder[0])) return { text: bestText, fontStyle };
+      if (await tryPass(edgeCleanGray, psmOrder[1])) return { text: bestText, fontStyle };
+
+      // 2. Original grayscale crop fallback (in case a letter barely touched the drawn edge)
       if (await tryPass(primaryGray, psmOrder[0])) return { text: bestText, fontStyle };
       if (await tryPass(primaryGray, psmOrder[1])) return { text: bestText, fontStyle };
 
-      // 2. Ring-removed & thinned brush-bubble passes (ideal for circled italic "АХ...")
+      // 3. Ring-removed & thinned brush-bubble passes (ideal for circled italic "АХ...")
       if (await tryPass(thinWithDots, PSM.SINGLE_LINE)) return { text: bestText, fontStyle };
       if (await tryPass(thinWithDots, PSM.SINGLE_BLOCK)) return { text: bestText, fontStyle };
       if (await tryPass(thinNoDots, PSM.SINGLE_WORD, true)) return { text: bestText, fontStyle };
@@ -3331,12 +3637,12 @@ export async function runOcrOnSingleCropWithMeta(
       if (await tryPass(thinDeslanted, PSM.SINGLE_LINE, true)) return { text: bestText, fontStyle };
       if (await tryPass(thinWithDotsDeslanted, PSM.SINGLE_LINE)) return { text: bestText, fontStyle };
 
-      // 3. Hard binarized pass
+      // 4. Hard binarized pass
       if (await tryPass(primaryBin, psmOrder[0])) return { text: bestText, fontStyle };
       if (!bestText && (await tryPass(primaryBin, psmOrder[2]))) return { text: bestText, fontStyle };
       if (!bestText && (await tryPass(primaryBin, psmOrder[3]))) return { text: bestText, fontStyle };
 
-      // 4. Inverted polarity fallback for white-on-color / light-on-dark stylized words
+      // 5. Inverted polarity fallback for white-on-color / light-on-dark stylized words
       if (!bestText || bestScore < 45) {
         await tryPass(altBin, PSM.SINGLE_LINE);
         if (!bestText) {

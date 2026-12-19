@@ -88,13 +88,16 @@ import {
   getPageSnapshot,
   getUserLearnedWordSet,
   importCorrectionsJsonText,
+  isBboxIgnoredOnPage,
   loadCorrectionsDb,
   matchFrameTemplate,
   persistCorrectionsToServer,
   recordFrameTemplate,
+  recordIgnoredRegion,
   recordMissedBubble,
   recordTextCorrection,
   removeFrameTemplate,
+  removeIgnoredRegion,
   resolveRoleForTemplate,
   savePageSnapshot,
   subscribeCorrections,
@@ -1046,6 +1049,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               }
             }
 
+            // Filter out any region previously deleted as empty/false-positive on this page
+            const filteredNextBlocks = nextBlocks.filter(
+              (blk) => !blk.bbox || !isBboxIgnoredOnPage(pageSnapKey, blk.bbox, dbSnapshot)
+            );
+            nextBlocks.length = 0;
+            nextBlocks.push(...filteredNextBlocks);
+
             nextBlocks.sort((a, b) => {
               const ay = a.bbox?.y0 ?? 0;
               const by = b.bbox?.y0 ?? 0;
@@ -1939,6 +1949,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   };
 
   const handleRemoveQueueBlock = (blockId: number) => {
+    const removedBefore = ocrResultRef.current?.groupedBlocks.find((block) => block.id === blockId);
+
     if (speakingBlockId === blockId || synthesizingBlockId === blockId) {
       stopAllSpeech();
       setSpeakingBlockId(null);
@@ -1989,6 +2001,53 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       }
       return nextResult;
     });
+
+    // Remember deleted false-positive boxes as ignored regions so future scans skip empty/colored areas
+    if (isTrainingMode && activePage && tileSetRef.current && removedBefore?.bbox) {
+      const snapKey = buildPageSnapshotKey(
+        activePage.title,
+        tileSetRef.current.width,
+        tileSetRef.current.totalHeight
+      );
+      let fp: FrameVisualFingerprint | undefined;
+      try {
+        const sw = Math.max(8, Math.round(removedBefore.bbox.x1 - removedBefore.bbox.x0));
+        const sh = Math.max(8, Math.round(removedBefore.bbox.y1 - removedBefore.bbox.y0));
+        const sc = document.createElement('canvas');
+        sc.width = Math.min(96, sw);
+        sc.height = Math.min(96, sh);
+        const sctx = sc.getContext('2d');
+        if (sctx) {
+          drawTileSetRegion(
+            tileSetRef.current,
+            removedBefore.bbox.x0,
+            removedBefore.bbox.y0,
+            sw,
+            sh,
+            sctx,
+            0,
+            0,
+            sc.width,
+            sc.height
+          );
+          fp = extractFrameFingerprintFromCanvas(sc);
+        }
+      } catch {
+        fp = undefined;
+      }
+      const nextDb = recordIgnoredRegion({
+        pageKey: snapKey,
+        pageTitle: activePage.title,
+        bbox: removedBefore.bbox,
+        kind: 'false_text',
+        reasonText: removedBefore.text.slice(0, 60),
+        fingerprint: fp,
+      });
+      setCorrectionsDb(nextDb);
+      setTrainingStatus(
+        `Удалено #${blockId} — область запомнена (не будет проверяться при скане)`
+      );
+    }
   };
 
   const handleClearQueue = () => {
@@ -2718,23 +2777,29 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             <span>База правок</span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 text-[10px]">
-            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1.5 py-1.5 text-center">
+          <div className="grid grid-cols-4 gap-1 text-[9.5px]">
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1 py-1.5 text-center">
               <div className="text-[#64748B]">Слова</div>
               <div className="font-mono-tabular text-sm font-semibold text-white">
                 {correctionsDb.textRules.length}
               </div>
             </div>
-            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1.5 py-1.5 text-center">
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1 py-1.5 text-center">
               <div className="text-[#64748B]">Окна</div>
               <div className="font-mono-tabular text-sm font-semibold text-white">
                 {correctionsDb.missedBubbles.length}
               </div>
             </div>
-            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1.5 py-1.5 text-center">
+            <div className="rounded-lg border border-[#243044] bg-[#0B0F17] px-1 py-1.5 text-center">
               <div className="text-[#64748B]">Рамки</div>
               <div className="font-mono-tabular text-sm font-semibold text-white">
                 {correctionsDb.frameTemplates.length}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#EF4444]/30 bg-[#0B0F17] px-1 py-1.5 text-center">
+              <div className="text-[#FCA5A5]">Игнор</div>
+              <div className="font-mono-tabular text-sm font-semibold text-white">
+                {correctionsDb.ignoredRegions.length}
               </div>
             </div>
           </div>
@@ -2830,6 +2895,36 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             </div>
           )}
 
+          {correctionsDb.ignoredRegions.length > 0 && (
+            <div className="max-h-24 space-y-1 overflow-y-auto pr-0.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-[#FCA5A5]">
+                Игнорируемые зоны ({correctionsDb.ignoredRegions.length})
+              </div>
+              {correctionsDb.ignoredRegions.slice(0, 6).map((ig) => (
+                <div
+                  key={ig.id}
+                  className="flex items-center justify-between gap-1.5 rounded border border-[#EF4444]/30 bg-[#0B0F17] px-1.5 py-1 text-[10px] text-[#CBD5E1]"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {ig.reasonText ? `× ${ig.reasonText}` : '× Пустая область'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Убрать из игнорируемых зон"
+                    onClick={() => {
+                      const nextDb = removeIgnoredRegion(ig.id);
+                      setCorrectionsDb(nextDb);
+                      setTrainingStatus('Зона убрана из игнорируемых');
+                    }}
+                    className="shrink-0 text-[#64748B] hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -2880,6 +2975,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               correctionsDb.textRules.length === 0 &&
               correctionsDb.missedBubbles.length === 0 &&
               correctionsDb.frameTemplates.length === 0 &&
+              correctionsDb.ignoredRegions.length === 0 &&
               Object.keys(correctionsDb.pageSnapshots).length === 0
             }
             onClick={() => {
@@ -4339,19 +4435,49 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                   </svg>
                 )}
 
-              {/* Training Mode Interactive Moveable & 8-Handle Resizable Frames */}
+              {/* Training Mode Interactive Moveable & 8-Handle Resizable Frames + Ignored Regions */}
               {isTrainingMode &&
-                ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
-                  <div
-                    className={`absolute inset-0 z-10 ${
-                      trainingToolMode !== 'none' || snippingActive
-                        ? 'pointer-events-none'
-                        : 'pointer-events-none'
-                    }`}
-                  >
-                    {ocrResult.groupedBlocks.map((block, idx) => {
+                  <div className="pointer-events-none absolute inset-0 z-10">
+                    {activePage &&
+                      tileSetRef.current &&
+                      (() => {
+                        const pageSnapKey = buildPageSnapshotKey(
+                          activePage.title,
+                          tileSetRef.current.width,
+                          tileSetRef.current.totalHeight
+                        );
+                        return correctionsDb.ignoredRegions
+                          .filter((ig) => ig.pageKey === pageSnapKey)
+                          .map((ig) => (
+                            <div
+                              key={ig.id}
+                              style={{
+                                left: ig.bbox.x0 * displayScale,
+                                top: ig.bbox.y0 * displayScale,
+                                width: Math.max(12, (ig.bbox.x1 - ig.bbox.x0) * displayScale),
+                                height: Math.max(12, (ig.bbox.y1 - ig.bbox.y0) * displayScale),
+                              }}
+                              className="pointer-events-none absolute rounded-[5px] border border-dashed border-[#EF4444]/80 bg-[#EF4444]/10"
+                            >
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.stopPropagation();
+                                  const nextDb = removeIgnoredRegion(ig.id);
+                                  setCorrectionsDb(nextDb);
+                                  setTrainingStatus('Зона убрана из игнорируемых');
+                                }}
+                                title="Нажмите, чтобы снова разрешить распознавание в этой области"
+                                className="pointer-events-auto absolute -top-4 left-0 rounded bg-[#DC2626] px-1 py-0.5 font-mono text-[9px] font-bold leading-none text-white shadow hover:bg-[#B91C1C]"
+                              >
+                                × игнор
+                              </button>
+                            </div>
+                          ));
+                      })()}
+                    {ocrResult?.groupedBlocks.map((block, idx) => {
                       if (!block.bbox) return null;
                       const activeBox =
                         draggedFramePreview?.blockId === block.id

@@ -311,6 +311,17 @@ export function suggestFrameShape(fp: FrameVisualFingerprint): FrameShape {
   return 'oval';
 }
 
+export interface IgnoredRegion {
+  id: string;
+  pageKey: string;
+  pageTitle?: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  kind: 'empty_bg' | 'art' | 'false_text';
+  reasonText?: string;
+  fingerprint?: FrameVisualFingerprint;
+  createdAt: number;
+}
+
 export interface SavedPageSnapshot {
   pageKey: string;
   pageTitle?: string;
@@ -324,6 +335,7 @@ export interface OcrCorrectionsDatabase {
   textRules: TextCorrectionRule[];
   missedBubbles: MissedBubbleSample[];
   frameTemplates: FrameTemplate[];
+  ignoredRegions: IgnoredRegion[];
   pageSnapshots: Record<string, SavedPageSnapshot>;
 }
 
@@ -336,6 +348,7 @@ function createEmptyDb(): OcrCorrectionsDatabase {
     textRules: [],
     missedBubbles: [],
     frameTemplates: [],
+    ignoredRegions: [],
     pageSnapshots: {},
   };
 }
@@ -380,6 +393,21 @@ function normalizeDb(parsed: Partial<OcrCorrectionsDatabase> | null | undefined)
                 f.fingerprint &&
                 Array.isArray(f.fingerprint.borderRgb) &&
                 Array.isArray(f.fingerprint.fillRgb)
+            )
+        )
+      : [],
+    ignoredRegions: Array.isArray(parsed.ignoredRegions)
+      ? parsed.ignoredRegions.filter(
+          (ig): ig is IgnoredRegion =>
+            Boolean(
+              ig &&
+                typeof ig.id === 'string' &&
+                typeof ig.pageKey === 'string' &&
+                ig.bbox &&
+                typeof ig.bbox.x0 === 'number' &&
+                typeof ig.bbox.y0 === 'number' &&
+                typeof ig.bbox.x1 === 'number' &&
+                typeof ig.bbox.y1 === 'number'
             )
         )
       : [],
@@ -447,6 +475,15 @@ function mergeDbs(base: OcrCorrectionsDatabase, incoming: Partial<OcrCorrections
     }
   }
 
+  const igIds = new Set(base.ignoredRegions.map((ig) => ig.id));
+  const mergedIgnored = [...base.ignoredRegions];
+  for (const ig of inc.ignoredRegions) {
+    if (!igIds.has(ig.id)) {
+      mergedIgnored.push(ig);
+      igIds.add(ig.id);
+    }
+  }
+
   const mergedSnapshots: Record<string, SavedPageSnapshot> = { ...base.pageSnapshots };
   for (const [key, snap] of Object.entries(inc.pageSnapshots)) {
     const existing = mergedSnapshots[key];
@@ -460,7 +497,8 @@ function mergeDbs(base: OcrCorrectionsDatabase, incoming: Partial<OcrCorrections
     updatedAt: Date.now(),
     textRules: Array.from(rulesByFrom.values()),
     missedBubbles: mergedMissed.slice(0, 600),
-    frameTemplates: mergedTemplates.slice(0, 120),
+    frameTemplates: mergedTemplates.slice(0, 300),
+    ignoredRegions: mergedIgnored.slice(0, 800),
     pageSnapshots: mergedSnapshots,
   };
 }
@@ -538,22 +576,109 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function extractSingleWordDiff(from: string, to: string): { fromWord: string; toWord: string } | null {
-  const a = from.trim().split(/\s+/).filter(Boolean);
-  const b = to.trim().split(/\s+/).filter(Boolean);
-  if (a.length !== b.length || a.length < 2) return null;
-  let diffIdx = -1;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i].toLowerCase() !== b[i].toLowerCase()) {
-      if (diffIdx !== -1) return null;
-      diffIdx = i;
+const PROTECTED_SHORT_WORDS = new Set([
+  'я', 'и', 'а', 'в', 'к', 'с', 'о', 'у', 'не', 'ни', 'но', 'на', 'по',
+  'из', 'за', 'от', 'до', 'то', 'же', 'ли', 'да', 'мы', 'ты', 'вы', 'он',
+]);
+
+function stripEdgePunct(token: string): string {
+  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+}
+
+/**
+ * Aligns OCR tokens against corrected tokens (LCS-based) so fixing a full sentence
+ * containing multiple OCR errors (e.g. "/ выть может, \\ \\ ... д жизн! ви" ->
+ * "БЫТЬ МОЖЕТ, ... ЖИЗНЬ!") extracts clean word-level rules ("выть"->"быть", "жизн"->"жизнь")
+ * in addition to the full-phrase rule.
+ */
+function extractWordDiffs(
+  fromText: string,
+  toText: string
+): Array<{ fromWord: string; toWord: string }> {
+  const cleanTokens = (raw: string) =>
+    raw
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(' ')
+      .map(stripEdgePunct)
+      .filter((t) => /[\p{L}\p{N}]/u.test(t));
+
+  const a = cleanTokens(fromText);
+  const b = cleanTokens(toText);
+  if (a.length === 0 || b.length === 0 || a.length > 60 || b.length > 60) return [];
+
+  // Exact same length: direct 1:1 comparison
+  if (a.length === b.length) {
+    const diffs: Array<{ fromWord: string; toWord: string }> = [];
+    for (let i = 0; i < a.length; i++) {
+      const fl = a[i].toLowerCase();
+      const tl = b[i].toLowerCase();
+      if (fl === tl) continue;
+      if (fl.length < 3 || tl.length < 2) continue;
+      if (PROTECTED_SHORT_WORDS.has(fl)) continue;
+      diffs.push({ fromWord: a[i], toWord: b[i] });
+    }
+    return diffs;
+  }
+
+  // Different lengths (e.g. border debris added extra tokens like "д" / "ви"): align via LCS
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (a[i].toLowerCase() === b[j].toLowerCase()) dp[i][j] = 1 + dp[i + 1][j + 1];
+      else dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
     }
   }
-  if (diffIdx === -1) return null;
-  const fromWord = a[diffIdx].replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-  const toWord = b[diffIdx].replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-  if (fromWord.length < 2 || toWord.length < 1) return null;
-  return { fromWord, toWord };
+
+  const diffs: Array<{ fromWord: string; toWord: string }> = [];
+  let ocrBuf: string[] = [];
+  let fixBuf: string[] = [];
+
+  const flushDiffChunk = () => {
+    const ocrSpan = ocrBuf.filter((w) => w.length >= 2);
+    const fixSpan = fixBuf.filter((w) => w.length >= 2);
+    if (ocrSpan.length === 1 && fixSpan.length === 1) {
+      const fl = ocrSpan[0].toLowerCase();
+      if (fl.length >= 3 && !PROTECTED_SHORT_WORDS.has(fl) && fl !== fixSpan[0].toLowerCase()) {
+        diffs.push({ fromWord: ocrSpan[0], toWord: fixSpan[0] });
+      }
+    } else if (ocrSpan.length >= 2 && ocrSpan.length === fixSpan.length) {
+      for (let k = 0; k < ocrSpan.length; k++) {
+        const fl = ocrSpan[k].toLowerCase();
+        if (fl.length >= 3 && !PROTECTED_SHORT_WORDS.has(fl) && fl !== fixSpan[k].toLowerCase()) {
+          diffs.push({ fromWord: ocrSpan[k], toWord: fixSpan[k] });
+        }
+      }
+    } else if (ocrSpan.length === 2 && fixSpan.length === 1) {
+      // e.g. OCR read ["жизн", "ви"] for "жизнь" — keep the longest matching OCR stem if >= 4 chars
+      const best = ocrSpan.reduce((acc, w) => (w.length > acc.length ? w : acc), '');
+      if (best.length >= 4 && !PROTECTED_SHORT_WORDS.has(best.toLowerCase())) {
+        diffs.push({ fromWord: best, toWord: fixSpan[0] });
+      }
+    }
+    ocrBuf = [];
+    fixBuf = [];
+  };
+
+  let i = 0;
+  let j = 0;
+  while (i < m || j < n) {
+    if (i < m && j < n && a[i].toLowerCase() === b[j].toLowerCase()) {
+      flushDiffChunk();
+      i++;
+      j++;
+    } else if (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1])) {
+      ocrBuf.push(a[i]);
+      i++;
+    } else if (j < n) {
+      fixBuf.push(b[j]);
+      j++;
+    }
+  }
+  flushDiffChunk();
+  return diffs;
 }
 
 export function recordTextCorrection(params: {
@@ -563,20 +688,23 @@ export function recordTextCorrection(params: {
   note?: string;
 }): OcrCorrectionsDatabase {
   const db = loadCorrectionsDb();
-  const cleanFrom = params.from.trim();
-  const cleanTo = params.to.trim();
+  const cleanFrom = params.from.replace(/\s+/g, ' ').trim();
+  const cleanTo = params.to.replace(/\s+/g, ' ').trim();
   if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return db;
 
   const upsertRule = (fromVal: string, toVal: string, gender?: SpeakerGender) => {
-    const key = fromVal.trim().toLowerCase();
-    const idx = db.textRules.findIndex((r) => r.from.trim().toLowerCase() === key);
+    const normFrom = fromVal.replace(/\s+/g, ' ').trim();
+    const normTo = toVal.replace(/\s+/g, ' ').trim();
+    if (!normFrom || !normTo || normFrom.toLowerCase() === normTo.toLowerCase()) return;
+    const key = normFrom.toLowerCase();
+    const idx = db.textRules.findIndex((r) => r.from.replace(/\s+/g, ' ').trim().toLowerCase() === key);
     const rule: TextCorrectionRule = {
       id:
         idx >= 0
           ? db.textRules[idx].id
           : `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      from: fromVal.trim(),
-      to: toVal.trim(),
+      from: normFrom,
+      to: normTo,
       gender,
       note: params.note,
       createdAt: Date.now(),
@@ -586,9 +714,8 @@ export function recordTextCorrection(params: {
   };
 
   upsertRule(cleanFrom, cleanTo, params.gender);
-  const wordDiff = extractSingleWordDiff(cleanFrom, cleanTo);
-  if (wordDiff) {
-    upsertRule(wordDiff.fromWord, wordDiff.toWord);
+  for (const d of extractWordDiffs(cleanFrom, cleanTo)) {
+    upsertRule(d.fromWord, d.toWord);
   }
 
   saveCorrectionsDb(db);
@@ -679,6 +806,62 @@ export function removeFrameTemplate(id: string): OcrCorrectionsDatabase {
   db.frameTemplates = db.frameTemplates.filter((t) => t.id !== id);
   saveCorrectionsDb(db);
   return db;
+}
+
+export function recordIgnoredRegion(
+  sample: Omit<IgnoredRegion, 'id' | 'createdAt'>
+): OcrCorrectionsDatabase {
+  const db = loadCorrectionsDb();
+  const existingIdx = db.ignoredRegions.findIndex(
+    (ig) => ig.pageKey === sample.pageKey && boxesOverlapRatio(ig.bbox, sample.bbox) > 0.45
+  );
+  const entry: IgnoredRegion = {
+    ...sample,
+    bbox: { ...sample.bbox },
+    id:
+      existingIdx >= 0
+        ? db.ignoredRegions[existingIdx].id
+        : `ign-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: Date.now(),
+  };
+  if (existingIdx >= 0) db.ignoredRegions[existingIdx] = entry;
+  else db.ignoredRegions.unshift(entry);
+  if (db.ignoredRegions.length > 800) {
+    db.ignoredRegions = db.ignoredRegions.slice(0, 800);
+  }
+
+  // Also remove any previously saved missed bubble or snapshot block overlapping this ignored zone
+  db.missedBubbles = db.missedBubbles.filter(
+    (m) => !(m.pageKey === sample.pageKey && m.bbox && boxesOverlapRatio(m.bbox, sample.bbox) > 0.42)
+  );
+  const snap = db.pageSnapshots[sample.pageKey];
+  if (snap) {
+    snap.blocks = snap.blocks
+      .filter((blk) => !(blk.bbox && boxesOverlapRatio(blk.bbox, sample.bbox) > 0.42))
+      .map((blk, i) => ({ ...blk, id: i + 1 }));
+    snap.updatedAt = Date.now();
+  }
+
+  saveCorrectionsDb(db);
+  return db;
+}
+
+export function removeIgnoredRegion(id: string): OcrCorrectionsDatabase {
+  const db = loadCorrectionsDb();
+  db.ignoredRegions = db.ignoredRegions.filter((ig) => ig.id !== id);
+  saveCorrectionsDb(db);
+  return db;
+}
+
+export function isBboxIgnoredOnPage(
+  pageKey: string,
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  db?: OcrCorrectionsDatabase
+): boolean {
+  const target = db ?? loadCorrectionsDb();
+  return target.ignoredRegions.some(
+    (ig) => ig.pageKey === pageKey && boxesOverlapRatio(ig.bbox, bbox) >= 0.42
+  );
 }
 
 function rgbToLuma(r: number, g: number, b: number): number {
@@ -851,31 +1034,54 @@ export function applyCorrectionsToText(
   applied: boolean;
 } {
   if (!rawText.trim()) return { text: rawText, applied: false };
-  const unwrapped = joinHyphenatedWraps(rawText);
+  const unwrapped = joinHyphenatedWraps(rawText).replace(/\s+/g, ' ').trim();
   const db = loadCorrectionsDb();
 
   let next = unwrapped;
   let genderOverride: SpeakerGender | undefined;
   let applied = unwrapped !== rawText;
 
-  // 1. Apply explicit user text correction rules first (highest priority)
+  // 1. Apply explicit user text correction rules first (highest priority, flexible whitespace)
   const sorted = [...db.textRules].sort((a, b) => b.from.length - a.from.length);
   for (const rule of sorted) {
-    const cleanFrom = rule.from.trim();
+    const cleanFrom = rule.from.replace(/\s+/g, ' ').trim();
     if (!cleanFrom) continue;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(cleanFrom)}(?![\\p{L}\\p{N}])`, 'giu');
+    const flexPattern = cleanFrom
+      .split(' ')
+      .map((part) => escapeRegex(part))
+      .join('\\s+');
+    const startsWithWord = /^[\p{L}\p{N}]/u.test(cleanFrom);
+    const endsWithWord = /[\p{L}\p{N}]$/u.test(cleanFrom);
+    const prefix = startsWithWord ? '(?<![\\p{L}\\p{N}])' : '';
+    const suffix = endsWithWord ? '(?![\\p{L}\\p{N}])' : '';
+    const re = new RegExp(`${prefix}${flexPattern}${suffix}`, 'giu');
     if (re.test(next)) {
       next = next.replace(re, (match) => {
         if (match === match.toUpperCase() && match !== match.toLowerCase()) {
           return rule.to.toUpperCase();
         }
         if (match[0] === match[0].toUpperCase() && match[0] !== match[0].toLowerCase()) {
-          return rule.to.charAt(0).toUpperCase() + rule.to.slice(1);
+          const rest =
+            rule.to === rule.to.toUpperCase() && rule.to !== rule.to.toLowerCase()
+              ? rule.to.slice(1).toLowerCase()
+              : rule.to.slice(1);
+          return rule.to.charAt(0).toUpperCase() + rest;
+        }
+        if (
+          match === match.toLowerCase() &&
+          match !== match.toUpperCase() &&
+          rule.to === rule.to.toUpperCase() &&
+          rule.to !== rule.to.toLowerCase()
+        ) {
+          return rule.to.toLowerCase();
         }
         return rule.to;
       });
       applied = true;
-      if (rule.gender && cleanFrom.toLowerCase() === rawText.trim().toLowerCase()) {
+      if (
+        rule.gender &&
+        cleanFrom.toLowerCase() === rawText.replace(/\s+/g, ' ').trim().toLowerCase()
+      ) {
         genderOverride = rule.gender;
       }
     }
