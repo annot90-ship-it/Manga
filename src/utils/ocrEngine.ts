@@ -909,6 +909,9 @@ function isLikelyIllustrationRegion(
   if (isNeutralFramedPanelBox(canvas, x0, y0, x1, y1)) {
     return false;
   }
+  if (isColorFramedPanelBox(canvas, x0, y0, x1, y1)) {
+    return false;
+  }
 
   // Empty colored sky / gradient backgrounds, skin, clothing folds, armor lack clean white paper interiors
   if (colorFrac >= 0.16 && whiteFrac < 0.42) return true;
@@ -920,6 +923,58 @@ function isLikelyIllustrationRegion(
  * Detects neutral achromatic light-to-mid gray gradient narrator/title panels
  * (e.g. ornate metal-framed info boxes with dark charcoal text + white glow).
  */
+function isColorFramedPanelBox(
+  canvas: HTMLCanvasElement,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): boolean {
+  const left = Math.max(0, Math.floor(x0));
+  const top = Math.max(0, Math.floor(y0));
+  const right = Math.min(canvas.width, Math.ceil(x1));
+  const bottom = Math.min(canvas.height, Math.ceil(y1));
+  const cw = right - left;
+  const ch = bottom - top;
+  if (cw < 48 || ch < 24) return false;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  const data = ctx.getImageData(left, top, cw, ch).data;
+  const stepX = Math.max(1, Math.floor(cw / 64));
+  const stepY = Math.max(1, Math.floor(ch / 48));
+  let total = 0;
+  let coloredPanel = 0;
+  let brightInk = 0;
+  let darkBorder = 0;
+  for (let y = 0; y < ch; y += stepY) {
+    for (let x = 0; x < cw; x += stepX) {
+      const idx = (y * cw + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (chroma >= 42 && lum >= 48 && lum <= 210) coloredPanel++;
+      if (lum >= 205) brightInk++;
+      if (lum <= 62) darkBorder++;
+      total++;
+    }
+  }
+  if (total < 24) return false;
+  const panelFrac = coloredPanel / total;
+  const inkFrac = brightInk / total;
+  const borderFrac = darkBorder / total;
+  if (panelFrac < 0.30 || inkFrac < 0.006 || inkFrac > 0.38 || borderFrac < 0.006) {
+    return false;
+  }
+  return detectEnclosingBubbleRing(
+    canvas,
+    { x0: left, y0: top, x1: right, y1: bottom },
+    false,
+    true
+  ) !== null;
+}
+
 function isNeutralFramedPanelBox(
   canvas: HTMLCanvasElement,
   x0: number,
@@ -1455,7 +1510,8 @@ function isFadedLowContrastRegion(
 function detectEnclosingBubbleRing(
   canvas: HTMLCanvasElement,
   roi: { x0: number; y0: number; x1: number; y1: number },
-  allowGrayPanelInterior = false
+  allowGrayPanelInterior = false,
+  allowColorPanelInterior = false
 ): 'speech' | 'spiky' | 'rect_box' | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
@@ -1479,8 +1535,8 @@ function detectEnclosingBubbleRing(
   const cx = (roi.x0 + roi.x1) / 2;
   const cy = (roi.y0 + roi.y1) / 2;
 
-  const interiorMinLum = allowGrayPanelInterior ? 124 : 188;
-  const borderMaxLum = allowGrayPanelInterior ? 118 : 155;
+  const interiorMinLum = allowColorPanelInterior ? 72 : allowGrayPanelInterior ? 124 : 188;
+  const borderMaxLum = allowColorPanelInterior ? 68 : allowGrayPanelInterior ? 118 : 155;
 
   const numRays = 24;
   let enclosedRays = 0;
@@ -1519,7 +1575,7 @@ function detectEnclosingBubbleRing(
 
       // Ignore the first few pixels in case a letter glyph extends to the ROI edge
       if (totalSteps <= 4) {
-        if (lum >= interiorMinLum && chroma < (allowGrayPanelInterior ? 48 : 34)) cleanInteriorSteps++;
+        if (lum >= interiorMinLum && (allowColorPanelInterior || chroma < (allowGrayPanelInterior ? 48 : 34))) cleanInteriorSteps++;
         continue;
       }
 
@@ -1532,7 +1588,7 @@ function detectEnclosingBubbleRing(
         break;
       }
 
-      if (lum >= interiorMinLum && chroma < (allowGrayPanelInterior ? 48 : 34)) {
+      if (lum >= interiorMinLum && (allowColorPanelInterior || chroma < (allowGrayPanelInterior ? 48 : 34))) {
         cleanInteriorSteps++;
       } else if (chroma >= (allowGrayPanelInterior ? 56 : 44)) {
         // Reached colorful outer background right past a thin/pale anti-aliased wall
@@ -3680,6 +3736,13 @@ export async function runComicOcr(params: {
 
             const uncoveredRois = lightRois
               .map((roi) => {
+                const isColorPanel = isColorFramedPanelBox(
+                  normalCanvas,
+                  roi.x0,
+                  roi.y0,
+                  roi.x1,
+                  roi.y1
+                );
                 const isNeutralPanel = isNeutralFramedPanelBox(
                   normalCanvas,
                   roi.x0,
@@ -3689,11 +3752,13 @@ export async function runComicOcr(params: {
                 );
                 const ring = isNeutralPanel
                   ? 'rect_box'
-                  : detectEnclosingBubbleRing(normalCanvas, roi);
-                return { roi, ring, isNeutralPanel };
+                  : isColorPanel
+                    ? detectEnclosingBubbleRing(normalCanvas, roi, false, true)
+                    : detectEnclosingBubbleRing(normalCanvas, roi);
+                return { roi, ring, isNeutralPanel, isColorPanel };
               })
-              .filter(({ roi, ring, isNeutralPanel }) => {
-                if (!isNeutralPanel && isLikelyIllustrationRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+              .filter(({ roi, ring, isNeutralPanel, isColorPanel }) => {
+                if (!isNeutralPanel && !isColorPanel && isLikelyIllustrationRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
                 if (isArtworkNoiseRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
@@ -3764,7 +3829,7 @@ export async function runComicOcr(params: {
             if (uncoveredRois.length > 0) {
               for (let k = 0; k < Math.min(uncoveredRois.length, 20); k++) {
                 throwIfAborted();
-                const { roi, ring: roiRing, isNeutralPanel } = uncoveredRois[k];
+                const { roi, ring: roiRing, isNeutralPanel, isColorPanel } = uncoveredRois[k];
 
                 const isGrayBlock =
                   !roiRing &&
@@ -3788,8 +3853,17 @@ export async function runComicOcr(params: {
                         isHeaderCandidate: true,
                       };
                     })()
-                  : isGrayBlock
-                    ? (() => {
+                  : isColorPanel
+                    ? prepareCleanBubbleCrop(
+                        normalCanvas,
+                        roi,
+                        normalCanvas.width,
+                        normalCanvas.height,
+                        offsetY,
+                        srcH
+                      )
+                    : isGrayBlock
+                      ? (() => {
                         const enhanced = enhanceFadedGrayCrop(normalCanvas, roi);
                         return {
                           canvas: enhanced.canvas,
