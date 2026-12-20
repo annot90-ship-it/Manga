@@ -339,12 +339,13 @@
 - При смене mode прежний эффект сбрасывал инструменты обучения, но не сбрасывал selectedBlockId / speakingBlockId. После возврата в reader overlay снова показывал старое выделение.
 
 ### Изменения v1.3.1
-- src/utils/ocrEngine.ts: после классификации Pass 1 применяется includeOcrFrame(frameKind, selectionMode); в Pass 2 ROI проверяется по ring либо frameKind совпавших строк; Pass 3 dark_box выполняется только если выбранный режим включает прямоугольные/внеоблачные области. Финальная фильтрация сохранена.
+- src/utils/ocrEngine.ts: sparse-группа фильтруется по ringKind до запасного OCR downscale; после этого includeOcrFrame применяется при создании Pass 1 кандидатов, при выборе ROI Pass 2 и перед Pass 3 dark_box. Pass 1.5 работает только с выбранным типом. Финальная фильтрация сохранена.
 - src/components/ReaderWorkspace.tsx: buildBubbleInkOutline ограничивает пиксельную маску объединением отдельных OCR line bbox с отступом 3 px; границы пикселей объединяются в длинные сегменты path, чтобы уменьшить число SVG-команд. При смене mode очищаются selectedBlockId и speakingBlockId.
 - tests/ocr-selection.test.ts: добавлены проверки исключения dark_box, floating_caption и undefined в bubbles.
 - package.json: 1.3.0 → 1.3.1. CHANGELOG.md и AI_HANDOFF_PROMPT.md обновлены.
 
 ### Точные коммиты
+- 2402574fa36419e4fc474ac2dc4cef2264096662 — пропуск неподходящих sparse-групп до повторного OCR.
 - 9a9973449a5c391ba6d6844a3ffd9bae8801c2d2 — ранняя фильтрация OCR-проходов.
 - f4d86e5a8a1e03694aff3413d28407ffa4b3228a — компактный path и сброс старого выделения.
 - ee1b6aea45a36c84063ab206639331df58cee62a — маска только в bbox OCR-строк.
