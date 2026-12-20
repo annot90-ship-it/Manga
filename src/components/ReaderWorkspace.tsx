@@ -3169,7 +3169,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       .filter((line) => line.bubbleGroup === activeId)
       .map((line) => line.bbox);
     return buildBubbleInkOutline(tileSetRef.current, block.bbox, textBoxes);
-  }, [ocrResult, speakingBlockId, selectedBlockId, canvasDims.w, canvasDims.h]);
+  }, [ocrResult, speakingBlockId, selectedBlockId, settings.ocrSelectionMode, canvasDims.w, canvasDims.h]);
 
   const displayScale = displayWidth / Math.max(1, canvasDims.w);
   displayScaleRef.current = displayScale;
