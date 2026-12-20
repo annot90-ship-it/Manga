@@ -47,6 +47,7 @@ import type {
   OcrLanguage,
   OcrLineBox,
   OcrRunResult,
+  OcrSelectionMode,
   SavedMediaItem,
   VoiceMode,
 } from '../types/manga';
@@ -1137,6 +1138,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               lang,
               direction: dir,
               mode: settingsRef.current.pipelineMode,
+              selectionMode: settingsRef.current.ocrSelectionMode ?? 'combined',
               regionY: { y0, y1 },
               userWords: getUserLearnedWordSet(activeDbForOcr),
               frameTemplates: activeDbForOcr.frameTemplates,
@@ -3512,6 +3514,40 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             </>
           )}
         </button>
+
+        {!isTrainingMode && (
+          <div className="space-y-1 rounded-lg border border-[#243044] bg-[#111827] p-2 text-[11px] text-[#CBD5E1]">
+            <div className="mb-1 font-semibold text-white">Режим распознавания ИИ</div>
+            {([
+              ['bubbles', 'Только облачка'],
+              ['rectangles', 'Только прямоугольники (вне облачков)'],
+              ['combined', 'Облачка + прямоугольники (обычный режим)'],
+            ] as [OcrSelectionMode, string][]).map(([value, label]) => (
+              <label key={value} className="flex cursor-pointer items-start gap-2 py-0.5">
+                <input
+                  type="radio"
+                  name="ocr-selection-mode"
+                  value={value}
+                  checked={(settings.ocrSelectionMode ?? 'combined') === value}
+                  disabled={isScanning || !activePage}
+                  onChange={() => {
+                    if (isScanning || settings.ocrSelectionMode === value) return;
+                    invalidateActivePageScanCache();
+                    ocrResultRef.current = null;
+                    setOcrResult(null);
+                    setSelectedBlockId(null);
+                    readBlockKeysRef.current.clear();
+                    setReadMemoryCount(0);
+                    setScanStatus('Режим распознавания изменён — запустите новое сканирование');
+                    onUpdateSettings({ ...settings, ocrSelectionMode: value });
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2563EB]"
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
           <button
