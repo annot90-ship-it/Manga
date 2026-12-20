@@ -4,7 +4,7 @@ export function includeOcrFrame(
   frameKind: string | undefined,
   selectionMode: OcrSelectionMode
 ): boolean {
-  if (selectionMode === 'combined') return true;
+  if (selectionMode === 'combined' || selectionMode === 'all_rectangles') return true;
   const isBubble = frameKind === 'speech' || frameKind === 'spiky';
   return selectionMode === 'bubbles' ? isBubble : !isBubble;
 }
