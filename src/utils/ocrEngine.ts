@@ -4423,6 +4423,7 @@ export async function runComicOcr(params: {
                     (isNeutralFramedPanelBox(normalCanvas, gx0, gy0, gx1, gy1) ? 'rect_box' : null))
                 : null;
               const isSpeechRing = ringKind === 'speech' || ringKind === 'spiky';
+              if (!includeOcrFrame(ringKind ?? undefined, selectionMode)) continue;
 
               // Reject short unframed hallucinations on artwork/columns/sword hilts (e.g. "два", "ИГВ")
               const groupTextJoined = group.map((g) => g.cleaned).join(' ').trim();
