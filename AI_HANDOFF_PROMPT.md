@@ -7,7 +7,7 @@
 ```text
 Ты работаешь над проектом «Manga-Озвучка» (ранее Manga-Re-St / MangaReader Studio) — полностью автономным (офлайн) приложением для чтения манги/манхвы/маньхуа, русского OCR и многоголосой озвучки на Windows/Web.
 
-**Текущая версия проекта:** `v1.1.4` (единый источник — поле `"version"` в `package.json`).
+**Текущая версия проекта:** `v1.1.6` (единый источник — поле `"version"` в `package.json`).
 
 ### 1. Стек и ключевые факты (НЕ менять без явного запроса)
 - Frontend: React 19 + TypeScript + Vite 8 + Tailwind CSS v4 (без отдельных CSS-файлов, без window.alert/window.open).
@@ -129,6 +129,27 @@
   - `handleRunSingleCropOcr` (`edit` и `add`) и `handleStartTextTrainer` переведены на `expandBboxToInnerFrame(ts, bbox, 4).bbox` (единый внутренний кроп с Pass 2). `applyTrainingPassToBlocks` и захват шаблонов оставлены на внешнем `expandBboxToEnclosingFrame`.
 - В `build/installer.nsh`: восстановлен NSIS-скрипт (`D:\Manga-Ozvuchka`, тихое закрытие/удаление старой версии, сохранение `%APPDATA%`, явная метка `_skip_legacy_manga_cleanup:` вместо числового прыжка через макрос).
 - **`src/utils/voiceAi.ts` НЕ менялся:** реплики вне облачков (`rect_box`, `dark_box`, `title_banner`, `floating_caption`) уже всегда идут как `neutral`, а слова `МАСТЕР`/`УРОВНЯ`/`РАНГ` внутри обычных `speech`/`spiky` облачков НЕ переводятся в рассказчика.
+
+### 3.6. Актуальное изменение — v1.1.5 (2026-12-20 — фиксы обрыва многострочных рамок, `#37`, `#18`, `#13`, `#12`, `КРУГ`, `ОДНОКЛАССНИК`)
+- По 8 скриншотам `v1.1.4` (`некро 1`) устранены первопричины в `src/utils/ocrEngine.ts`:
+  - **`#37` (оставалась 1 средняя строка):** в `runOcrOnSingleCropWithMeta` `scoreCandidate` раньше обрезал `uniqueCyrLetters * 7` на `115` (≈17 букв), из-за чего 1 чистая строка побеждала 3 строки — порог поднят до `Math.min(420, uniqueCyrLetters * 6)` + бонус `lineBonus`; `tryPass` не выходит досрочно при `lineBands >= 2 && nonEmptyLines < lineBands`; `edgeCleanGray` (`SPARSE_TEXT`) и `makeSoftGrayContrastCrop(..., 6)` (+ `PSM.SPARSE_TEXT`) запускаются и при нехватке строк; в `enhanceNeutralPanelCrop` понижен порог `rowBg` (`118 → 96`, `hi 138→122`, `lo 40→32`, `gamma 1.45`) и поднят порог стирания сплошных границ (`0.68 → 0.78`); в `findEnclosingFrameFromRgba` синхронизированы серые пороги (`104/96`, `tol 0.085`, `0.72`, `maxMedDist 0.048`).
+  - **Многострочные обрывы и пропуски (`#3+#4`, `#7`, `#8+#9`, `#26`, `#28`, `КРУГ`, `ОДНОКЛАССНИК`):** лимит `uncoveredRois` в Pass 2 поднят `32 → 48`; `outerPadMargin` снижен `32 → 10` (`edgeMargin 0.08 → 0.06`); мягкий серый fallback в Pass 2 теперь запускается также при `roi.y1 - roi.y0 >= 72` и неполном вертикальном покрытии (`hasInternalGap || coverageFrac < 0.62`); замена `filteredPassA` ослаблена с `nextLetters > prevLetters + 2` до `nextLetters > prevLetters`.
+  - **`#18` (широкое чёрное звёздчатое облачко стало `Расск.`):** `prepareCleanBubbleCrop` принимает `confirmedRing` и при наличии кольца отключает `isLargeCenteredHeader`; Pass 2 принудительно выставляет `frameKind = 'speech'` и `isHeaderCandidate = false` (перекрывая `title_banner`); в `mergeDualPassBoxes` сбрасывается утечка `isHeaderCandidate`; в `clusterAndSortBoxes` добавлено голосование по `frameKind` / авторитетной группе `roi-*` вместо `.some(i => i.isNarrationBox)`.
+  - **`#12` (прямоугольник рассказчика стал `M`):** в `detectEnclosingBubbleRing` и `findEnclosingFrameFromRgba` добавлено правило `razorStraight` (`medWallDist <= 0.018` и `close >= 78%`, минимум `14`); в Pass 1 добавлен fallback на `isNeutralFramedPanelBox` → `'rect_box'`.
+  - **`#13` (огромная пустая синяя рамка поверх светящихся штанов):** в `isColorFramedPanelBox` требуется нейтральный белый/тёмный цвет чернил (`lum >= 225 && chroma < 48` или `lum <= 65 && chroma < 38` на светлой панели `>= 135`), `borderFrac >= 0.008`, а для непрямоугольных областей — однородная заливка (`panelStdLum <= 30 && panelFrac <= 0.85`).
+- **НЕ менялись:** `voiceAi.ts`, словари, Silero v5 RU, `build/installer.nsh`, видео MP4, фоновая музыка, Lite-режим, ключи `mangareader_*`, единый OCR (сохранено постоянное правило раздела 3.5).
+
+### 3.7. Актуальное изменение — v1.1.6 (2026-12-20 — архитектурный фикс: Pass 1.5 заливка облачков от Pass 1 + масштаб `2.0×`)
+- Диагностика реальным `tesseract.js` (`rus`) по скриншотам `image_92addf50.png` и `image_a894f3a3.png` выявила **3 истинные первопричины**, из-за которых `#3+#4`, `#6`, `#7`, `#8+#9` оставались одинаковыми в `v1.1.2–v1.1.5`:
+  1. `detectTextRoiCandidates` (`lightRois`, `bridgeX=4, bridgeY=7`) склеивал белые облачка с небом/облаками/полями страницы в мега-блоки (`480×658` на `#3+#4`, `368×392` на `#7`, `296×202` на `#8+#9`) — из-за чего Pass 2 на них вообще не выполнялся.
+  2. `prepareCleanBubbleCrop` оставлял `requestedScale = 1.0` для всех облачков выше `64px`, а `makeSoftGrayContrastCrop` снижал масштаб до `1.15×` при `h >= 220px` (многострочные облачка содержат мелкий шрифт `13–16px`, но их считали «крупными»).
+  3. Пороги `line.confidence` (`52` в Pass 1, `44` в Pass 2, `36` в softCrop) выкидывали средние/широкие строки с confidence `22–43`, разрывая облачко на куски (`#3`+`#4`, `#8`+`#9`, `#7`, `#6`).
+- В `src/utils/ocrEngine.ts` реализовано постоянное архитектурное решение:
+  - Добавлен `isolateBubbleInteriorFromSeed` + **Pass 1.5**: из каждой строки Pass 1 запускается flood-fill строго до чёрной границы облачка (белые или нейтрально-серые рамки `#37`), отбрасываются утечки (`touchesEdge`), внешние шипы/небо/арт стираются в `#FFFFFF` без риска задеть широкие строки (`ОПОРОЙ НАШЕЙ`), фрагменты одного облачка (`#3`+`#4`, `#8`+`#9`) автоматически дедуплицируются в единое окно, выполняется `PSM.SINGLE_BLOCK` на `2.0×` бинаризованной (+ `softCanvas` / `enhanceNeutralPanelCrop` при необходимости) копии.
+  - В `detectTextRoiCandidates` мост `lightRois` сужен `(4, 7) → (2, 4)` (лимит `40 → 48`).
+  - В `prepareCleanBubbleCrop` и `makeSoftGrayContrastCrop` включён нормальный апскейл для многострочных облачков (`1.85×` / `2.0×`, потолок `1600px`).
+  - Внутри **подтверждённого замкнутого контура** снижен `minConf` (`22` в Pass 1.5, `26` в Pass 2) и допуск `hasImplausibleRussianGlyphSpacing` (`0.95 → 1.18` в Pass 1.5).
+- **НЕ менялись:** `voiceAi.ts`, словари, Silero v5 RU, видео MP4, фоновая музыка, Lite-режим, ключи `mangareader_*`.
 
 
 
