@@ -6,6 +6,9 @@ test('bubble-only mode keeps speech and spiky frames', () => {
   assert.equal(includeOcrFrame('speech', 'bubbles'), true);
   assert.equal(includeOcrFrame('spiky', 'bubbles'), true);
   assert.equal(includeOcrFrame('rect_box', 'bubbles'), false);
+  assert.equal(includeOcrFrame('dark_box', 'bubbles'), false);
+  assert.equal(includeOcrFrame('floating_caption', 'bubbles'), false);
+  assert.equal(includeOcrFrame(undefined, 'bubbles'), false);
 });
 
 test('rectangle-only mode keeps narrator and unframed text', () => {
