@@ -94,16 +94,37 @@ function buildBubbleInkOutline(
   const segments: string[] = [];
   const hasInk = (x: number, y: number) =>
     x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (!hasInk(x, y)) continue;
-      const px = x0 + x;
-      const py = y0 + y;
-      if (!hasInk(x, y - 1)) segments.push(`M${px} ${py}h1`);
-      if (!hasInk(x + 1, y)) segments.push(`M${px + 1} ${py}v1`);
-      if (!hasInk(x, y + 1)) segments.push(`M${px + 1} ${py + 1}h-1`);
-      if (!hasInk(x - 1, y)) segments.push(`M${px} ${py + 1}v-1`);
+  const appendHorizontalRuns = (y: number, neighborY: number, edgeY: number) => {
+    let x = 0;
+    while (x < width) {
+      if (!hasInk(x, y) || hasInk(x, neighborY)) {
+        x++;
+        continue;
+      }
+      const start = x;
+      while (x < width && hasInk(x, y) && !hasInk(x, neighborY)) x++;
+      segments.push(`M${x0 + start} ${y0 + edgeY}h${x - start}`);
     }
+  };
+  const appendVerticalRuns = (x: number, neighborX: number, edgeX: number) => {
+    let y = 0;
+    while (y < height) {
+      if (!hasInk(x, y) || hasInk(neighborX, y)) {
+        y++;
+        continue;
+      }
+      const start = y;
+      while (y < height && hasInk(x, y) && !hasInk(neighborX, y)) y++;
+      segments.push(`M${x0 + edgeX} ${y0 + start}v${y - start}`);
+    }
+  };
+  for (let y = 0; y < height; y++) {
+    appendHorizontalRuns(y, y - 1, y);
+    appendHorizontalRuns(y, y + 1, y + 1);
+  }
+  for (let x = 0; x < width; x++) {
+    appendVerticalRuns(x, x - 1, x);
+    appendVerticalRuns(x, x + 1, x + 1);
   }
   return segments.length > 0 && segments.length < 220000 ? segments.join('') : null;
 }
@@ -532,6 +553,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setTrainingToolMode('none');
     setCropRect(null);
     setSnippingActive(false);
+    setSelectedBlockId(null);
+    setSpeakingBlockId(null);
   }, [mode]);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
