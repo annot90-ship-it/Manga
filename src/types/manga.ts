@@ -154,6 +154,7 @@ export interface LibraryFileItem {
 }
 
 export type ReadingMode = 'read_and_voice' | 'read_only';
+export type OcrSelectionMode = 'bubbles' | 'rectangles' | 'combined';
 export type VideoQualityPreset =
   | '720p'
   | '1080p'
@@ -178,6 +179,7 @@ export interface AppSettings {
   burnSubtitlesInVideo: boolean;
   highlightBubbleInVideo: boolean;
   readingMode: ReadingMode;
+  ocrSelectionMode: OcrSelectionMode;
   autoReadLines: boolean;
   showSubtitles: boolean;
   highlightCurrentLine: boolean;
