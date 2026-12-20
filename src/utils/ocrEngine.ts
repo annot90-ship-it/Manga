@@ -4765,6 +4765,23 @@ export async function runComicOcr(params: {
               };
             };
 
+            const hasHorizontallyClippedLine = (
+              roiDocBox: { x0: number; y0: number; x1: number; y1: number },
+              linesInside: RawBox[]
+            ): boolean => {
+              const roiWidth = Math.max(1, roiDocBox.x1 - roiDocBox.x0);
+              return linesInside.some((line) => {
+                const lineWidth = Math.max(0, line.bbox.x1 - line.bbox.x0);
+                const lineHeight = Math.max(1, line.bbox.y1 - line.bbox.y0);
+                const edgeTolerance = Math.max(4, Math.min(12, lineHeight * 0.18));
+                return (
+                  lineWidth >= roiWidth * 0.35 &&
+                  (line.bbox.x0 <= roiDocBox.x0 + edgeTolerance ||
+                    line.bbox.x1 >= roiDocBox.x1 - edgeTolerance)
+                );
+              });
+            };
+
             const uncoveredRois = lightRois
               .map((roi) => {
                 const isColorPanel = isColorFramedPanelBox(
@@ -4850,7 +4867,14 @@ export async function runComicOcr(params: {
                     roiDocBox,
                     matchingLines
                   );
-                  if (hasInternalGap || coverageFrac < (ring ? 0.72 : 0.48)) {
+                  const hasHorizontalClip =
+                    ring !== null &&
+                    hasHorizontallyClippedLine(roiDocBox, matchingLines);
+                  if (
+                    hasInternalGap ||
+                    coverageFrac < (ring ? 0.72 : 0.48) ||
+                    hasHorizontalClip
+                  ) {
                     return true;
                   }
                   // Also ensure already-covered enclosed rect_box / speech / spiky bubbles get unified groupId & true ring type
