@@ -155,7 +155,7 @@ export interface LibraryFileItem {
 }
 
 export type ReadingMode = 'read_and_voice' | 'read_only';
-export type OcrSelectionMode = 'bubbles' | 'rectangles' | 'combined';
+export type OcrSelectionMode = 'bubbles' | 'rectangles' | 'combined' | 'all_rectangles';
 export type VideoQualityPreset =
   | '720p'
   | '1080p'
