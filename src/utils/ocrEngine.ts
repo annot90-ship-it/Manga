@@ -916,6 +916,7 @@ function clusterAndSortBoxes(
       emotion: analysis.emotion,
       genderReason: analysis.reason,
       aiConfidence: analysis.confidence,
+      frameKind,
       bbox: {
         x0: bubble.minX,
         y0: bubble.minY,
