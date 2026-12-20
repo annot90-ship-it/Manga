@@ -50,8 +50,9 @@ function matchBehaviorTemplateForCanvasRoi(
   const rh = Math.min(canvas.height - ry, Math.ceil(roi.y1 - ry));
   if (rw < 14 || rh < 14) return null;
   const sample = document.createElement('canvas');
-  sample.width = Math.min(96, rw);
-  sample.height = Math.min(96, rh);
+  const sampleScale = Math.min(1, 96 / rw, 96 / rh);
+  sample.width = Math.max(1, Math.round(rw * sampleScale));
+  sample.height = Math.max(1, Math.round(rh * sampleScale));
   const sctx = sample.getContext('2d');
   if (!sctx) return null;
   sctx.drawImage(canvas, rx, ry, rw, rh, 0, 0, sample.width, sample.height);
