@@ -3161,6 +3161,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     const block = ocrResult?.groupedBlocks.find((item) => item.id === activeId);
     if (
       !block?.bbox ||
+      settings.ocrSelectionMode === 'all_rectangles' ||
       (block.frameKind !== 'speech' && block.frameKind !== 'spiky') ||
       !tileSetRef.current
     ) return null;
@@ -3623,6 +3624,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               ['bubbles', 'Только облачка'],
               ['rectangles', 'Только прямоугольники (вне облачков)'],
               ['combined', 'Облачка + прямоугольники (обычный режим)'],
+              ['all_rectangles', 'Все окна — только прямоугольное выделение (резервный режим)'],
             ] as [OcrSelectionMode, string][]).map(([value, label]) => (
               <label key={value} className="flex cursor-pointer items-start gap-2 py-0.5">
                 <input
