@@ -72,10 +72,9 @@ function buildBubbleInkOutline(
   crop.height = height;
   const ctx = crop.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
-  drawTileSetRegion(tileSet, x0, y0, width, height, ctx, 0, 0, width, height);
-
   let pixels: Uint8ClampedArray;
   try {
+    drawTileSetRegion(tileSet, x0, y0, width, height, ctx, 0, 0, width, height);
     pixels = ctx.getImageData(0, 0, width, height).data;
   } catch {
     return null;
@@ -4899,8 +4898,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
               {/* Reader Mode SVG Highlight Overlay (non-interactive) */}
               {!isTrainingMode &&
-                settings.highlightCurrentLine &&
-                (liveReadingActive || selectedBlockId !== null) &&
+                ((settings.highlightCurrentLine && liveReadingActive) || selectedBlockId !== null) &&
                 ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
@@ -4922,7 +4920,12 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                             : 'rgba(59, 130, 246, 0.72)';
                       const isSpeechBubble =
                         block.frameKind === 'speech' || block.frameKind === 'spiky';
-                      const inkOutline = isSpeechBubble && isActive ? activeBubbleInkOutline : null;
+                      const inkOutline =
+                        isSpeechBubble &&
+                        isActive &&
+                        block.id === (speakingBlockId ?? selectedBlockId)
+                          ? activeBubbleInkOutline
+                          : null;
                       const bx = Math.max(0, block.bbox.x0 - 4);
                       const by = Math.max(0, block.bbox.y0 - 4);
                       if (inkOutline) {
