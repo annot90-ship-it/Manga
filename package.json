@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.1.10",
+  "version": "1.2.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -13,7 +13,9 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "clean": "rm -rf dist server.mjs server.cjs release",
     "lint": "tsc --noEmit",
-    "test:ocr-wrap": "tsx --test tests/ocr-wrap.test.ts"
+    "test:ocr-wrap": "tsx --test tests/ocr-wrap.test.ts",
+    "test:ocr-selection": "tsx --test tests/ocr-selection.test.ts",
+    "test:ocr": "npm run test:ocr-wrap && npm run test:ocr-selection"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
