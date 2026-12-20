@@ -69,6 +69,7 @@ export interface OcrGroupedBlock {
   genderReason: string;
   aiConfidence: number;
   confidence: number;
+  frameKind?: 'speech' | 'spiky' | 'rect_box' | 'dark_box' | 'title_banner' | 'floating_caption';
   bbox?: {
     x0: number;
     y0: number;
