@@ -4799,12 +4799,9 @@ export async function runComicOcr(params: {
                 if (!ring && !isNeutralPanel && !isColorPanel && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
-                // Skip ROIs already completely handled by Pass 1.5 flood-fill bubble isolation
-                if (
-                  isolatedBoxesCanvas.some((ib) => boxIoU(ib, roi) > 0.45)
-                ) {
-                  return false;
-                }
+                // Pass 1.5 may recognize only the outer lines of a multi-line bubble.
+                // Keep Pass 2 enabled for overlapping ROIs so it can recover missed middle lines;
+                // duplicate OCR lines are merged downstream by mergeDualPassBoxes.
                 const roiDocBox = {
                   x0: Math.round(roi.x0 / scale),
                   y0: offsetY + Math.round(roi.y0 / scale),
