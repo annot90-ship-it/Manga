@@ -5003,10 +5003,19 @@ export async function runComicOcr(params: {
 
                 // Для подтверждённой замкнутой рамки расширяем ROI до её внутренней границы (-4 px от стенки),
                 // чтобы захватить все строки реплики без зацепления чёрной обводки.
-                const innerRoi =
+                const baseInnerRoi =
                   roiRing !== null || isNeutralPanel
                     ? expandRoiToInnerFrame(normalCanvas, rawRoi, 4)
                     : rawRoi;
+                const innerRoi =
+                  selectionMode === 'all_rectangles'
+                    ? {
+                        x0: Math.max(0, baseInnerRoi.x0 - 28),
+                        y0: Math.max(0, baseInnerRoi.y0 - 28),
+                        x1: Math.min(normalCanvas.width, baseInnerRoi.x1 + 28),
+                        y1: Math.min(normalCanvas.height, baseInnerRoi.y1 + 28),
+                      }
+                    : baseInnerRoi;
 
                 // Безопасное расширение ROI только при строгом совпадении с пользовательским шаблоном (0–16 px)
                 const matchedBehaviorTpl =
