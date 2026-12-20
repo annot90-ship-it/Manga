@@ -23,3 +23,9 @@ test('combined mode keeps every detected frame type', () => {
     assert.equal(includeOcrFrame(kind, 'combined'), true);
   }
 });
+
+test('all-windows rectangle mode includes every frame type as a fallback', () => {
+  for (const kind of ['speech', 'spiky', 'rect_box', 'dark_box', 'title_banner', 'floating_caption', undefined]) {
+    assert.equal(includeOcrFrame(kind, 'all_rectangles'), true);
+  }
+});
