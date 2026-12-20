@@ -43,6 +43,9 @@ jobs:
       - name: Type-check application
         run: npm run lint
 
+      - name: Test OCR hyphenated line wraps
+        run: npm run test:ocr-wrap
+
       - name: Build Windows NSIS installer (.exe)
         run: npm run build:desktop
 

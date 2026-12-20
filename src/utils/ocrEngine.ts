@@ -2347,7 +2347,8 @@ interface IsolatedBubbleCrop {
 function isolateBubbleInteriorFromSeed(
   normalCanvas: HTMLCanvasElement,
   seed: { x0: number; y0: number; x1: number; y1: number },
-  allowGray = false
+  allowGray = false,
+  relatedTextBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
 ): IsolatedBubbleCrop | null {
   const ctx = normalCanvas.getContext('2d');
   if (!ctx) return null;
@@ -2469,14 +2470,61 @@ function isolateBubbleInteriorFromSeed(
     return null;
   }
 
-  // Two-state exterior flood-fill on padded interior bounds so ALL outer borders/spikes/sky turn #FFFFFF
-  const bx0 = Math.max(0, minX - 2);
-  const by0 = Math.max(0, minY - 2);
-  const bx1 = Math.min(ww - 1, maxX + 2);
-  const by1 = Math.min(wh - 1, maxY + 2);
+  const innerBox = {
+    x0: wx0 + minX,
+    y0: wy0 + minY,
+    x1: wx0 + maxX,
+    y1: wy0 + maxY,
+  };
+  // Use only confirmed Pass 1 text boxes whose centers belong to this flood-filled interior.
+  // The seed is always retained; ambiguous neighboring lines are excluded.
+  const bubbleTextBoxes = [
+    seed,
+    ...relatedTextBoxes.filter((box) => {
+      const boxWidth = box.x1 - box.x0;
+      const boxHeight = box.y1 - box.y0;
+      if (
+        !Number.isFinite(box.x0) ||
+        !Number.isFinite(box.y0) ||
+        !Number.isFinite(box.x1) ||
+        !Number.isFinite(box.y1) ||
+        boxWidth < 2 ||
+        boxHeight < 2
+      ) {
+        return false;
+      }
+      const centerX = (box.x0 + box.x1) / 2;
+      const centerY = (box.y0 + box.y1) / 2;
+      const overlapsInterior =
+        box.x1 > innerBox.x0 &&
+        box.x0 < innerBox.x1 &&
+        box.y1 > innerBox.y0 &&
+        box.y0 < innerBox.y1;
+      return (
+        overlapsInterior &&
+        centerX >= innerBox.x0 - 8 &&
+        centerX <= innerBox.x1 + 8 &&
+        centerY >= innerBox.y0 - 8 &&
+        centerY <= innerBox.y1 + 8
+      );
+    }),
+  ];
+  // Small text-side margin (3–8 canvas px); the existing 3 px ink trim remains in place.
+  const textPad = Math.max(3, Math.min(8, Math.round(seedH * 0.08)));
+  const textMinX = Math.floor(Math.min(...bubbleTextBoxes.map((box) => box.x0)) - wx0) - textPad;
+  const textMinY = Math.floor(Math.min(...bubbleTextBoxes.map((box) => box.y0)) - wy0) - textPad;
+  const textMaxX = Math.ceil(Math.max(...bubbleTextBoxes.map((box) => box.x1)) - wx0) + textPad;
+  const textMaxY = Math.ceil(Math.max(...bubbleTextBoxes.map((box) => box.y1)) - wy0) + textPad;
+
+  // One common rectangle: bubble interior ink union confirmed line boxes + a small reading margin.
+  // The rectangle may cross the bubble outline only where Pass 1 actually detected text.
+  const bx0 = Math.max(0, Math.min(minX - 2, textMinX));
+  const by0 = Math.max(0, Math.min(minY - 2, textMinY));
+  const bx1 = Math.min(ww - 1, Math.max(maxX + 2, textMaxX));
+  const by1 = Math.min(wh - 1, Math.max(maxY + 2, textMaxY));
   const bw = bx1 - bx0 + 1;
   const bh = by1 - by0 + 1;
-  const state = new Uint8Array(bw * bh); // 0=unknown(ink/wall), 1=interior bg, 2=exterior/border
+  const state = new Uint8Array(bw * bh); // 0=ink/wall, 1=interior bg, 2=exterior, 3=confirmed text outside outline
   for (let y = 0; y < bh; y++) {
     const srcOff = (by0 + y) * ww + bx0;
     const dstOff = y * bw;
@@ -2531,6 +2579,21 @@ function isolateBubbleInteriorFromSeed(
     }
   }
 
+  // Restore source pixels outside the outline only inside confirmed text-line boxes.
+  // This rescues edge glyphs/dashes without opening the mask to the surrounding artwork.
+  for (const box of bubbleTextBoxes) {
+    const tx0 = Math.max(0, Math.floor(box.x0 - wx0 - bx0) - textPad);
+    const ty0 = Math.max(0, Math.floor(box.y0 - wy0 - by0) - textPad);
+    const tx1 = Math.min(bw - 1, Math.ceil(box.x1 - wx0 - bx0) + textPad);
+    const ty1 = Math.min(bh - 1, Math.ceil(box.y1 - wy0 - by0) + textPad);
+    for (let y = ty0; y <= ty1; y++) {
+      for (let x = tx0; x <= tx1; x++) {
+        const p = y * bw + x;
+        if (state[p] === 2) state[p] = 3;
+      }
+    }
+  }
+
   let ix0 = bw;
   let iy0 = bh;
   let ix1 = 0;
@@ -2548,7 +2611,7 @@ function isolateBubbleInteriorFromSeed(
         Math.min(255, Math.round(imgData[sIdx] * 0.3 + imgData[sIdx + 1] * 0.59 + imgData[sIdx + 2] * 0.11))
       );
       maskedGray[p] = lum;
-      if (state[p] === 0 && lum < 175) {
+      if ((state[p] === 0 || state[p] === 3) && lum < 175) {
         inkPixels++;
         if (x < ix0) ix0 = x;
         if (x > ix1) ix1 = x;
@@ -2625,12 +2688,7 @@ function isolateBubbleInteriorFromSeed(
   }
 
   return {
-    innerBox: {
-      x0: wx0 + minX,
-      y0: wy0 + minY,
-      x1: wx0 + maxX,
-      y1: wy0 + maxY,
-    },
+    innerBox,
     cropX0: wx0 + bx0 + trimX0 - pad / cropScale,
     cropY0: wy0 + by0 + trimY0 - pad / cropScale,
     cropScale,
@@ -4527,6 +4585,14 @@ export async function runComicOcr(params: {
             // and runs 2x upscaled SINGLE_BLOCK (plus crisp binarized pass) so NO middle line is dropped!
             const isolatedBoxesCanvas: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
             const passASorted = [...passA].sort((a, b) => a.bbox.y0 - b.bbox.y0);
+            const passATextBoxesCanvas = passASorted
+              .map((pb) => ({
+                x0: Math.max(0, Math.round(pb.bbox.x0 * scale)),
+                y0: Math.max(0, Math.round((pb.bbox.y0 - offsetY) * scale)),
+                x1: Math.min(normalCanvas.width, Math.round(pb.bbox.x1 * scale)),
+                y1: Math.min(normalCanvas.height, Math.round((pb.bbox.y1 - offsetY) * scale)),
+              }))
+              .filter((box) => box.x1 > box.x0 && box.y1 > box.y0);
             for (let si = 0; si < passASorted.length; si++) {
               throwIfAborted();
               const seedPb = passASorted[si];
@@ -4545,9 +4611,9 @@ export async function runComicOcr(params: {
                 x1: Math.min(normalCanvas.width, Math.round(seedPb.bbox.x1 * scale)),
                 y1: Math.min(normalCanvas.height, Math.round((seedPb.bbox.y1 - offsetY) * scale)),
               };
-              let iso = isolateBubbleInteriorFromSeed(normalCanvas, seedCanvasBox, false);
+              let iso = isolateBubbleInteriorFromSeed(normalCanvas, seedCanvasBox, false, passATextBoxesCanvas);
               if (!iso) {
-                const maybeGray = isolateBubbleInteriorFromSeed(normalCanvas, seedCanvasBox, true);
+                const maybeGray = isolateBubbleInteriorFromSeed(normalCanvas, seedCanvasBox, true, passATextBoxesCanvas);
                 if (
                   maybeGray &&
                   isNeutralFramedPanelBox(
