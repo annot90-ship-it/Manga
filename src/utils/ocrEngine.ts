@@ -4612,7 +4612,7 @@ export async function runComicOcr(params: {
                 y1: Math.min(normalCanvas.height, Math.round((pb.bbox.y1 - offsetY) * scale)),
               }))
               .filter((box) => box.x1 > box.x0 && box.y1 > box.y0);
-            for (let si = 0; si < passASorted.length; si++) {
+            for (let si = 0; selectionMode !== 'all_rectangles' && si < passASorted.length; si++) {
               throwIfAborted();
               const seedPb = passASorted[si];
               const scx = ((seedPb.bbox.x0 + seedPb.bbox.x1) / 2) * scale;
@@ -4925,6 +4925,7 @@ export async function runComicOcr(params: {
                 const candidateFrameKind =
                   ring ?? matchingLines.find((line) => line.frameKind)?.frameKind;
                 if (!includeOcrFrame(candidateFrameKind, selectionMode)) return false;
+                if (selectionMode === 'all_rectangles' && (ring !== null || isNeutralPanel || isColorPanel)) return true;
                 if (matchingLines.length === 0) return true;
 
                 const isTallGrayBlock =
