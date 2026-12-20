@@ -4430,6 +4430,14 @@ export async function runComicOcr(params: {
               const groupCyrCount = (groupTextJoined.match(/[а-яё]/gi) ?? []).length;
               const groupAvgConf =
                 group.reduce((a, b) => a + b.confidence, 0) / Math.max(1, group.length);
+              if (selectionMode === 'bubbles' && ringKind && groupCyrCount <= 4) {
+                const bareBubbleText = groupTextJoined.toLowerCase().replace(/[^а-яё]+/giu, '');
+                const hasBubblePunctuation = /[!?…]/.test(groupTextJoined);
+                const isKnownBubbleWord =
+                  SHORT_RUSSIAN_INTERJECTIONS.has(bareBubbleText) ||
+                  checkWordInDictionary(bareBubbleText);
+                if (!hasBubblePunctuation && !isKnownBubbleWord) continue;
+              }
               if (!ringKind) {
                 if (groupIsArtNoise && (groupAvgConf < 90 || groupCyrCount < 14)) {
                   continue;
