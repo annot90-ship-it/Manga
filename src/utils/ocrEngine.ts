@@ -5010,6 +5010,7 @@ export async function runComicOcr(params: {
                 const innerRoi =
                   selectionMode === 'all_rectangles'
                     ? {
+                        ...baseInnerRoi,
                         x0: Math.max(0, baseInnerRoi.x0 - 28),
                         y0: Math.max(0, baseInnerRoi.y0 - 28),
                         x1: Math.min(normalCanvas.width, baseInnerRoi.x1 + 28),
