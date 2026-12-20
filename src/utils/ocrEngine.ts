@@ -7,6 +7,7 @@ import type {
   OcrLanguage,
   OcrLineBox,
   OcrRunResult,
+  OcrSelectionMode,
   PipelineMode,
   ReadingDirection,
 } from '../types/manga';
@@ -26,6 +27,7 @@ import {
   verifyAndRepairTextWithDictionary,
   type DetectedFontStyle,
 } from './russianMangaDict';
+import { includeOcrFrame } from './ocrSelection';
 import {
   extractFrameFingerprintFromCanvas,
   hasTemplateBehaviorRules,
@@ -649,8 +651,12 @@ function clusterAndSortBoxes(
   rawBoxes: RawBox[],
   direction: ReadingDirection,
   mode: PipelineMode,
-  userWords?: Set<string>
+  userWords?: Set<string>,
+  selectionMode: OcrSelectionMode = 'combined'
 ): { lines: OcrLineBox[]; groupedBlocks: OcrGroupedBlock[] } {
+  if (selectionMode !== 'combined') {
+    rawBoxes = rawBoxes.filter((box) => includeOcrFrame(box.frameKind, selectionMode));
+  }
   if (rawBoxes.length === 0) {
     return { lines: [], groupedBlocks: [] };
   }
@@ -4115,6 +4121,7 @@ export async function runComicOcr(params: {
   lang: OcrLanguage;
   direction: ReadingDirection;
   mode: PipelineMode;
+  selectionMode?: OcrSelectionMode;
   regionY?: { y0: number; y1: number };
   userWords?: Set<string>;
   /** Пользовательские шаблоны рамок (для строгих правил forceSingleBlock / verticalMergeBoost / paddingExpandPx) */
@@ -4133,6 +4140,7 @@ export async function runComicOcr(params: {
     lang,
     direction,
     mode,
+    selectionMode = 'combined',
     regionY,
     userWords,
     frameTemplates,
@@ -5511,7 +5519,7 @@ export async function runComicOcr(params: {
           }
 
           if (onChunkResult && regions.length > 1 && allBoxes.length > 0) {
-            const partial = clusterAndSortBoxes(allBoxes, direction, mode, userWords);
+            const partial = clusterAndSortBoxes(allBoxes, direction, mode, userWords, selectionMode);
             onChunkResult(
               {
                 lines: partial.lines,
@@ -5568,7 +5576,7 @@ export async function runComicOcr(params: {
   }
 
   onProgress?.('Анализ ролей диктора и эмоций реплик...', 0.95);
-  const { lines, groupedBlocks } = clusterAndSortBoxes(rawBoxes, direction, mode, userWords);
+  const { lines, groupedBlocks } = clusterAndSortBoxes(rawBoxes, direction, mode, userWords, selectionMode);
 
   return {
     lines,
