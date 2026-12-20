@@ -21,6 +21,7 @@ import { SavedMediaView } from './components/SavedMediaView';
 import { SettingsView } from './components/SettingsView';
 import { TopBar } from './components/TopBar';
 import { DEMO_SERIES } from './data/demoSeries';
+import { APP_VERSION_LABEL } from './version';
 import type {
   AppSettings,
   AppTab,
@@ -118,6 +119,7 @@ export function App() {
     void loadBundledCorrectionsOnce();
     void loadCustomDictionaryOnce();
     void loadGenderRulesOnce();
+    document.title = `Manga-Озвучка ${APP_VERSION_LABEL} — Чтение, обучение и офлайн-озвучка манги`;
   }, []);
   const [addMangaUrl, setAddMangaUrl] = useState('');
   const [externalBrowserUrl, setExternalBrowserUrl] = useState<string | null>(null);
@@ -601,8 +603,13 @@ export function App() {
                 <BookOpen className="h-6 w-6 stroke-[2.2]" />
               </div>
               <div className="min-w-0">
-                <div className="truncate text-lg font-bold tracking-tight text-white">
-                  Manga-Озвучка
+                <div className="flex items-baseline gap-1.5 truncate">
+                  <span className="truncate text-lg font-bold tracking-tight text-white">
+                    Manga-Озвучка
+                  </span>
+                  <span className="font-mono-tabular shrink-0 text-[11px] font-medium text-[#64748B]">
+                    {APP_VERSION_LABEL}
+                  </span>
                 </div>
                 <div className="truncate text-[11px] text-[#94A3B8]">
                   Читай. Слушай. Наслаждайся.
@@ -1007,7 +1014,7 @@ export function App() {
       {/* Add Manga / Library Modal */}
       {showAddMangaModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
           onClick={() => setShowAddMangaModal(false)}
         >
           <div
@@ -1165,7 +1172,7 @@ export function App() {
       {/* About Modal */}
       {showAboutModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
           onClick={() => setShowAboutModal(false)}
         >
           <div
@@ -1178,7 +1185,9 @@ export function App() {
                   <BookOpen className="h-4 w-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-white">Manga-Озвучка v1.0.0</h2>
+                  <h2 className="text-sm font-semibold text-white">
+                    Manga-Озвучка {APP_VERSION_LABEL}
+                  </h2>
                   <p className="text-[11px] text-[#94A3B8]">
                     Автономная студия чтения, озвучки и записи манги
                   </p>

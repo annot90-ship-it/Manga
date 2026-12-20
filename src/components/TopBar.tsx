@@ -1,6 +1,7 @@
 import React from 'react';
 import { BookOpen } from 'lucide-react';
 import type { AppTab } from '../types/manga';
+import { APP_VERSION_LABEL } from '../version';
 
 interface TopBarProps {
   activeTab: AppTab;
@@ -27,7 +28,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             Manga-Озвучка
           </span>
           <span className="font-mono-tabular text-[11px] font-medium text-[#64748B]">
-            v1.0.0
+            {APP_VERSION_LABEL}
           </span>
         </button>
 

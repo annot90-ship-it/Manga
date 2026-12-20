@@ -137,8 +137,43 @@ export interface FrameTemplate {
   description?: string;
   previewDataUrl?: string;
   isBuiltin?: boolean;
+  /** Всегда объединять текст внутри одного и того же замкнутого окна в единую реплику */
+  forceSingleBlock?: boolean;
+  /** Безопасный коэффициент усиления вертикальной склейки строк внутри окна (1.0–2.2) */
+  verticalMergeBoost?: number;
+  /** Дополнительный безопасный отступ захвата текста (0–16 px) */
+  paddingExpandPx?: number;
   fingerprint: FrameVisualFingerprint;
   createdAt: number;
+}
+
+export function normalizeTemplateBehavior(input?: {
+  forceSingleBlock?: unknown;
+  verticalMergeBoost?: unknown;
+  paddingExpandPx?: unknown;
+}): Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx'> {
+  const out: Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx'> = {};
+  if (input?.forceSingleBlock === true) {
+    out.forceSingleBlock = true;
+  }
+  if (typeof input?.verticalMergeBoost === 'number' && Number.isFinite(input.verticalMergeBoost)) {
+    const clamped = Math.max(1.0, Math.min(2.2, Number(input.verticalMergeBoost.toFixed(2))));
+    if (clamped > 1.0) out.verticalMergeBoost = clamped;
+  }
+  if (typeof input?.paddingExpandPx === 'number' && Number.isFinite(input.paddingExpandPx)) {
+    const clamped = Math.max(0, Math.min(16, Math.round(input.paddingExpandPx)));
+    if (clamped > 0) out.paddingExpandPx = clamped;
+  }
+  return out;
+}
+
+export function hasTemplateBehaviorRules(tpl?: FrameTemplate | null): boolean {
+  if (!tpl || tpl.isBuiltin) return false;
+  return Boolean(
+    tpl.forceSingleBlock ||
+      (typeof tpl.verticalMergeBoost === 'number' && tpl.verticalMergeBoost > 1.0) ||
+      (typeof tpl.paddingExpandPx === 'number' && tpl.paddingExpandPx > 0)
+  );
 }
 
 /**
@@ -764,17 +799,22 @@ function normalizeDb(parsed: Partial<OcrCorrectionsDatabase> | null | undefined)
         )
       : [],
     frameTemplates: Array.isArray(parsed.frameTemplates)
-      ? parsed.frameTemplates.filter(
-          (f): f is FrameTemplate =>
-            Boolean(
-              f &&
-                typeof f.id === 'string' &&
-                (f.role === 'auto_character' || f.role === 'neutral') &&
-                f.fingerprint &&
-                Array.isArray(f.fingerprint.borderRgb) &&
-                Array.isArray(f.fingerprint.fillRgb)
-            )
-        )
+      ? parsed.frameTemplates
+          .filter(
+            (f): f is FrameTemplate =>
+              Boolean(
+                f &&
+                  typeof f.id === 'string' &&
+                  (f.role === 'auto_character' || f.role === 'neutral') &&
+                  f.fingerprint &&
+                  Array.isArray(f.fingerprint.borderRgb) &&
+                  Array.isArray(f.fingerprint.fillRgb)
+              )
+          )
+          .map((f) => ({
+            ...f,
+            ...normalizeTemplateBehavior(f),
+          }))
       : [],
     ignoredRegions: Array.isArray(parsed.ignoredRegions)
       ? parsed.ignoredRegions.filter(
@@ -1177,11 +1217,15 @@ export function recordFrameTemplate(params: {
   description?: string;
   previewDataUrl?: string;
   isBuiltin?: boolean;
+  forceSingleBlock?: boolean;
+  verticalMergeBoost?: number;
+  paddingExpandPx?: number;
   fingerprint: FrameVisualFingerprint;
 }): OcrCorrectionsDatabase {
   const db = loadCorrectionsDb();
   const shape = params.shape ?? suggestFrameShape(params.fingerprint);
   const existingIdx = params.id ? db.frameTemplates.findIndex((t) => t.id === params.id) : -1;
+  const behavior = normalizeTemplateBehavior(params);
   const tpl: FrameTemplate = {
     id: params.id || `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     label: params.label.trim() || (params.role === 'neutral' ? 'Рамка Рассказчика' : 'Рамка М/Ж (авто)'),
@@ -1190,6 +1234,7 @@ export function recordFrameTemplate(params: {
     description: params.description?.trim() || undefined,
     previewDataUrl: params.previewDataUrl,
     isBuiltin: params.isBuiltin,
+    ...behavior,
     fingerprint: params.fingerprint,
     createdAt: Date.now(),
   };
@@ -1204,15 +1249,38 @@ export function recordFrameTemplate(params: {
 
 export function updateFrameTemplate(
   id: string,
-  patch: Partial<Pick<FrameTemplate, 'label' | 'role' | 'shape' | 'description'>>
+  patch: Partial<
+    Pick<
+      FrameTemplate,
+      | 'label'
+      | 'role'
+      | 'shape'
+      | 'description'
+      | 'forceSingleBlock'
+      | 'verticalMergeBoost'
+      | 'paddingExpandPx'
+    >
+  >
 ): OcrCorrectionsDatabase {
   const db = loadCorrectionsDb();
   const idx = db.frameTemplates.findIndex((t) => t.id === id);
   if (idx >= 0) {
-    db.frameTemplates[idx] = {
+    const merged: FrameTemplate = {
       ...db.frameTemplates[idx],
       ...patch,
     };
+    if ('forceSingleBlock' in patch && !patch.forceSingleBlock) delete merged.forceSingleBlock;
+    if ('verticalMergeBoost' in patch) {
+      const norm = normalizeTemplateBehavior({ verticalMergeBoost: patch.verticalMergeBoost });
+      if (norm.verticalMergeBoost) merged.verticalMergeBoost = norm.verticalMergeBoost;
+      else delete merged.verticalMergeBoost;
+    }
+    if ('paddingExpandPx' in patch) {
+      const norm = normalizeTemplateBehavior({ paddingExpandPx: patch.paddingExpandPx });
+      if (norm.paddingExpandPx) merged.paddingExpandPx = norm.paddingExpandPx;
+      else delete merged.paddingExpandPx;
+    }
+    db.frameTemplates[idx] = merged;
     saveCorrectionsDb(db);
   }
   return db;
@@ -1476,6 +1544,54 @@ export function matchFrameTemplate(
   return bestScore <= 68 ? best : null;
 }
 
+/**
+ * Строгий подбор пользовательского шаблона с поведенческими правилами
+ * (forceSingleBlock / verticalMergeBoost / paddingExpandPx).
+ * Игнорирует встроенные шаблоны и требует более точного совпадения формы,
+ * цвета и пропорций (score <= 40), чтобы случайное белое облачко не влияло
+ * на все реплики подряд.
+ */
+export function matchStrictBehaviorTemplate(
+  fp: FrameVisualFingerprint,
+  templates: FrameTemplate[],
+  detectedShape?: DetectedFrameGeometry
+): FrameTemplate | null {
+  const behaviorTemplates = templates.filter(hasTemplateBehaviorRules);
+  if (behaviorTemplates.length === 0) return null;
+
+  let best: FrameTemplate | null = null;
+  let bestScore = Infinity;
+
+  for (const tpl of behaviorTemplates) {
+    const t = tpl.fingerprint;
+    const fillD = colorDist(fp.fillRgb, t.fillRgb);
+    const borderD = colorDist(fp.borderRgb, t.borderRgb);
+    const satD = Math.abs(fp.saturation - t.saturation) * 160;
+    const lumaD =
+      Math.abs(fp.fillLuma - t.fillLuma) * 0.9 + Math.abs(fp.borderLuma - t.borderLuma) * 0.6;
+    const ratioDiff = Math.abs(
+      Math.log(Math.max(0.2, fp.aspectRatio || 1) / Math.max(0.2, t.aspectRatio || 1))
+    );
+    const ratioD = Math.min(26, ratioDiff * 18);
+
+    // Если геометрия известна, запрещаем конфликт семейств формы (например rect_box vs oval)
+    if (detectedShape) {
+      const tplFamily = templateShapeFamily(tpl.shape);
+      if (tplFamily !== null && tplFamily !== detectedShape) {
+        continue;
+      }
+    }
+
+    const score = fillD * 0.5 + borderD * 0.5 + satD + lumaD * 0.35 + ratioD;
+    if (score < bestScore) {
+      bestScore = score;
+      best = tpl;
+    }
+  }
+
+  return bestScore <= 40 ? best : null;
+}
+
 export function boxesOverlapRatio(
   a: { x0: number; y0: number; x1: number; y1: number },
   b: { x0: number; y0: number; x1: number; y1: number }
@@ -1707,6 +1823,7 @@ export function importWindowCatalogJsonText(rawJson: string): {
       description: typeof item.description === 'string' ? item.description : undefined,
       previewDataUrl: typeof item.previewDataUrl === 'string' ? item.previewDataUrl : undefined,
       isBuiltin: Boolean(item.isBuiltin),
+      ...normalizeTemplateBehavior(item),
       fingerprint: item.fingerprint,
       createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
     });

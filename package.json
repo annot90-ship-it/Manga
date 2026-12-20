@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.4",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -73,14 +73,17 @@
           ]
         }
       ],
-      "artifactName": "Manga-Ozvuchka-Setup-${version}.${ext}"
+      "artifactName": "Manga-Ozvuchka-Setup-v${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "uninstallDisplayName": "Manga-Озвучка v${version}",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh"
     },
     "asar": false
   }

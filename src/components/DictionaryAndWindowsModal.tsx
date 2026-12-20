@@ -218,7 +218,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
       onClick={onClose}
     >
       <div
@@ -665,6 +665,45 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                               ))}
                             </select>
                           </div>
+
+                          {(tpl.forceSingleBlock ||
+                            (tpl.verticalMergeBoost && tpl.verticalMergeBoost > 1) ||
+                            (tpl.paddingExpandPx && tpl.paddingExpandPx > 0)) && (
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              <span
+                                className="inline-flex items-center gap-1 rounded border border-[#10B981]/35 bg-[#10B981]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#6EE7B7]"
+                                title="Строгое правило поведения для похожих замкнутых окон во всех мангах"
+                              >
+                                {[
+                                  tpl.forceSingleBlock ? 'Единый блок' : '',
+                                  tpl.verticalMergeBoost && tpl.verticalMergeBoost > 1
+                                    ? `Склейка ×${tpl.verticalMergeBoost.toFixed(1)}`
+                                    : '',
+                                  tpl.paddingExpandPx && tpl.paddingExpandPx > 0
+                                    ? `Отступ +${tpl.paddingExpandPx}px`
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' / ')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextDb = updateFrameTemplate(tpl.id, {
+                                    forceSingleBlock: false,
+                                    verticalMergeBoost: undefined,
+                                    paddingExpandPx: undefined,
+                                  });
+                                  onUpdateCorrectionsDb(nextDb);
+                                  setWindowNotice(`Правило склейки сброшено: «${tpl.label}»`);
+                                }}
+                                title="Отключить правило склейки и отступа (оставив только роль и форму окна)"
+                                className="rounded px-1 py-0.5 text-[9.5px] text-[#94A3B8] hover:bg-[#0B0F17] hover:text-[#FCA5A5]"
+                              >
+                                Сбросить правило
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}

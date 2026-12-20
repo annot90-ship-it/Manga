@@ -764,6 +764,48 @@ function findSingleSubstitutionMatch(
 }
 
 /**
+ * Safely repairs broken wide Cyrillic glyphs split by OCR into two narrow fragments:
+ *   "ік" / "iк" / "чк" -> "ж"
+ *   "шч" -> "щ"
+ * ONLY runs on words NOT present in the dictionary/userSet, and ONLY accepts an
+ * unambiguous exact hit in ACTIVE_DICT_SET or userSet (never touches valid words like
+ * "ручка", "очки", "точка", "бочка").
+ */
+function findBrokenWideGlyphMatch(
+  lowerWord: string,
+  userSet?: Set<string>
+): string | null {
+  if (lowerWord.length < 4) return null;
+  const patterns: Array<[string, string]> = [
+    ['ік', 'ж'],
+    ['iк', 'ж'],
+    ['чк', 'ж'],
+    ['шч', 'щ'],
+  ];
+  const hits = new Set<string>();
+  const hasAnyDict = (w: string) => ACTIVE_DICT_SET.has(w) || Boolean(userSet?.has(w));
+
+  for (const [from, to] of patterns) {
+    let idx = lowerWord.indexOf(from);
+    while (idx !== -1) {
+      const cand = lowerWord.slice(0, idx) + to + lowerWord.slice(idx + from.length);
+      if (cand.length >= 3 && hasAnyDict(cand)) {
+        hits.add(cand);
+      }
+      idx = lowerWord.indexOf(from, idx + 1);
+    }
+    if (lowerWord.includes(from)) {
+      const allReplaced = lowerWord.split(from).join(to);
+      if (allReplaced !== lowerWord && allReplaced.length >= 3 && hasAnyDict(allReplaced)) {
+        hits.add(allReplaced);
+      }
+    }
+  }
+
+  return hits.size === 1 ? Array.from(hits)[0] : null;
+}
+
+/**
  * Verifies OCR text against the built-in Russian Manga/Manhwa/Fantasy/Gaming dictionary
  * plus any user-learned words from "Обучение".
  * - Removes stray slashes inside Cyrillic words ("П/ЛЕВАТЬ" -> "ПЛЕВАТЬ")
@@ -838,19 +880,29 @@ export function verifyAndRepairTextWithDictionary(
       }
     }
 
-    // Single-word dictionary verification (only for pure Cyrillic words >= 4 letters)
-    const wm = cur.match(/^([^\p{L}]*)([\p{Script=Cyrillic}]+)([^\p{L}]*)$/u);
+    // Single-word dictionary verification (pure Cyrillic >= 4 letters, or Cyrillic with broken "iк"/"ік")
+    const wm = cur.match(/^([^\p{L}]*)([\p{Script=Cyrillic}iIіІ]+)([^\p{L}]*)$/u);
     if (wm) {
       const lead = wm[1];
       const core = wm[2];
       const trail = wm[3];
       const lower = core.toLowerCase();
-      if (core.length >= 4 && !hasWord(lower)) {
-        const fixed = findSingleSubstitutionMatch(lower, fontStyle, userSet);
-        if (fixed && fixed !== lower) {
-          outParts.push(`${lead}${applySourceCasing(core, fixed)}${trail}`);
+      const isPureCyr = /^[\p{Script=Cyrillic}]+$/u.test(core);
+      const hasBrokenLatinIK = lower.includes('iк');
+      if (core.length >= 4 && !hasWord(lower) && (isPureCyr || hasBrokenLatinIK)) {
+        const wideFixed = findBrokenWideGlyphMatch(lower, userSet);
+        if (wideFixed && wideFixed !== lower) {
+          outParts.push(`${lead}${applySourceCasing(core, wideFixed)}${trail}`);
           repairedCount += 1;
           continue;
+        }
+        if (isPureCyr) {
+          const fixed = findSingleSubstitutionMatch(lower, fontStyle, userSet);
+          if (fixed && fixed !== lower) {
+            outParts.push(`${lead}${applySourceCasing(core, fixed)}${trail}`);
+            repairedCount += 1;
+            continue;
+          }
         }
       }
     }

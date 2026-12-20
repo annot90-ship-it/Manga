@@ -26,6 +26,38 @@ import {
   verifyAndRepairTextWithDictionary,
   type DetectedFontStyle,
 } from './russianMangaDict';
+import {
+  extractFrameFingerprintFromCanvas,
+  hasTemplateBehaviorRules,
+  matchStrictBehaviorTemplate,
+  type FrameTemplate,
+} from './ocrCorrectionsStore';
+
+async function yieldToUi(ms = 12): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+function matchBehaviorTemplateForCanvasRoi(
+  canvas: HTMLCanvasElement,
+  roi: { x0: number; y0: number; x1: number; y1: number },
+  templates: FrameTemplate[],
+  detectedShape?: 'speech' | 'spiky' | 'rect_box' | null
+): FrameTemplate | null {
+  if (templates.length === 0) return null;
+  const rx = Math.max(0, Math.floor(roi.x0));
+  const ry = Math.max(0, Math.floor(roi.y0));
+  const rw = Math.min(canvas.width - rx, Math.ceil(roi.x1 - rx));
+  const rh = Math.min(canvas.height - ry, Math.ceil(roi.y1 - ry));
+  if (rw < 14 || rh < 14) return null;
+  const sample = document.createElement('canvas');
+  sample.width = Math.min(96, rw);
+  sample.height = Math.min(96, rh);
+  const sctx = sample.getContext('2d');
+  if (!sctx) return null;
+  sctx.drawImage(canvas, rx, ry, rw, rh, 0, 0, sample.width, sample.height);
+  const fp = extractFrameFingerprintFromCanvas(sample);
+  return matchStrictBehaviorTemplate(fp, templates, detectedShape ?? undefined);
+}
 
 export type OcrCanvasSource = HTMLCanvasElement | CanvasTileSet;
 
@@ -342,6 +374,62 @@ function rejoinSpacedCharacters(text: string): string {
   );
 }
 
+export function fixNumericOrdinalConfusions(text: string): string {
+  // Fix bold/stylized digits misread as Cyrillic letters strictly inside Russian ordinal tokens:
+  //   "5Ё-ГО" / "5 Ё-ГО" / "5Е-ГО" / "5ЁГО" -> "52-ГО"
+  //   "8О-ГО" / "1О-Й" / "1ОГО" -> "80-ГО" / "10-Й" / "10-ГО"
+  //   "З-Й" / "1З-ГО" -> "3-Й" / "13-ГО"
+  //   "Б-ГО" / "5Б-ГО" -> "6-ГО" / "56-ГО"
+  const ORD_ALL = 'ГО|ОГО|МУ|ОМУ|М|ОМ|Й|ОЙ|Я|ЯЯ|Х|ЫХ|Е|ОЕ|го|ого|му|ому|м|ом|й|ой|я|яя|х|ых|е|ое';
+  const ORD_GO = 'ГО|ОГО|МУ|ОМУ|го|ого|му|ому';
+  return text
+    // 2 misread as Ё/ё or Е/е
+    .replace(
+      new RegExp(`(\\d)\\s*[Ёё](-?(?:${ORD_ALL}))(?![\\p{L}\\d])`, 'gu'),
+      '$12$2'
+    )
+    .replace(
+      new RegExp(`(\\d)[Ее](-?(?:${ORD_GO}))(?![\\p{L}\\d])`, 'gu'),
+      '$12$2'
+    )
+    // 0 misread as О/о after a digit (requires leading digit so "О-Й" is never rewritten)
+    .replace(
+      new RegExp(`(\\d)[Оо](-?(?:${ORD_ALL}))(?![\\p{L}\\d])`, 'gu'),
+      '$10$2'
+    )
+    // 3 misread as З/з (standalone requires hyphen; after digit hyphen is optional)
+    .replace(
+      new RegExp(`(?<![\\p{L}\\d])[Зз](-(?:${ORD_ALL}))(?![\\p{L}\\d])`, 'gu'),
+      '3$1'
+    )
+    .replace(
+      new RegExp(`(\\d)\\s*[Зз](-?(?:${ORD_ALL}))(?![\\p{L}\\d])`, 'gu'),
+      '$13$2'
+    )
+    // 6 misread as Б/б (standalone requires uppercase Б + hyphen; after digit hyphen is optional)
+    .replace(
+      new RegExp(`(?<![\\p{L}\\d])Б(-(?:${ORD_ALL}))(?![\\p{L}\\d])`, 'gu'),
+      '6$1'
+    )
+    .replace(
+      new RegExp(`(\\d)\\s*[Бб](-?(?:${ORD_ALL}))(?![\\p{L}\\d])`, 'gu'),
+      '$16$2'
+    )
+    // Ensure hyphen before GO/OGO/MU/OMU when digit sits immediately before suffix (e.g. "52ГО" -> "52-ГО")
+    .replace(
+      new RegExp(`(\\d[0236])(${ORD_GO})(?![\\p{L}\\d])`, 'gu'),
+      '$1-$2'
+    );
+}
+
+function stripUnmatchedEdgeQuotes(text: string): string {
+  const quoteChars = text.match(/["„“”«»]/g) ?? [];
+  if (quoteChars.length % 2 === 1) {
+    return text.replace(/^["„“”«»]+\s*/u, '').replace(/\s*["„“”«»]+$/u, '').trim();
+  }
+  return text;
+}
+
 function cleanLine(raw: string, mode: PipelineMode, userWords?: Set<string>): string {
   let s = rejoinSpacedCharacters(raw.replace(/\s+/g, ' ').trim());
   // Fix common Cyrillic/symbol OCR misreads on bold uppercase manga letters (e.g. "ФУ" -> "0$" / "O$" / "О$" / "Ф$")
@@ -351,6 +439,7 @@ function cleanLine(raw: string, mode: PipelineMode, userWords?: Set<string>): st
     .replace(/(?<![\p{L}\d])[фоo][\$§](?![\p{L}\d])/gu, 'фу')
     .replace(/([\p{Script=Cyrillic}])[\$§]+/gu, '$1')
     .replace(/[\$§]+([\p{Script=Cyrillic}])/gu, '$1');
+  s = fixNumericOrdinalConfusions(s);
   // Merge stray OCR slashes inside Cyrillic words (e.g. "П/ЛЕВАТЬ" / "П/ ЛЕВАТЬ" -> "ПЛЕВАТЬ")
   // BEFORE stripShortNoise runs so the leading fragment isn't dropped
   s = stripStraySlashesInsideWords(s);
@@ -404,22 +493,24 @@ function cleanLine(raw: string, mode: PipelineMode, userWords?: Set<string>): st
       .join(' ');
     return stripShortNoise(s.trim());
   }
-  const cleaned = joinHyphenatedWraps(
-    stripShortNoise(
-      s
-        .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸\\]/g, ' ')
-        .replace(/(?:^|\s)\/+(?=\s|$|\p{L})/gu, ' ')
-        .replace(/(?<=\s|^|\p{L})\/+(?=\s|$)/gu, ' ')
-        .replace(/\s+/g, ' ')
-        .replace(/([!?…])\s*[,;:'`´′″•·¨¸]+$/u, '$1')
-        .trim()
+  const cleaned = stripUnmatchedEdgeQuotes(
+    joinHyphenatedWraps(
+      stripShortNoise(
+        s
+          .replace(/[|_~^°¬©®™[\]{}`´′″•·¨¸\\]/g, ' ')
+          .replace(/(?:^|\s)\/+(?=\s|$|\p{L})/gu, ' ')
+          .replace(/(?<=\s|^|\p{L})\/+(?=\s|$)/gu, ' ')
+          .replace(/\s+/g, ' ')
+          .replace(/([!?…])\s*[,;:'`´′″•·¨¸]+$/u, '$1')
+          .trim()
+      )
     )
   );
   const repaired = verifyAndRepairTextWithDictionary(cleaned, {
     fontStyle: 'print',
     userWords,
   }).text;
-  return collapseOcrRepetitionLoops(repaired).text;
+  return collapseOcrRepetitionLoops(fixNumericOrdinalConfusions(repaired)).text;
 }
 
 interface RawBox {
@@ -1014,7 +1105,7 @@ function isNeutralFramedPanelBox(
       if (lum < minLum) minLum = lum;
       if (lum > maxLum) maxLum = lum;
       if (chroma >= 50) chromaPx++;
-      if (lum >= 120 && chroma < 46) neutralLightMid++;
+      if (lum >= 108 && chroma < 46) neutralLightMid++;
       if (lum < 115 && chroma < 28) darkInk++;
       total++;
     }
@@ -1024,12 +1115,74 @@ function isNeutralFramedPanelBox(
   const chromaFrac = chromaPx / total;
   const bgFrac = neutralLightMid / total;
   const inkFrac = darkInk / total;
-  if (chromaFrac >= 0.22 || bgFrac < 0.52 || inkFrac < 0.012 || inkFrac > 0.42 || maxLum - minLum < 68) {
+  if (chromaFrac >= 0.24 || bgFrac < 0.46 || inkFrac < 0.012 || inkFrac > 0.44 || maxLum - minLum < 68) {
     return false;
   }
 
   // Confirm there is a closed rectangular neutral border around the panel (prevents accepting raw gray art)
   return detectEnclosingBubbleRing(canvas, { x0: left, y0: top, x1: right, y1: bottom }, true) === 'rect_box';
+}
+
+/**
+ * Interior-only check for single-crop OCR (where the user may have drawn/expanded a box
+ * strictly inside a shaded gray/metallic narrator panel so outer borders sit outside the crop).
+ */
+function isGrayGradientTextCrop(
+  canvas: HTMLCanvasElement,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): boolean {
+  const left = Math.max(0, Math.floor(x0));
+  const top = Math.max(0, Math.floor(y0));
+  const right = Math.min(canvas.width, Math.ceil(x1));
+  const bottom = Math.min(canvas.height, Math.ceil(y1));
+  const cw = right - left;
+  const ch = bottom - top;
+  if (cw < 48 || ch < 24) return false;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  const data = ctx.getImageData(left, top, cw, ch).data;
+  const stepX = Math.max(1, Math.floor(cw / 64));
+  const stepY = Math.max(1, Math.floor(ch / 48));
+
+  let total = 0;
+  let chromaPx = 0;
+  let grayBg = 0;
+  let pureWhite = 0;
+  let darkInk = 0;
+  let minLum = 255;
+  let maxLum = 0;
+
+  for (let y = 0; y < ch; y += stepY) {
+    for (let x = 0; x < cw; x += stepX) {
+      const idx = (y * cw + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum < minLum) minLum = lum;
+      if (lum > maxLum) maxLum = lum;
+      if (chroma >= 50) chromaPx++;
+      if (lum >= 108 && lum <= 212 && chroma < 46) grayBg++;
+      if (lum >= 225 && chroma < 24) pureWhite++;
+      if (lum < 105 && chroma < 30) darkInk++;
+      total++;
+    }
+  }
+  if (total < 24) return false;
+  return (
+    chromaPx / total < 0.24 &&
+    grayBg / total >= 0.42 &&
+    pureWhite / total < 0.36 &&
+    darkInk / total >= 0.015 &&
+    darkInk / total <= 0.46 &&
+    minLum < 105 &&
+    maxLum - minLum >= 68
+  );
 }
 
 /**
@@ -1247,7 +1400,14 @@ function isArtworkNoiseRegion(
   }
 
   // 3. Almost empty white area with a single long horizontal/vertical bar (pillars / sword hilt edge)
-  if (whiteFrac >= 0.50 && continuousDarkRows >= 1 && nonWhiteSamples / totalSamples < 0.28 && sumGy / (gridW * gridH) < 18) {
+  // Do NOT reject a closed rectangular white narrator box (which has dark borders on both top/bottom AND left/right).
+  if (
+    whiteFrac >= 0.50 &&
+    continuousDarkRows >= 1 &&
+    (continuousDarkRows < 2 || continuousDarkCols < 2) &&
+    nonWhiteSamples / totalSamples < 0.28 &&
+    sumGy / (gridW * gridH) < 18
+  ) {
     return true;
   }
 
@@ -1535,8 +1695,8 @@ function detectEnclosingBubbleRing(
   const cx = (roi.x0 + roi.x1) / 2;
   const cy = (roi.y0 + roi.y1) / 2;
 
-  const interiorMinLum = allowColorPanelInterior ? 28 : allowGrayPanelInterior ? 124 : 188;
-  const borderMaxLum = allowColorPanelInterior ? 18 : allowGrayPanelInterior ? 118 : 155;
+  const interiorMinLum = allowColorPanelInterior ? 28 : allowGrayPanelInterior ? 104 : 188;
+  const borderMaxLum = allowColorPanelInterior ? 18 : allowGrayPanelInterior ? 96 : 155;
 
   const numRays = 24;
   let enclosedRays = 0;
@@ -1659,9 +1819,13 @@ function detectEnclosingBubbleRing(
             Math.abs(p.y - bY)
           ) / minSide
       );
-      const closeToWall = wallDists.filter((d) => d <= 0.065).length;
+      const closeToWall = wallDists.filter((d) => d <= (allowGrayPanelInterior ? 0.085 : 0.065)).length;
       const medWallDist = median(wallDists);
-      if (closeToWall >= Math.max(15, Math.ceil(hitPoints.length * 0.84)) && medWallDist <= 0.032) {
+      const minClose = allowGrayPanelInterior
+        ? Math.max(13, Math.ceil(hitPoints.length * 0.72))
+        : Math.max(15, Math.ceil(hitPoints.length * 0.84));
+      const maxMedDist = allowGrayPanelInterior ? 0.048 : 0.032;
+      if (closeToWall >= minClose && medWallDist <= maxMedDist) {
         return 'rect_box';
       }
     }
@@ -1705,7 +1869,8 @@ export function findEnclosingFrameFromRgba(
   data: Uint8ClampedArray | Uint8Array,
   w: number,
   h: number,
-  roi: { x0: number; y0: number; x1: number; y1: number }
+  roi: { x0: number; y0: number; x1: number; y1: number },
+  innerInsetPx = 0
 ): ExpandedFrameResult {
   const roiW = Math.max(12, roi.x1 - roi.x0);
   const roiH = Math.max(12, roi.y1 - roi.y0);
@@ -1864,15 +2029,17 @@ export function findEnclosingFrameFromRgba(
         const closeToWall = wallDists.filter((d) => d <= 0.075).length;
         const medWallDist = median(wallDists);
         if (closeToWall >= Math.max(15, Math.ceil(hitPoints.length * 0.82)) && medWallDist <= 0.036) {
-          return {
-            bbox: {
-              x0: Math.max(0, Math.floor(lX - 3)),
-              y0: Math.max(0, Math.floor(tY - 3)),
-              x1: Math.min(w, Math.ceil(rX + 3)),
-              y1: Math.min(h, Math.ceil(bY + 3)),
-            },
-            detectedShape: 'rect_box',
-          };
+          const pad = innerInsetPx > 0 ? innerInsetPx : -3;
+          const bx0 = Math.max(0, Math.floor(lX + pad));
+          const by0 = Math.max(0, Math.floor(tY + pad));
+          const bx1 = Math.min(w, Math.ceil(rX - pad));
+          const by1 = Math.min(h, Math.ceil(bY - pad));
+          if (bx1 - bx0 >= 16 && by1 - by0 >= 12) {
+            return {
+              bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
+              detectedShape: 'rect_box',
+            };
+          }
         }
       }
     }
@@ -1895,13 +2062,17 @@ export function findEnclosingFrameFromRgba(
     const pick = (arr: number[], q: number) =>
       arr[Math.max(0, Math.min(arr.length - 1, Math.floor((arr.length - 1) * q)))];
 
+    const pad = innerInsetPx > 0 ? innerInsetPx : -3;
+    const bx0 = Math.max(0, Math.floor(pick(xs, 0.04) + pad));
+    const by0 = Math.max(0, Math.floor(pick(ys, 0.04) + pad));
+    const bx1 = Math.min(w, Math.ceil(pick(xs, 0.96) - pad));
+    const by1 = Math.min(h, Math.ceil(pick(ys, 0.96) - pad));
+    if (bx1 - bx0 < 16 || by1 - by0 < 12) {
+      return null;
+    }
+
     return {
-      bbox: {
-        x0: Math.max(0, Math.floor(pick(xs, 0.04) - 3)),
-        y0: Math.max(0, Math.floor(pick(ys, 0.04) - 3)),
-        x1: Math.min(w, Math.ceil(pick(xs, 0.96) + 3)),
-        y1: Math.min(h, Math.ceil(pick(ys, 0.96) + 3)),
-      },
+      bbox: { x0: bx0, y0: by0, x1: bx1, y1: by1 },
       detectedShape: spikePeaks >= 2 || highFreqOscillations >= 5 ? 'spiky' : 'speech',
     };
   };
@@ -1960,6 +2131,132 @@ export function expandBboxToEnclosingFrame(
     },
     detectedShape: localRes.detectedShape,
   };
+}
+
+/**
+ * Expands a text bbox to the INNER area of its enclosing bubble/panel (minus insetPx from the wall)
+ * so OCR captures every line inside the frame without dragging black outer borders into Tesseract.
+ * Used identically by full-page Pass 2, Training mode, and the voiced-line edit/add OCR buttons.
+ */
+export function expandBboxToInnerFrame(
+  source: OcrCanvasSource,
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  insetPx = 4
+): ExpandedFrameResult {
+  const { width: srcW, height: srcH } = getSourceDims(source);
+  const origW = Math.max(12, bbox.x1 - bbox.x0);
+  const origH = Math.max(12, bbox.y1 - bbox.y0);
+  const padX = Math.min(Math.round(srcW * 0.42), Math.max(90, Math.round(origW * 0.95)));
+  const padY = Math.min(280, Math.max(90, Math.round(origH * 1.45)));
+
+  const cropX0 = Math.max(0, Math.floor(bbox.x0 - padX));
+  const cropY0 = Math.max(0, Math.floor(bbox.y0 - padY));
+  const cropX1 = Math.min(srcW, Math.ceil(bbox.x1 + padX));
+  const cropY1 = Math.min(srcH, Math.ceil(bbox.y1 + padY));
+  const cw = cropX1 - cropX0;
+  const ch = cropY1 - cropY0;
+  if (cw < 20 || ch < 20 || typeof document === 'undefined') {
+    return { bbox: { ...bbox }, detectedShape: null };
+  }
+
+  const work = document.createElement('canvas');
+  work.width = cw;
+  work.height = ch;
+  const ctx = work.getContext('2d');
+  if (!ctx) return { bbox: { ...bbox }, detectedShape: null };
+  drawSourceRegion(source, cropX0, cropY0, cw, ch, ctx, 0, 0, cw, ch);
+  const data = ctx.getImageData(0, 0, cw, ch).data;
+
+  const safeInset = Math.max(2, Math.min(12, Math.round(insetPx)));
+  const localRes = findEnclosingFrameFromRgba(
+    data,
+    cw,
+    ch,
+    {
+      x0: bbox.x0 - cropX0,
+      y0: bbox.y0 - cropY0,
+      x1: bbox.x1 - cropX0,
+      y1: bbox.y1 - cropY0,
+    },
+    safeInset
+  );
+  if (!localRes.detectedShape) {
+    return { bbox: { ...bbox }, detectedShape: null };
+  }
+
+  const nx0 = Math.max(0, cropX0 + localRes.bbox.x0);
+  const ny0 = Math.max(0, cropY0 + localRes.bbox.y0);
+  const nx1 = Math.min(srcW, cropX0 + localRes.bbox.x1);
+  const ny1 = Math.min(srcH, cropY0 + localRes.bbox.y1);
+  const nw = nx1 - nx0;
+  const nh = ny1 - ny0;
+
+  // Runaway & collapse guards: never swallow neighboring bubbles or collapse a valid manual box
+  if (
+    nw < Math.max(24, origW * 0.6) ||
+    nh < Math.max(20, origH * 0.6) ||
+    nw > Math.min(srcW * 0.85, origW * 2.6) ||
+    nh > Math.min(srcH * 0.85, origH * 2.6)
+  ) {
+    return { bbox: { ...bbox }, detectedShape: localRes.detectedShape };
+  }
+  return {
+    bbox: { x0: nx0, y0: ny0, x1: nx1, y1: ny1 },
+    detectedShape: localRes.detectedShape,
+  };
+}
+
+function expandRoiToInnerFrame(
+  normalCanvas: HTMLCanvasElement,
+  roi: TextRoiCandidate,
+  insetPx = 4
+): TextRoiCandidate {
+  const ctx = normalCanvas.getContext('2d');
+  if (!ctx) return roi;
+  const cw = normalCanvas.width;
+  const ch = normalCanvas.height;
+  const origW = Math.max(12, roi.x1 - roi.x0);
+  const origH = Math.max(12, roi.y1 - roi.y0);
+  const padX = Math.min(Math.round(cw * 0.35), Math.max(60, Math.round(origW * 0.85)));
+  const padY = Math.min(220, Math.max(60, Math.round(origH * 1.15)));
+  const sx0 = Math.max(0, Math.floor(roi.x0 - padX));
+  const sy0 = Math.max(0, Math.floor(roi.y0 - padY));
+  const sx1 = Math.min(cw, Math.ceil(roi.x1 + padX));
+  const sy1 = Math.min(ch, Math.ceil(roi.y1 + padY));
+  const sw = sx1 - sx0;
+  const sh = sy1 - sy0;
+  if (sw < 24 || sh < 24) return roi;
+
+  const data = ctx.getImageData(sx0, sy0, sw, sh).data;
+  const safeInset = Math.max(2, Math.min(12, Math.round(insetPx)));
+  const res = findEnclosingFrameFromRgba(
+    data,
+    sw,
+    sh,
+    {
+      x0: roi.x0 - sx0,
+      y0: roi.y0 - sy0,
+      x1: roi.x1 - sx0,
+      y1: roi.y1 - sy0,
+    },
+    safeInset
+  );
+  if (!res.detectedShape) return roi;
+
+  // Union with original ROI so already-found text edges are never clipped, while capping runaway growth
+  const ex0 = Math.max(0, Math.min(roi.x0, sx0 + res.bbox.x0));
+  const ey0 = Math.max(0, Math.min(roi.y0, sy0 + res.bbox.y0));
+  const ex1 = Math.min(cw, Math.max(roi.x1, sx0 + res.bbox.x1));
+  const ey1 = Math.min(ch, Math.max(roi.y1, sy0 + res.bbox.y1));
+  const ew = ex1 - ex0;
+  const eh = ey1 - ey0;
+  if (
+    ew > Math.min(cw * 0.85, origW * 2.6) ||
+    eh > Math.min(ch * 0.85, origH * 2.6)
+  ) {
+    return roi;
+  }
+  return { ...roi, x0: ex0, y0: ey0, x1: ex1, y1: ey1 };
 }
 
 /**
@@ -2407,7 +2704,8 @@ function prepareCleanBubbleCrop(
       frameKind = 'spiky';
     } else if (radialRing === 'rect_box') {
       frameKind = 'rect_box';
-    } else if (radialRing === 'speech' && frameKind === 'floating_caption') {
+    } else if (radialRing === 'speech') {
+      // Override crude component-edge 'rect_box' guess (radial black starbursts touch all 4 crop edges)
       frameKind = 'speech';
     }
   }
@@ -2814,6 +3112,130 @@ function enhanceFadedGrayCrop(
  * with dark charcoal text and white outer glow) using row-wise background estimation so
  * vertical gradients and halos turn pure white while lettering stays crisp black.
  */
+/**
+ * Checks whether a crop actually contains dark ink strokes relative to its background
+ * so empty bubbles do not trigger unnecessary fallback OCR passes.
+ */
+function hasDarkInkPixels(
+  canvas: HTMLCanvasElement,
+  roi: { x0: number; y0: number; x1: number; y1: number }
+): boolean {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  const x0 = Math.max(0, Math.floor(roi.x0));
+  const y0 = Math.max(0, Math.floor(roi.y0));
+  const x1 = Math.min(canvas.width, Math.ceil(roi.x1));
+  const y1 = Math.min(canvas.height, Math.ceil(roi.y1));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 6 || h < 6) return false;
+  const d = ctx.getImageData(x0, y0, w, h).data;
+  const step = Math.max(1, Math.floor((w * h) / 3500));
+  const lums: number[] = [];
+  for (let i = 0; i < d.length; i += 4 * step) {
+    lums.push(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
+  }
+  if (lums.length === 0) return false;
+  lums.sort((a, b) => a - b);
+  const bg = lums[Math.floor(lums.length * 0.78)];
+  const p5 = lums[Math.floor(lums.length * 0.05)];
+  const darkThresh = Math.min(165, bg - 34);
+  let darkCount = 0;
+  for (const l of lums) {
+    if (l <= darkThresh) darkCount++;
+  }
+  return (bg - p5 >= 32) && darkCount / lums.length >= 0.012;
+}
+
+/**
+ * Shared soft-contrast grayscale fallback crop (NO hard luminance threshold cutoff, +6px padding).
+ * Rescues thin, gray, or semi-transparent lettering identically in full-page Pass 2 and single-crop OCR.
+ */
+function makeSoftGrayContrastCrop(
+  sourceCanvas: HTMLCanvasElement,
+  roi: { x0: number; y0: number; x1: number; y1: number },
+  extraPadPx = 6
+): {
+  canvas: HTMLCanvasElement;
+  cropX0: number;
+  cropY0: number;
+  cropScale: number;
+} {
+  const pad = Math.max(0, Math.round(extraPadPx));
+  const x0 = Math.max(0, Math.floor(roi.x0 - pad));
+  const y0 = Math.max(0, Math.floor(roi.y0 - pad));
+  const x1 = Math.min(sourceCanvas.width, Math.ceil(roi.x1 + pad));
+  const y1 = Math.min(sourceCanvas.height, Math.ceil(roi.y1 + pad));
+  const w = Math.max(12, x1 - x0);
+  const h = Math.max(12, y1 - y0);
+
+  const outPad = 24;
+  const targetScale = h < 50 ? 3.2 : h < 100 ? 2.2 : h < 220 ? 1.65 : 1.15;
+  const cropScale = Math.min(targetScale, (1600 - outPad * 2) / Math.max(w, h));
+  const outW = Math.max(24, Math.round(w * cropScale));
+  const outH = Math.max(20, Math.round(h * cropScale));
+
+  const out = document.createElement('canvas');
+  out.width = outW + outPad * 2;
+  out.height = outH + outPad * 2;
+  const oCtx = out.getContext('2d');
+  if (!oCtx) return { canvas: out, cropX0: x0, cropY0: y0, cropScale: 1 };
+
+  oCtx.fillStyle = '#FFFFFF';
+  oCtx.fillRect(0, 0, out.width, out.height);
+  oCtx.imageSmoothingEnabled = true;
+  oCtx.drawImage(sourceCanvas, x0, y0, w, h, outPad, outPad, outW, outH);
+
+  const img = oCtx.getImageData(outPad, outPad, outW, outH);
+  const d = img.data;
+  const hist = new Uint32Array(256);
+  const totalPx = outW * outH;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = Math.max(0, Math.min(255, Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114)));
+    hist[lum]++;
+  }
+  let acc = 0;
+  let pLo = 0;
+  let pHi = 255;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= totalPx * 0.02) {
+      pLo = v;
+      break;
+    }
+  }
+  acc = 0;
+  for (let v = 255; v >= 0; v--) {
+    acc += hist[v];
+    if (acc >= totalPx * 0.08) {
+      pHi = v;
+      break;
+    }
+  }
+  const invert = pHi < 115 && pHi - pLo >= 20;
+  const span = Math.max(28, pHi - pLo);
+  for (let i = 0; i < d.length; i += 4) {
+    const raw = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+    let norm = ((raw - pLo) / span) * 255;
+    norm = Math.max(0, Math.min(255, norm));
+    if (invert) norm = 255 - norm;
+    // Gentle soft-contrast curve preserving anti-aliased and thin gray strokes (no binary cutoff)
+    const val = Math.max(0, Math.min(255, Math.round(Math.pow(norm / 255, 1.12) * 255)));
+    d[i] = val;
+    d[i + 1] = val;
+    d[i + 2] = val;
+    d[i + 3] = 255;
+  }
+  oCtx.putImageData(img, outPad, outPad);
+
+  return {
+    canvas: out,
+    cropX0: x0 - outPad / cropScale,
+    cropY0: y0 - outPad / cropScale,
+    cropScale,
+  };
+}
+
 function enhanceNeutralPanelCrop(
   normalCanvas: HTMLCanvasElement,
   roi: TextRoiCandidate
@@ -3249,6 +3671,8 @@ export async function runComicOcr(params: {
   mode: PipelineMode;
   regionY?: { y0: number; y1: number };
   userWords?: Set<string>;
+  /** Пользовательские шаблоны рамок (для строгих правил forceSingleBlock / verticalMergeBoost / paddingExpandPx) */
+  frameTemplates?: FrameTemplate[];
   signal?: AbortSignal;
   onProgress?: (status: string, progress: number) => void;
   onChunkResult?: (
@@ -3265,10 +3689,12 @@ export async function runComicOcr(params: {
     mode,
     regionY,
     userWords,
+    frameTemplates,
     signal,
     onProgress,
     onChunkResult,
   } = params;
+  const behaviorTemplates = (frameTemplates ?? []).filter(hasTemplateBehaviorRules);
   const { width: srcW, height: srcH } = getSourceDims(source);
   const start = performance.now();
   const warnings: string[] = [];
@@ -3557,14 +3983,23 @@ export async function runComicOcr(params: {
                   bareSingle.length >= 2 &&
                   (SHORT_RUSSIAN_INTERJECTIONS.has(bareSingle) ||
                     checkWordInDictionary(bareSingle));
-                if (groupCyrCount <= 4 && !hasPunct) {
-                  if ((!inDict && groupAvgConf < 82) || groupAvgConf < 68) {
-                    continue;
-                  }
-                  if (
+                if (groupCyrCount <= 4) {
+                  if (!hasPunct) {
+                    if ((!inDict && groupAvgConf < 90) || groupAvgConf < 72) {
+                      continue;
+                    }
+                    if (
+                      groupCyrCount <= 3 &&
+                      !hasCleanPaperBackgroundForUnframedShortText(normalCanvas, gx0, gy0, gx1, gy1)
+                    ) {
+                      continue;
+                    }
+                  } else if (
                     groupCyrCount <= 3 &&
-                    !hasCleanPaperBackgroundForUnframedShortText(normalCanvas, gx0, gy0, gx1, gy1)
+                    (groupAvgConf < 76 ||
+                      !hasCleanPaperBackgroundForUnframedShortText(normalCanvas, gx0, gy0, gx1, gy1))
                   ) {
+                    // Reject short unframed hallucinations on clothes/glowing backgrounds even with "..." (e.g. "эй..." on shirt)
                     continue;
                   }
                 }
@@ -3766,13 +4201,15 @@ export async function runComicOcr(params: {
                 return { roi, ring, isNeutralPanel, isColorPanel };
               })
               .filter(({ roi, ring, isNeutralPanel, isColorPanel }) => {
-                if (!isNeutralPanel && !isColorPanel && isLikelyIllustrationRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                // Confirmed enclosing bubble/box rings (white speech/spiky/rect, neutral gray panel, color panel)
+                // must NOT be rejected by artwork-noise checks triggered by colorful/dark backgrounds inside ROI padding.
+                if (!ring && !isNeutralPanel && !isColorPanel && isLikelyIllustrationRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
-                if (!isColorPanel && isArtworkNoiseRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                if (!ring && !isNeutralPanel && !isColorPanel && isArtworkNoiseRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
-                if (!isNeutralPanel && !isColorPanel && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                if (!ring && !isNeutralPanel && !isColorPanel && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
                   return false;
                 }
                 const roiDocBox = {
@@ -3800,26 +4237,44 @@ export async function runComicOcr(params: {
                 const isMultiLineCandidate =
                   ring !== null || isNeutralPanel || isTallGrayBlock || roi.y1 - roi.y0 >= 96;
                 if (isMultiLineCandidate) {
+                  // Если это замкнутое окно строго совпало с пользовательским правилом (Единый блок / усиленная склейка),
+                  // объединяем строки ТОЛЬКО внутри этого же контура (не затрагивая соседние облачка).
+                  const strictTpl =
+                    ring && behaviorTemplates.length > 0
+                      ? matchBehaviorTemplateForCanvasRoi(normalCanvas, roi, behaviorTemplates, ring)
+                      : null;
+                  if (strictTpl && (strictTpl.forceSingleBlock || (strictTpl.verticalMergeBoost ?? 1) > 1)) {
+                    const unifiedId = `roi-wrap-${rIdx}-${Math.round(roi.y0)}-${Math.round(roi.x0)}`;
+                    for (const pb of matchingLines) {
+                      pb.roiGroupId = unifiedId;
+                      if (strictTpl.role === 'neutral') {
+                        pb.isNarrationBox = true;
+                      }
+                    }
+                    if (strictTpl.paddingExpandPx && strictTpl.paddingExpandPx > 0) {
+                      return true;
+                    }
+                  }
                   const { coverageFrac, hasInternalGap } = computeMergedVerticalCoverage(
                     roiDocBox,
                     matchingLines
                   );
-                  if (hasInternalGap || coverageFrac < (ring ? 0.62 : 0.48)) {
+                  if (hasInternalGap || coverageFrac < (ring ? 0.72 : 0.48)) {
                     return true;
                   }
                   // Also ensure already-covered enclosed rect_box / speech / spiky bubbles get unified groupId & true ring type
                   if (ring) {
                     const unifiedId = `roi-wrap-${rIdx}-${Math.round(roi.y0)}-${Math.round(roi.x0)}`;
-                    const isNonBubble = ring === 'rect_box';
                     for (const pb of matchingLines) {
                       if (!pb.roiGroupId) pb.roiGroupId = unifiedId;
                       if (ring === 'rect_box') {
                         pb.frameKind = 'rect_box';
                         pb.isNarrationBox = true;
                         pb.isHeaderCandidate = true;
-                      } else if (pb.frameKind === 'floating_caption' && !isNonBubble) {
+                      } else if (ring === 'speech' || ring === 'spiky') {
                         pb.frameKind = ring;
                         pb.isNarrationBox = false;
+                        pb.isHeaderCandidate = false;
                       }
                     }
                   }
@@ -3835,9 +4290,38 @@ export async function runComicOcr(params: {
               });
 
             if (uncoveredRois.length > 0) {
-              for (let k = 0; k < Math.min(uncoveredRois.length, 20); k++) {
+              for (let k = 0; k < Math.min(uncoveredRois.length, 32); k++) {
+                if (k > 0) {
+                  await yieldToUi(12);
+                }
                 throwIfAborted();
-                const { roi, ring: roiRing, isNeutralPanel, isColorPanel } = uncoveredRois[k];
+                const { roi: rawRoi, ring: roiRing, isNeutralPanel, isColorPanel } = uncoveredRois[k];
+
+                // Для подтверждённой замкнутой рамки расширяем ROI до её внутренней границы (-4 px от стенки),
+                // чтобы захватить все строки реплики без зацепления чёрной обводки.
+                const innerRoi =
+                  roiRing !== null || isNeutralPanel
+                    ? expandRoiToInnerFrame(normalCanvas, rawRoi, 4)
+                    : rawRoi;
+
+                // Безопасное расширение ROI только при строгом совпадении с пользовательским шаблоном (0–16 px)
+                const matchedBehaviorTpl =
+                  roiRing && behaviorTemplates.length > 0
+                    ? matchBehaviorTemplateForCanvasRoi(normalCanvas, innerRoi, behaviorTemplates, roiRing)
+                    : null;
+                const extraPad = matchedBehaviorTpl?.paddingExpandPx
+                  ? Math.max(0, Math.min(16, Math.round(matchedBehaviorTpl.paddingExpandPx)))
+                  : 0;
+                const roi =
+                  extraPad > 0
+                    ? {
+                        ...innerRoi,
+                        x0: Math.max(0, innerRoi.x0 - extraPad),
+                        y0: Math.max(0, innerRoi.y0 - extraPad),
+                        x1: Math.min(normalCanvas.width, innerRoi.x1 + extraPad),
+                        y1: Math.min(normalCanvas.height, innerRoi.y1 + extraPad),
+                      }
+                    : innerRoi;
 
                 const isGrayBlock =
                   !roiRing &&
@@ -3988,18 +4472,32 @@ export async function runComicOcr(params: {
                   const bare = joined.toLowerCase().replace(/[^а-яё]+/giu, '');
                   const inDict =
                     SHORT_RUSSIAN_INTERJECTIONS.has(bare) || checkWordInDictionary(bare);
-                  if (cyrCnt <= 4 && !/[!?…]/.test(joined)) {
-                    if ((!inDict && avgC < 84) || avgC < 72) {
-                      foundLines = [];
+                  if (cyrCnt <= 4) {
+                    if (!/[!?…]/.test(joined)) {
+                      if ((!inDict && avgC < 90) || avgC < 74) {
+                        foundLines = [];
+                      } else if (
+                        cyrCnt <= 3 &&
+                        !hasCleanPaperBackgroundForUnframedShortText(
+                          normalCanvas,
+                          roi.x0,
+                          roi.y0,
+                          roi.x1,
+                          roi.y1
+                        )
+                      ) {
+                        foundLines = [];
+                      }
                     } else if (
                       cyrCnt <= 3 &&
-                      !hasCleanPaperBackgroundForUnframedShortText(
-                        normalCanvas,
-                        roi.x0,
-                        roi.y0,
-                        roi.x1,
-                        roi.y1
-                      )
+                      (avgC < 76 ||
+                        !hasCleanPaperBackgroundForUnframedShortText(
+                          normalCanvas,
+                          roi.x0,
+                          roi.y0,
+                          roi.x1,
+                          roi.y1
+                        ))
                     ) {
                       foundLines = [];
                     }
@@ -4042,6 +4540,43 @@ export async function runComicOcr(params: {
                       }
                       break;
                     }
+                  }
+                }
+
+                // Soft-contrast grayscale fallback (+6 px, no hard luminance cutoff) strictly for confirmed
+                // enclosed frames when standard binarization returned empty or < 3 chars despite dark ink pixels.
+                const foundCyrCount = (
+                  foundLines
+                    .map((fl) => fl.text)
+                    .join(' ')
+                    .match(/[а-яёa-z]/giu) ?? []
+                ).length;
+                if (
+                  (roiRing !== null || isNeutralPanel) &&
+                  (foundLines.length === 0 || foundCyrCount < 3) &&
+                  hasDarkInkPixels(normalCanvas, roi)
+                ) {
+                  const softCrop = makeSoftGrayContrastCrop(normalCanvas, roi, 6);
+                  await setPsm(PSM.SINGLE_BLOCK);
+                  const softRes = await Promise.race([
+                    worker.recognize(softCrop.canvas, {}, { blocks: true }),
+                    timeoutPromise(16000),
+                  ]);
+                  const softLines = collectValidLines(
+                    softRes.data,
+                    softCrop.cropX0,
+                    softCrop.cropY0,
+                    softCrop.cropScale,
+                    36
+                  );
+                  const softCyrCount = (
+                    softLines
+                      .map((fl) => fl.text)
+                      .join(' ')
+                      .match(/[а-яёa-z]/giu) ?? []
+                  ).length;
+                  if (softLines.length > 0 && softCyrCount > foundCyrCount) {
+                    foundLines = softLines;
                   }
                 }
 
@@ -4124,6 +4659,9 @@ export async function runComicOcr(params: {
             // Pass 3a: Targeted dark narration / bold white-on-black title ROIs (e.g. "КОНЕЧНО...")
             const darkRoiBoxes: RawBox[] = [];
             for (let dk = 0; dk < Math.min(darkRois.length, 16); dk++) {
+              if (dk > 0) {
+                await yieldToUi(12);
+              }
               throwIfAborted();
               const dRoi = darkRois[dk];
               const dDocBox = {
@@ -4285,6 +4823,12 @@ export async function runComicOcr(params: {
               rIdx + 1,
               regions.length
             );
+          }
+
+          // Короткая уступка потоку между полосами, чтобы UI не зависал на слабых ПК
+          if (rIdx + 1 < regions.length) {
+            await yieldToUi(12);
+            throwIfAborted();
           }
         }
 
@@ -4480,6 +5024,7 @@ function cleanSingleCropText(
     .replace(/(?<![\p{L}\d])[фоo][\$§](?![\p{L}\d])/gu, 'фу')
     .replace(/([\p{Script=Cyrillic}])[\$§]+/gu, '$1')
     .replace(/[\$§]+([\p{Script=Cyrillic}])/gu, '$1');
+  s = fixNumericOrdinalConfusions(s);
 
   // If Tesseract read a bold Russian word like "АХ..." as Latin lookalike "AX...", recover Cyrillic
   s = s
@@ -4516,15 +5061,17 @@ function cleanSingleCropText(
     : rawTokens;
   s = filteredTokens.join(' ');
 
-  s = joinHyphenatedWraps(stripStraySlashesInsideWords(s))
-    .replace(/\s+([,.;:!?…])/g, '$1')
-    .replace(/([!?…])\s*[,;:'`´′″•·¨¸/\\]+$/u, '$1')
-    .replace(/^[,;:'`´′″•·¨¸/\\]+\s*/u, '')
-    .replace(/(?:^|\s)[`´′″•·¨¸/\\]+(?=\s|$)/gu, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  s = stripUnmatchedEdgeQuotes(
+    joinHyphenatedWraps(stripStraySlashesInsideWords(s))
+      .replace(/\s+([,.;:!?…])/g, '$1')
+      .replace(/([!?…])\s*[,;:'`´′″•·¨¸/\\]+$/u, '$1')
+      .replace(/^[,;:'`´′″•·¨¸/\\]+\s*/u, '')
+      .replace(/(?:^|\s)[`´′″•·¨¸/\\]+(?=\s|$)/gu, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  );
   s = verifyAndRepairTextWithDictionary(s, { fontStyle, userWords }).text;
-  s = collapseOcrRepetitionLoops(s).text;
+  s = collapseOcrRepetitionLoops(fixNumericOrdinalConfusions(s)).text;
   // Require at least one letter so pure border specks don't masquerade as text
   if (!/[а-яёА-ЯЁA-Za-z]/.test(s)) return '';
   return s;
@@ -5001,15 +5548,23 @@ export async function runOcrOnSingleCropWithMeta(
     y1: borderPad + dh,
     isDarkBox: false,
   };
-  const neutralPanelCrop = isNeutralFramedPanelBox(
-    baseCanvas,
-    panelRoi.x0,
-    panelRoi.y0,
-    panelRoi.x1,
-    panelRoi.y1
-  )
-    ? enhanceNeutralPanelCrop(baseCanvas, panelRoi).canvas
-    : null;
+  const neutralPanelCrop =
+    isNeutralFramedPanelBox(
+      baseCanvas,
+      panelRoi.x0,
+      panelRoi.y0,
+      panelRoi.x1,
+      panelRoi.y1
+    ) ||
+    isGrayGradientTextCrop(
+      baseCanvas,
+      panelRoi.x0,
+      panelRoi.y0,
+      panelRoi.x1,
+      panelRoi.y1
+    )
+      ? enhanceNeutralPanelCrop(baseCanvas, panelRoi).canvas
+      : null;
 
   // Sample luminance (upper-median background) to detect dark boxes accurately
   const imgData = baseCtx.getImageData(borderPad, borderPad, dw, dh);
@@ -5228,6 +5783,17 @@ export async function runOcrOnSingleCropWithMeta(
           return { text: bestText, fontStyle };
         }
         if (isSingleLineCrop && thinWithDotsDeslanted && (await tryPass(thinWithDotsDeslanted, PSM.SINGLE_LINE))) {
+          return { text: bestText, fontStyle };
+        }
+      }
+
+      // 4b. Soft-contrast grayscale fallback (+6 px, no hard luminance cutoff) — identical to full-page Pass 2
+      if (
+        (!bestText || bestText.replace(/[^а-яёa-z]/giu, '').length < 3) &&
+        hasDarkInkPixels(baseCanvas, panelRoi)
+      ) {
+        const softCrop = makeSoftGrayContrastCrop(baseCanvas, panelRoi, 6);
+        if (await tryPass(softCrop.canvas, PSM.SINGLE_BLOCK)) {
           return { text: bestText, fontStyle };
         }
       }

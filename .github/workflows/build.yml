@@ -46,47 +46,63 @@ jobs:
       - name: Build Windows NSIS installer (.exe)
         run: npm run build:desktop
 
+      - name: Read app version from package.json
+        id: pkg
+        shell: pwsh
+        run: |
+          $version = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+          if (-not $version) {
+            throw "Version not found in package.json"
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Building Manga-Озвучка v$version"
+
       - name: Pack installer into ready ZIP archive
         shell: pwsh
         run: |
+          $version = "${{ steps.pkg.outputs.version }}"
           $exeFiles = Get-ChildItem -Path "release/*.exe"
           if (-not $exeFiles) {
             throw "No .exe installer found in release/"
           }
-          Compress-Archive -Path $exeFiles.FullName -DestinationPath "release/Manga-Ozvuchka-Windows-x64.zip" -CompressionLevel Fastest -Force
+          $zipPath = "release/Manga-Ozvuchka-v$version-Windows-x64.zip"
+          Compress-Archive -Path $exeFiles.FullName -DestinationPath $zipPath -CompressionLevel Fastest -Force
           Get-ChildItem -Path "release/"
 
       - name: Publish installer and ZIP to GitHub Releases
         id: gh_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest-windows' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Manga-Озвучка (Windows x64)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.pkg.outputs.version) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Manga-Озвучка v{0} (Windows x64)', steps.pkg.outputs.version) }}
           body: |
-            Автоматическая сборка **Manga-Озвучка** для Windows x64.
+            Автоматическая сборка **Manga-Озвучка v${{ steps.pkg.outputs.version }}** для Windows x64.
             Включает:
-            - установщик `.exe` и готовый архив `.zip`;
+            - установщик `Manga-Ozvuchka-Setup-v${{ steps.pkg.outputs.version }}.exe` и готовый архив `Manga-Ozvuchka-v${{ steps.pkg.outputs.version }}-Windows-x64.zip`;
             - офлайн-озвучку **Silero v5 RU** и русский OCR (**Tesseract rus**);
             - встроенный словарь манги, справочник окон и ваши сохранённые правки.
+            - подробный список изменений и отката см. в `CHANGELOG.md`.
           files: |
             release/*.exe
             release/*.zip
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
-          make_latest: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
+          prerelease: false
+          make_latest: 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Add direct download links to Actions Summary
         shell: pwsh
         run: |
-          $tag = "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest-windows' }}"
+          $version = "${{ steps.pkg.outputs.version }}"
+          $tag = "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.pkg.outputs.version) }}"
           $repo = "${{ github.repository }}"
           $releaseUrl = "https://github.com/$repo/releases/tag/$tag"
-          $zipUrl = "https://github.com/$repo/releases/download/$tag/Manga-Ozvuchka-Windows-x64.zip"
+          $zipName = "Manga-Ozvuchka-v$version-Windows-x64.zip"
+          $zipUrl = "https://github.com/$repo/releases/download/$tag/$zipName"
           @"
-          ## Готовая сборка Manga-Озвучка (Windows x64)
+          ## Готовая сборка Manga-Озвучка v$version (Windows x64)
 
-          - [Скачать готовый ZIP-архив (Manga-Ozvuchka-Windows-x64.zip)]($zipUrl)
+          - [Скачать готовый ZIP-архив ($zipName)]($zipUrl)
           - [Открыть страницу релиза (.exe + .zip)]($releaseUrl)
 
           > Примечание: если бесплатная квота **GitHub Actions Artifacts (500 МБ)** заполнена, скачивайте файлы по ссылкам выше из **Releases** — там нет этого ограничения.
@@ -96,8 +112,8 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: Manga-Ozvuchka-Windows-x64
-          path: release/Manga-Ozvuchka-Windows-x64.zip
+          name: Manga-Ozvuchka-v${{ steps.pkg.outputs.version }}-Windows-x64
+          path: release/Manga-Ozvuchka-v${{ steps.pkg.outputs.version }}-Windows-x64.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 1

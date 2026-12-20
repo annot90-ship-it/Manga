@@ -82,7 +82,9 @@ async function createMainWindow() {
   require(path.join(app.getAppPath(), 'server.cjs'));
   await waitForServer(url);
 
+  const appVersion = app.getVersion();
   mainWindow = new BrowserWindow({
+    title: `Manga-Озвучка v${appVersion}`,
     width: 1440,
     height: 900,
     minWidth: 960,
@@ -109,7 +111,7 @@ app.whenReady().then(async () => {
     await createMainWindow();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    dialog.showErrorBox('MangaReader Studio', message);
+    dialog.showErrorBox(`Manga-Озвучка v${app.getVersion()}`, message);
     app.quit();
   }
 });

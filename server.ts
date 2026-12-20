@@ -407,6 +407,7 @@ async function startServer() {
         textRules: [],
         missedBubbles: [],
         frameTemplates: [],
+        ignoredRegions: [],
         pageSnapshots: {},
       });
     }
@@ -425,6 +426,7 @@ async function startServer() {
         textRules: Array.isArray(body.textRules) ? body.textRules.slice(0, 2000) : [],
         missedBubbles: Array.isArray(body.missedBubbles) ? body.missedBubbles.slice(0, 1000) : [],
         frameTemplates: Array.isArray(body.frameTemplates) ? body.frameTemplates.slice(0, 500) : [],
+        ignoredRegions: Array.isArray(body.ignoredRegions) ? body.ignoredRegions.slice(0, 1000) : [],
         pageSnapshots:
           body.pageSnapshots && typeof body.pageSnapshots === 'object'
             ? body.pageSnapshots

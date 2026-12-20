@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
+  ArrowUpToLine,
   AudioLines,
   BookmarkPlus,
   Camera,
@@ -9,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDot,
+  Combine,
   Crop,
   Download,
   Film,
@@ -65,6 +67,7 @@ import {
 } from '../utils/mediaExporter';
 import {
   expandBboxToEnclosingFrame,
+  expandBboxToInnerFrame,
   findQuietGutterY,
   runComicOcr,
   runOcrOnSingleCropWithMeta,
@@ -405,7 +408,14 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     loadCorrectionsDb()
   );
   const correctionsImportRef = useRef<HTMLInputElement | null>(null);
-  const [trainingToolMode, setTrainingToolMode] = useState<'none' | 'bubble' | 'template' | 'text'>('none');
+  const [trainingToolMode, setTrainingToolMode] = useState<
+    'none' | 'bubble' | 'template' | 'text' | 'merge'
+  >('none');
+  const [mergeSelectedIds, setMergeSelectedIds] = useState<number[]>([]);
+  const [mergeRememberRule, setMergeRememberRule] = useState(false);
+  const [editRememberRule, setEditRememberRule] = useState(false);
+  const editOrigBboxRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const scrollWakeRafRef = useRef<number | null>(null);
   const [trainingStatus, setTrainingStatus] = useState('');
   const [savingTrainingBusy, setSavingTrainingBusy] = useState(false);
   const [singleCropOcrBusy, setSingleCropOcrBusy] = useState(false);
@@ -1129,6 +1139,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               mode: settingsRef.current.pipelineMode,
               regionY: { y0, y1 },
               userWords: getUserLearnedWordSet(activeDbForOcr),
+              frameTemplates: activeDbForOcr.frameTemplates,
               signal,
               onProgress: (st, pct) => {
                 if (!background) {
@@ -2240,7 +2251,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setSingleCropOcrBusy(true);
     setTrainingStatus('Распознавание текста в выбранной рамке...');
     try {
-      const ocrBbox = expandBboxToEnclosingFrame(ts, bbox).bbox;
+      const ocrBbox = expandBboxToInnerFrame(ts, bbox, 4).bbox;
       const ocr = await runOcrOnSingleCropWithMeta(
         ts,
         ocrBbox,
@@ -2361,7 +2372,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setTrainingStatus('Распознавание образца текста (без добавления озвучки)...');
     try {
       const userWords = getUserLearnedWordSet();
-      const ocrBbox = expandBboxToEnclosingFrame(ts, bbox).bbox;
+      const ocrBbox = expandBboxToInnerFrame(ts, bbox, 4).bbox;
       const ocr = await runOcrOnSingleCropWithMeta(
         ts,
         ocrBbox,
@@ -2481,11 +2492,199 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     };
   }, [canvasDims.w, canvasDims.h, syncActivePageSnapshot]);
 
+  const captureAndSaveBehaviorTemplate = (
+    bbox: { x0: number; y0: number; x1: number; y1: number },
+    opts: {
+      role: FrameTemplateRole;
+      label: string;
+      verticalMergeBoost?: number;
+      paddingExpandPx?: number;
+    }
+  ): boolean => {
+    const tileSet = tileSetRef.current;
+    if (!tileSet) return false;
+    const expanded = expandBboxToEnclosingFrame(tileSet, bbox);
+    const box = expanded.bbox;
+    const sw = Math.max(12, Math.round(box.x1 - box.x0));
+    const sh = Math.max(12, Math.round(box.y1 - box.y0));
+
+    const sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = Math.min(96, sw);
+    sampleCanvas.height = Math.min(96, sh);
+    const sctx = sampleCanvas.getContext('2d');
+    if (!sctx) return false;
+    drawTileSetRegion(
+      tileSet,
+      box.x0,
+      box.y0,
+      sw,
+      sh,
+      sctx,
+      0,
+      0,
+      sampleCanvas.width,
+      sampleCanvas.height
+    );
+    const fp = extractFrameFingerprintFromCanvas(sampleCanvas);
+
+    let previewDataUrl: string | undefined;
+    try {
+      const thumb = document.createElement('canvas');
+      const maxThumbW = 120;
+      const maxThumbH = 90;
+      const tScale = Math.min(1, maxThumbW / sw, maxThumbH / sh);
+      thumb.width = Math.max(24, Math.round(sw * tScale));
+      thumb.height = Math.max(24, Math.round(sh * tScale));
+      const tctx = thumb.getContext('2d');
+      if (tctx) {
+        drawTileSetRegion(tileSet, box.x0, box.y0, sw, sh, tctx, 0, 0, thumb.width, thumb.height);
+        previewDataUrl = thumb.toDataURL('image/jpeg', 0.78);
+      }
+    } catch {
+      previewDataUrl = undefined;
+    }
+
+    const mappedShape: FrameShape =
+      expanded.detectedShape === 'rect_box'
+        ? 'rect'
+        : expanded.detectedShape === 'spiky'
+          ? 'spiky'
+          : suggestFrameShape(fp);
+
+    const nextDb = recordFrameTemplate({
+      label: opts.label,
+      role: opts.role,
+      shape: mappedShape,
+      previewDataUrl,
+      fingerprint: fp,
+      forceSingleBlock: true,
+      verticalMergeBoost: opts.verticalMergeBoost,
+      paddingExpandPx: opts.paddingExpandPx,
+    });
+    setCorrectionsDb(nextDb);
+    void persistCorrectionsToServer(nextDb);
+    return true;
+  };
+
+  const toggleMergeSelection = (blockId: number) => {
+    setMergeSelectedIds((prev) =>
+      prev.includes(blockId) ? prev.filter((id) => id !== blockId) : [...prev, blockId]
+    );
+  };
+
+  const handleCommitMergeBlocks = async () => {
+    const prev = ocrResultRef.current;
+    if (!prev || mergeSelectedIds.length < 2) return;
+    const selectedSet = new Set(mergeSelectedIds);
+    const chosen = prev.groupedBlocks.filter((b) => selectedSet.has(b.id));
+    if (chosen.length < 2) return;
+
+    const sorted = [...chosen].sort((a, b) => {
+      const ay = a.bbox?.y0 ?? a.id * 10;
+      const by = b.bbox?.y0 ?? b.id * 10;
+      if (Math.abs(ay - by) > 24) return ay - by;
+      return (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0);
+    });
+
+    const withBox = sorted.filter((b) => Boolean(b.bbox));
+    const mergedBbox =
+      withBox.length > 0
+        ? {
+            x0: Math.min(...withBox.map((b) => b.bbox!.x0)),
+            y0: Math.min(...withBox.map((b) => b.bbox!.y0)),
+            x1: Math.max(...withBox.map((b) => b.bbox!.x1)),
+            y1: Math.max(...withBox.map((b) => b.bbox!.y1)),
+          }
+        : undefined;
+
+    // Вычисляем безопасный коэффициент вертикальной склейки по реальному зазору между кусками
+    let computedBoost = 1.6;
+    if (withBox.length >= 2) {
+      let maxRatio = 1.6;
+      for (let i = 1; i < withBox.length; i++) {
+        const a = withBox[i - 1].bbox!;
+        const b = withBox[i].bbox!;
+        const gap = Math.max(0, b.y0 - a.y1);
+        const avgH = Math.max(16, (a.y1 - a.y0 + (b.y1 - b.y0)) / 2);
+        const ratio = Math.max(1.6, Math.min(2.2, (gap / avgH) * 1.15 + 1.0));
+        if (ratio > maxRatio) maxRatio = ratio;
+      }
+      computedBoost = Number(maxRatio.toFixed(2));
+    }
+
+    const combinedRawText = sorted
+      .map((b) => b.text.trim())
+      .filter(Boolean)
+      .join(' ');
+    const correctedCombined = applyCorrectionsToText(combinedRawText);
+    const mergedGender: SpeakerGender = sorted.some((b) => b.gender === 'female')
+      ? 'female'
+      : sorted.some((b) => b.gender === 'male')
+        ? 'male'
+        : 'neutral';
+
+    const insertIdx = Math.min(
+      ...prev.groupedBlocks
+        .map((b, i) => (selectedSet.has(b.id) ? i : Infinity))
+        .filter(Number.isFinite)
+    );
+
+    const remaining = prev.groupedBlocks.filter((b) => !selectedSet.has(b.id));
+    const mergedBlock: OcrGroupedBlock = {
+      ...sorted[0],
+      text: correctedCombined.text,
+      gender: mergedGender,
+      genderReason: `Объединено вручную (${sorted.length} фрагм.)`,
+      bbox: mergedBbox,
+    };
+    remaining.splice(Math.min(insertIdx, remaining.length), 0, mergedBlock);
+    const reindexed = remaining.map((b, i) => ({ ...b, id: i + 1 }));
+    const nextResult: OcrRunResult = { ...prev, groupedBlocks: reindexed };
+    persistOcrResultNow(nextResult);
+    syncActivePageSnapshot(reindexed);
+
+    let savedRuleNote = '';
+    if (mergeRememberRule && mergedBbox) {
+      const ok = captureAndSaveBehaviorTemplate(mergedBbox, {
+        role: mergedGender === 'neutral' ? 'neutral' : 'auto_character',
+        label: `Единое облако (${sorted.length} ч.)`,
+        verticalMergeBoost: computedBoost,
+        paddingExpandPx: 6,
+      });
+      if (ok) {
+        savedRuleNote = ` · правило сохранено (×${computedBoost.toFixed(1)}, +6px)`;
+      }
+    }
+
+    const newId = Math.min(insertIdx, reindexed.length - 1) + 1;
+    setMergeSelectedIds([]);
+    setMergeRememberRule(false);
+    setTrainingToolMode('none');
+    setSelectedBlockId(newId);
+    setTrainingStatus(`Объединено ${sorted.length} рамок в #${newId}${savedRuleNote}`);
+
+    try {
+      await warmUpAllVoices({ voiceProfiles: voiceProfilesRef.current });
+      await prefetchBlockWav({
+        block: reindexed[newId - 1],
+        lang: ocrLangRef.current,
+        voiceMode: voiceModeRef.current,
+        rate: settingsRef.current.speechRate,
+        voiceProfiles: voiceProfilesRef.current,
+        expressiveMode: settingsRef.current.expressiveMode,
+      });
+    } catch {
+      // Аудио пересчитается при запуске
+    }
+  };
+
   const openEditBlock = (block: OcrGroupedBlock) => {
     setEditingBlockId(block.id);
     setEditDraftText(block.text);
     setEditDraftGender(block.gender);
     setEditDraftPosition(String(block.id));
+    setEditRememberRule(false);
+    editOrigBboxRef.current = block.bbox ? { ...block.bbox } : null;
     setAddFormOpen(false);
     setFrameTemplateDraft(null);
     setTextTrainerDraft(null);
@@ -2539,8 +2738,38 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       });
     }
 
+    // Сохраняем строгое правило для похожих облаков только по явной галочке пользователя
+    if (editRememberRule && oldBlock.bbox) {
+      const orig = editOrigBboxRef.current;
+      const expandPx = orig
+        ? Math.max(
+            0,
+            Math.min(
+              16,
+              Math.round(
+                Math.max(
+                  orig.x0 - oldBlock.bbox.x0,
+                  orig.y0 - oldBlock.bbox.y0,
+                  oldBlock.bbox.x1 - orig.x1,
+                  oldBlock.bbox.y1 - orig.y1,
+                  0
+                )
+              )
+            )
+          )
+        : 6;
+      captureAndSaveBehaviorTemplate(oldBlock.bbox, {
+        role: editDraftGender === 'neutral' ? 'neutral' : 'auto_character',
+        label: editDraftGender === 'neutral' ? 'Рамка Рассказчика (правило)' : 'Облако М/Ж (правило)',
+        verticalMergeBoost: 1.6,
+        paddingExpandPx: expandPx > 0 ? expandPx : 4,
+      });
+    }
+
     const newId = targetIdx + 1;
     setEditingBlockId(null);
+    setEditRememberRule(false);
+    editOrigBboxRef.current = null;
     setSelectedBlockId(newId);
     setResynthesizingId(newId);
     setTrainingStatus(`Пересчёт аудио #${newId}...`);
@@ -3426,6 +3655,32 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
           <button
             type="button"
+            disabled={!activePage || (ocrResult?.groupedBlocks.length ?? 0) < 2}
+            onClick={() => {
+              setSnippingActive(false);
+              setCropRect(null);
+              setEditingBlockId(null);
+              setAddFormOpen(false);
+              setFrameTemplateDraft(null);
+              setTextTrainerDraft(null);
+              setMergeSelectedIds([]);
+              setMergeRememberRule(false);
+              setTrainingToolMode((m) => (m === 'merge' ? 'none' : 'merge'));
+            }}
+            className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-semibold transition-colors disabled:opacity-45 ${
+              trainingToolMode === 'merge'
+                ? 'border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7]'
+                : 'border-[#243044] bg-[#0B0F17] text-[#E2E8F0] hover:border-[#10B981]/60 hover:text-white'
+            }`}
+          >
+            <Combine className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {trainingToolMode === 'merge' ? 'Отменить объединение' : 'Объединить рамки'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             disabled={savingTrainingBusy}
             onClick={() => void handleSaveTrainingAll()}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#059669] disabled:opacity-50"
@@ -3447,6 +3702,48 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           {trainingToolMode === 'text' && (
             <div className="rounded-lg border border-[#A855F7]/40 bg-[#A855F7]/10 px-2 py-1.5 text-[10.5px] text-[#D8B4FE]">
               Обведите слово или фразу — добавит правило замены OCR БЕЗ создания озвучки.
+            </div>
+          )}
+          {trainingToolMode === 'merge' && (
+            <div className="space-y-2 rounded-lg border border-[#10B981]/50 bg-[#0B0F17] p-2 text-[10.5px]">
+              <div className="font-semibold text-[#6EE7B7]">
+                Отметьте 2 или более разорванных кусков (на странице или в списке): выбрано{' '}
+                {mergeSelectedIds.length}
+              </div>
+              <label className="flex cursor-pointer items-start gap-1.5 text-[10px] leading-snug text-[#CBD5E1]">
+                <input
+                  type="checkbox"
+                  checked={mergeRememberRule}
+                  onChange={(e) => setMergeRememberRule(e.target.checked)}
+                  className="mt-0.5 accent-[#10B981]"
+                />
+                <span>
+                  Запомнить как правило для похожих облаков (во всех мангах, строго внутри одного
+                  контура)
+                </span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={mergeSelectedIds.length < 2}
+                  onClick={() => void handleCommitMergeBlocks()}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-md bg-[#10B981] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#059669] disabled:opacity-40"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>Склеить ({mergeSelectedIds.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMergeSelectedIds([]);
+                    setMergeRememberRule(false);
+                    setTrainingToolMode('none');
+                  }}
+                  className="rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white"
+                >
+                  Отмена
+                </button>
+              </div>
             </div>
           )}
 
@@ -4169,6 +4466,18 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                       </label>
                     </div>
 
+                    <label className="flex cursor-pointer items-start gap-1.5 text-[10px] leading-snug text-[#94A3B8]">
+                      <input
+                        type="checkbox"
+                        checked={editRememberRule}
+                        onChange={(e) => setEditRememberRule(e.target.checked)}
+                        className="mt-0.5 accent-[#10B981]"
+                      />
+                      <span>
+                        Запомнить как правило для похожих облаков (во всех мангах)
+                      </span>
+                    </label>
+
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -4198,21 +4507,33 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     if (el) queueItemRefs.current.set(block.id, el);
                     else queueItemRefs.current.delete(block.id);
                   }}
-                  onClick={() => handleSpeakSingleBlock(block)}
+                  onClick={() => {
+                    if (isTrainingMode && trainingToolMode === 'merge') {
+                      toggleMergeSelection(block.id);
+                      return;
+                    }
+                    handleSpeakSingleBlock(block);
+                  }}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
+                      if (isTrainingMode && trainingToolMode === 'merge') {
+                        toggleMergeSelection(block.id);
+                        return;
+                      }
                       handleSpeakSingleBlock(block);
                     }
                   }}
                   className={`group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-2 text-xs transition-colors ${
-                    isSpeaking
-                      ? 'bg-[#2563EB] text-white shadow-sm'
-                      : isSelected
-                        ? 'border border-[#2563EB]/60 bg-[#1B263B] text-white'
-                        : 'border border-transparent bg-[#111722] text-[#E2E8F0] hover:bg-[#1B2436]'
+                    isTrainingMode && trainingToolMode === 'merge' && mergeSelectedIds.includes(block.id)
+                      ? 'border border-[#10B981] bg-[#10B981]/20 text-white'
+                      : isSpeaking
+                        ? 'bg-[#2563EB] text-white shadow-sm'
+                        : isSelected
+                          ? 'border border-[#2563EB]/60 bg-[#1B263B] text-white'
+                          : 'border border-transparent bg-[#111722] text-[#E2E8F0] hover:bg-[#1B2436]'
                   }`}
                 >
                   <span
@@ -4383,9 +4704,12 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           ref={viewportRef}
           onScroll={() => {
             // Only wake live loop when user explicitly started live reading — NEVER auto-run OCR on passive scroll
-            if (liveReadingRef.current) {
+            if (!liveReadingRef.current) return;
+            if (scrollWakeRafRef.current !== null) return;
+            scrollWakeRafRef.current = window.requestAnimationFrame(() => {
+              scrollWakeRafRef.current = null;
               liveWakeupRef.current?.();
-            }
+            });
           }}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
@@ -4567,25 +4891,32 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                         draggedFramePreview?.blockId === block.id
                           ? draggedFramePreview.bbox
                           : block.bbox;
+                      const isMergePicked =
+                        trainingToolMode === 'merge' && mergeSelectedIds.includes(block.id);
                       const isActive =
+                        isMergePicked ||
                         speakingBlockId === block.id ||
                         selectedBlockId === block.id ||
                         editingBlockId === block.id ||
                         draggedFramePreview?.blockId === block.id;
-                      const borderCol = isActive
-                        ? '#2563EB'
-                        : block.gender === 'female'
-                          ? 'rgba(236, 72, 153, 0.85)'
-                          : block.gender === 'neutral'
-                            ? 'rgba(245, 158, 11, 0.85)'
-                            : 'rgba(59, 130, 246, 0.85)';
-                      const badgeBg = isActive
-                        ? '#2563EB'
-                        : block.gender === 'female'
-                          ? '#DB2777'
-                          : block.gender === 'neutral'
-                            ? '#D97706'
-                            : '#2563EB';
+                      const borderCol = isMergePicked
+                        ? '#10B981'
+                        : isActive
+                          ? '#2563EB'
+                          : block.gender === 'female'
+                            ? 'rgba(236, 72, 153, 0.85)'
+                            : block.gender === 'neutral'
+                              ? 'rgba(245, 158, 11, 0.85)'
+                              : 'rgba(59, 130, 246, 0.85)';
+                      const badgeBg = isMergePicked
+                        ? '#059669'
+                        : isActive
+                          ? '#2563EB'
+                          : block.gender === 'female'
+                            ? '#DB2777'
+                            : block.gender === 'neutral'
+                              ? '#D97706'
+                              : '#2563EB';
                       const left = activeBox.x0 * displayScale;
                       const top = activeBox.y0 * displayScale;
                       const width = Math.max(18, (activeBox.x1 - activeBox.x0) * displayScale);
@@ -4595,6 +4926,12 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                         e: React.MouseEvent,
                         handle: 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
                       ) => {
+                        if (trainingToolMode === 'merge' && e.button === 0) {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          toggleMergeSelection(block.id);
+                          return;
+                        }
                         if (trainingToolMode !== 'none' || snippingActive || e.button !== 0) {
                           return;
                         }
@@ -4685,7 +5022,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 )}
 
               {/* Snipping Crop Overlay OR Training Tool Drawing Overlay */}
-              {(snippingActive || trainingToolMode !== 'none') && (
+              {(snippingActive ||
+                (trainingToolMode !== 'none' && trainingToolMode !== 'merge')) && (
                 <div
                   onMouseDown={(e) => {
                     e.stopPropagation();
@@ -4773,7 +5111,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
         {/* Live Subtitle Bar Overlay */}
         {settings.showSubtitles && liveReadingActive && activeSubtitleBlock && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 w-[min(90%,620px)] -translate-x-1/2 rounded-xl border border-[#243044] bg-[#0B0F17]/90 px-4 py-2.5 text-center shadow-2xl backdrop-blur-xs">
+          <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 w-[min(90%,620px)] -translate-x-1/2 rounded-xl border border-[#243044] bg-[#0B0F17]/95 px-4 py-2.5 text-center shadow-2xl">
             <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#60A5FA]">
               {activeSubtitleBlock.gender === 'female'
                 ? 'Женский голос'
@@ -4957,8 +5295,27 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </button>
         </div>
 
-        {/* Right Zoom + Fullscreen Controls */}
+        {/* Right Scroll-to-Top + Zoom + Fullscreen Controls */}
         <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => {
+              if (autoScrollActive) {
+                setAutoScrollActive(false);
+              }
+              const vp = viewportRef.current;
+              if (vp) {
+                vp.scrollTop = 0;
+              }
+            }}
+            title="Вернуться в самое начало манхвы"
+            aria-label="Вернуться в самое начало манхвы"
+            className="flex items-center gap-1 rounded-md border border-[#243044] bg-[#161E2E] px-2 py-1 text-[11px] font-semibold text-[#E2E8F0] transition-colors hover:border-[#3B82F6]/60 hover:bg-[#1E293B] hover:text-white"
+          >
+            <ArrowUpToLine className="h-3.5 w-3.5 text-[#60A5FA]" />
+            <span className="hidden sm:inline">Наверх</span>
+          </button>
+
           <div className="flex items-center gap-0.5 rounded-md border border-[#243044] bg-[#161E2E] px-1 py-0.5">
             <button
               type="button"
