@@ -195,7 +195,7 @@
 - В `ReaderWorkspace.tsx` под кнопкой «Сканировать страницу (ИИ)» находится группа из трёх radio-режимов: `bubbles`, `rectangles`, `combined`; выбран только один, по умолчанию `combined`.
 - Настройка `ocrSelectionMode` хранится в `AppSettings` и localStorage. При смене режима очищается OCR-кэш активной страницы и очередь чтения; следующий запуск выполняет новое сканирование.
 - `runComicOcr()` принимает `selectionMode`; `clusterAndSortBoxes()` фильтрует OCR-кандидаты: `speech`/`spiky` — облачка; все остальные (`rect_box`, `dark_box`, `title_banner`, `floating_caption`, undefined) — текст вне облачков.
-- Проверки: `npm run test:ocr` (переносы + три режима). Новый helper: `src/utils/ocrSelection.ts`; тест: `tests/ocr-selection.test.ts`.
+- Проверки: `npm run test:ocr` (переносы + три режима); Windows workflow `.github/workflows/build.yml` запускает эту команду до сборки установщика. Новый helper: `src/utils/ocrSelection.ts`; тест: `tests/ocr-selection.test.ts`.
 - Важно: режимы используют существующую классификацию рамок; отдельный визуальный SVG-контур вокруг букв/пиксельная маска не добавлены в этой версии. Не заявлять обратное.
 
 ## Актуальный статус передачи — OCR многострочных облачков (2026-12-20)
