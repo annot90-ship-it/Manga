@@ -4561,6 +4561,7 @@ export async function runComicOcr(params: {
                     : ringKind === 'rect_box'
                       ? 'rect_box'
                       : 'floating_caption';
+              if (!includeOcrFrame(frameKind, selectionMode)) continue;
               const isNarrationBox = frameKind !== 'speech' && frameKind !== 'spiky';
 
               for (const g of finalGroup) {
@@ -4912,6 +4913,9 @@ export async function runComicOcr(params: {
                     cy <= roiDocBox.y1 + 8
                   );
                 });
+                const candidateFrameKind =
+                  ring ?? matchingLines.find((line) => line.frameKind)?.frameKind;
+                if (!includeOcrFrame(candidateFrameKind, selectionMode)) return false;
                 if (matchingLines.length === 0) return true;
 
                 const isTallGrayBlock =
@@ -5367,7 +5371,7 @@ export async function runComicOcr(params: {
 
             // Pass 3a: Targeted dark narration / bold white-on-black title ROIs (e.g. "КОНЕЧНО...")
             const darkRoiBoxes: RawBox[] = [];
-            for (let dk = 0; dk < Math.min(darkRois.length, 16); dk++) {
+            for (let dk = 0; includeOcrFrame('dark_box', selectionMode) && dk < Math.min(darkRois.length, 16); dk++) {
               if (dk > 0) {
                 await yieldToUi(12);
               }
