@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
@@ -57,6 +57,58 @@ import {
   type CanvasTileSet,
 } from '../utils/canvasCompositor';
 import { bgmPlayer, type BgmTrack } from '../utils/bgmPlayer';
+function buildBubbleInkOutline(
+  tileSet: CanvasTileSet,
+  bbox: { x0: number; y0: number; x1: number; y1: number }
+): string | null {
+  const x0 = Math.max(0, Math.floor(bbox.x0) - 3);
+  const y0 = Math.max(0, Math.floor(bbox.y0) - 3);
+  const width = Math.min(tileSet.width - x0, Math.ceil(bbox.x1) - x0 + 3);
+  const height = Math.min(tileSet.totalHeight - y0, Math.ceil(bbox.y1) - y0 + 3);
+  if (width < 4 || height < 4 || width * height > 180000) return null;
+
+  const crop = document.createElement('canvas');
+  crop.width = width;
+  crop.height = height;
+  const ctx = crop.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  drawTileSetRegion(tileSet, x0, y0, width, height, ctx, 0, 0, width, height);
+
+  let pixels: Uint8ClampedArray;
+  try {
+    pixels = ctx.getImageData(0, 0, width, height).data;
+  } catch {
+    return null;
+  }
+  const ink = new Uint8Array(width * height);
+  let inkCount = 0;
+  for (let i = 0; i < ink.length; i++) {
+    const p = i * 4;
+    const lum = pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114;
+    if (lum < 150) {
+      ink[i] = 1;
+      inkCount++;
+    }
+  }
+  if (inkCount < 8 || inkCount > width * height * 0.58) return null;
+
+  const segments: string[] = [];
+  const hasInk = (x: number, y: number) =>
+    x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!hasInk(x, y)) continue;
+      const px = x0 + x;
+      const py = y0 + y;
+      if (!hasInk(x, y - 1)) segments.push(`M${px} ${py}h1`);
+      if (!hasInk(x + 1, y)) segments.push(`M${px + 1} ${py}v1`);
+      if (!hasInk(x, y + 1)) segments.push(`M${px + 1} ${py + 1}h-1`);
+      if (!hasInk(x - 1, y)) segments.push(`M${px} ${py + 1}v-1`);
+    }
+  }
+  return segments.length > 0 && segments.length < 220000 ? segments.join('') : null;
+}
+
 import {
   LiveSessionRecorder,
   convertRecordingToMp4,
@@ -3069,6 +3121,17 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     zoomMode === 'zoom'
       ? Math.round(baseDisplayWidth * (zoomPercent / 100))
       : Math.max(220, Math.round(canvasDims.w * fitScale));
+  const activeBubbleInkOutline = useMemo(() => {
+    const activeId = speakingBlockId ?? selectedBlockId;
+    const block = ocrResult?.groupedBlocks.find((item) => item.id === activeId);
+    if (
+      !block?.bbox ||
+      (block.frameKind !== 'speech' && block.frameKind !== 'spiky') ||
+      !tileSetRef.current
+    ) return null;
+    return buildBubbleInkOutline(tileSetRef.current, block.bbox);
+  }, [ocrResult, speakingBlockId, selectedBlockId, canvasDims.w, canvasDims.h]);
+
   const displayScale = displayWidth / Math.max(1, canvasDims.w);
   displayScaleRef.current = displayScale;
 
@@ -4837,7 +4900,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               {/* Reader Mode SVG Highlight Overlay (non-interactive) */}
               {!isTrainingMode &&
                 settings.highlightCurrentLine &&
-                liveReadingActive &&
+                (liveReadingActive || selectedBlockId !== null) &&
                 ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
@@ -4857,8 +4920,26 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                           : block.gender === 'neutral'
                             ? 'rgba(245, 158, 11, 0.72)'
                             : 'rgba(59, 130, 246, 0.72)';
+                      const isSpeechBubble =
+                        block.frameKind === 'speech' || block.frameKind === 'spiky';
+                      const inkOutline = isSpeechBubble && isActive ? activeBubbleInkOutline : null;
                       const bx = Math.max(0, block.bbox.x0 - 4);
                       const by = Math.max(0, block.bbox.y0 - 4);
+                      if (inkOutline) {
+                        return (
+                          <g key={block.id}>
+                            <path
+                              d={inkOutline}
+                              fill="none"
+                              stroke="#2563EB"
+                              strokeWidth={2.4}
+                              strokeLinejoin="round"
+                              strokeLinecap="round"
+                              opacity={0.98}
+                            />
+                          </g>
+                        );
+                      }
                       return (
                         <rect
                           key={block.id}
