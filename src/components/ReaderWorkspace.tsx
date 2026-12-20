@@ -59,7 +59,8 @@ import {
 import { bgmPlayer, type BgmTrack } from '../utils/bgmPlayer';
 function buildBubbleInkOutline(
   tileSet: CanvasTileSet,
-  bbox: { x0: number; y0: number; x1: number; y1: number }
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  textBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
 ): string | null {
   const x0 = Math.max(0, Math.floor(bbox.x0) - 3);
   const y0 = Math.max(0, Math.floor(bbox.y0) - 3);
@@ -79,9 +80,21 @@ function buildBubbleInkOutline(
   } catch {
     return null;
   }
+  const allowed = new Uint8Array(width * height);
+  const sourceBoxes = textBoxes.length > 0 ? textBoxes : [bbox];
+  for (const box of sourceBoxes) {
+    const left = Math.max(0, Math.floor(box.x0) - 3 - x0);
+    const top = Math.max(0, Math.floor(box.y0) - 3 - y0);
+    const right = Math.min(width, Math.ceil(box.x1) + 3 - x0);
+    const bottom = Math.min(height, Math.ceil(box.y1) + 3 - y0);
+    for (let y = top; y < bottom; y++) {
+      allowed.fill(1, y * width + left, y * width + right);
+    }
+  }
   const ink = new Uint8Array(width * height);
   let inkCount = 0;
   for (let i = 0; i < ink.length; i++) {
+    if (!allowed[i]) continue;
     const p = i * 4;
     const lum = pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114;
     if (lum < 150) {
@@ -3151,7 +3164,10 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       (block.frameKind !== 'speech' && block.frameKind !== 'spiky') ||
       !tileSetRef.current
     ) return null;
-    return buildBubbleInkOutline(tileSetRef.current, block.bbox);
+    const textBoxes = (ocrResult?.lines ?? [])
+      .filter((line) => line.bubbleGroup === activeId)
+      .map((line) => line.bbox);
+    return buildBubbleInkOutline(tileSetRef.current, block.bbox, textBoxes);
   }, [ocrResult, speakingBlockId, selectedBlockId, canvasDims.w, canvasDims.h]);
 
   const displayScale = displayWidth / Math.max(1, canvasDims.w);
