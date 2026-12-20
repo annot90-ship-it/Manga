@@ -369,8 +369,8 @@
 Пользователь выявил, что прежний режим прямоугольников исключал speech/spiky, а combined продолжал применять облегающую маску букв. В ответ добавлен отдельный резервный режим `all_rectangles`:
 - включает все frameKind без фильтрации;
 - отображает выбранный блок обычным прямоугольником, даже если OCR-классификация распознала рамку как speech/spiky;
-- пропускает Pass 1.5 flood-fill и принудительно запускает Pass 2 full-ROI OCR для каждой обнаруженной замкнутой области, чтобы восстановить пропущенные строки;
+- пропускает Pass 1.5 flood-fill и принудительно запускает Pass 2 full-ROI OCR для каждой обнаруженной замкнутой области; ROI расширяется на 28 px за внутреннюю границу окна, чтобы захватить выходящий за неё текст;
 - прежние три режима остаются без изменения.
 Файлы: src/types/manga.ts, src/utils/ocrSelection.ts, src/utils/ocrEngine.ts, src/components/ReaderWorkspace.tsx, tests/ocr-selection.test.ts, package.json, CHANGELOG.md, AI_HANDOFF_PROMPT.md.
-Последний кодовый commit: 7c0d4277285cb40bac0fc4b1e1e21fadb022d284. UI: 5a5ed55bfcdb4b95cea374c2ad61de5fd13522cd. Version: 65fbe5e5b7f041354797c4fb44a698bbe19004e1.
+Последние технические commits: 050921f8313b6de7264fa05da17dc1109ceebefb (ROI +28 px), 6b576a889b5175e2bdbf8f5ca30c19acadde581a (useMemo dependency), 7c0d4277285cb40bac0fc4b1e1e21fadb022d284 (Pass 1.5 skip + обязательный Pass 2). UI: 5a5ed55bfcdb4b95cea374c2ad61de5fd13522cd. Version: 65fbe5e5b7f041354797c4fb44a698bbe19004e1.
 Нужно подтвердить через Actions: type-check, OCR tests, Windows installer. Затем пользователь должен проверить новый режим на многорядных speech/spiky окнах и тексте, выходящем за границу рамки. Не считать OCR полноту доказанной без тестовой страницы.
