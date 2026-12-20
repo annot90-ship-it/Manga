@@ -19,6 +19,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   burnSubtitlesInVideo: false,
   highlightBubbleInVideo: false,
   readingMode: 'read_and_voice',
+  ocrSelectionMode: 'combined',
   autoReadLines: false,
   showSubtitles: false,
   highlightCurrentLine: false,
@@ -49,6 +50,12 @@ export function loadAppSettings(): AppSettings {
     const loaded: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
       ...parsed,
+      ocrSelectionMode:
+        parsed.ocrSelectionMode === 'bubbles' ||
+        parsed.ocrSelectionMode === 'rectangles' ||
+        parsed.ocrSelectionMode === 'combined'
+          ? parsed.ocrSelectionMode
+          : DEFAULT_APP_SETTINGS.ocrSelectionMode,
       burnSubtitlesInVideo: needsCleanVideoReset ? false : Boolean(parsed.burnSubtitlesInVideo),
       highlightBubbleInVideo: needsCleanVideoReset ? false : Boolean(parsed.highlightBubbleInVideo),
       showSubtitles: needsCleanVideoReset ? false : Boolean(parsed.showSubtitles),
