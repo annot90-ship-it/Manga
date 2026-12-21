@@ -165,8 +165,9 @@ async function playWavBufferWithTimbre(params: {
   profile: VoiceRoleProfile;
   isSilero: boolean;
   sessionId: number;
+  decodedBuffer?: AudioBuffer;
 }): Promise<boolean> {
-  const { wavBuffer, gender, rate, profile, isSilero, sessionId } = params;
+  const { wavBuffer, gender, rate, profile, isSilero, sessionId, decodedBuffer } = params;
   if (sessionId !== activeSpeechSession) return false;
 
   const ctx = getAudioContext();
@@ -174,7 +175,7 @@ async function playWavBufferWithTimbre(params: {
     await ctx.resume();
   }
 
-  const decoded = await ctx.decodeAudioData(wavBuffer);
+  const decoded = decodedBuffer ?? await ctx.decodeAudioData(wavBuffer.slice(0));
   if (sessionId !== activeSpeechSession) return false;
 
   const source = ctx.createBufferSource();
@@ -388,6 +389,18 @@ export function speakBlocks(params: {
           : blockGender;
 
   const wavCacheMap = new Map<number, Promise<ArrayBuffer>>();
+  const decodedAudioCache = new Map<number, Promise<AudioBuffer>>();
+
+  const decodeWavBuffer = (idx: number, wavBuffer: ArrayBuffer): Promise<AudioBuffer> => {
+    const cached = decodedAudioCache.get(idx);
+    if (cached) return cached;
+    const task = getAudioContext().decodeAudioData(wavBuffer.slice(0)).catch((error) => {
+      decodedAudioCache.delete(idx);
+      throw error;
+    });
+    decodedAudioCache.set(idx, task);
+    return task;
+  };
 
   const getBlockProfile = (gender: SpeakerGender): VoiceRoleProfile =>
     voiceProfiles[gender] || DEFAULT_VOICE_PROFILES[gender];
@@ -450,26 +463,26 @@ export function speakBlocks(params: {
       const wavBuffer = await synthEntry.promise;
       if (sessionId !== activeSpeechSession) return;
 
+      // Decode the next block while the current block is playing to avoid a silent gap
+      // when decodeAudioData is slow on low-memory/older computers.
+      if (idx + 1 < blocks.length) {
+        const nextEntry = synthesizeBlock(idx + 1, 'low');
+        if (nextEntry) {
+          void nextEntry.promise
+            .then((nextWavBuffer) => decodeWavBuffer(idx + 1, nextWavBuffer))
+            .catch(() => {});
+        }
+      }
+      const decodedBuffer = await decodeWavBuffer(idx, wavBuffer);
+      if (sessionId !== activeSpeechSession) return;
+
       onDownloadProgress?.(null);
       onSynthesizing?.(null);
-
-      // Prefetch the next block at low priority using the same loaded Silero model.
-      if (idx + 1 < blocks.length) {
-        const nextBlock = blocks[idx + 1];
-        const nextGender = resolveTargetGender(nextBlock.gender);
-        const nextProfile = getBlockProfile(nextGender);
-        const nextRoute = resolveNeuralRoute(
-          nextBlock.text,
-          nextGender,
-          lang,
-          nextProfile
-        );
-        if (nextRoute) void synthesizeBlock(idx + 1, 'low')?.promise.catch(() => {});
-      }
 
       onBlockStart?.(block.id);
       const completed = await playWavBufferWithTimbre({
         wavBuffer,
+        decodedBuffer,
         gender: targetGender,
         rate,
         profile,
@@ -479,6 +492,7 @@ export function speakBlocks(params: {
 
       if (sessionId !== activeSpeechSession || !completed) return;
       onBlockComplete?.(block.id);
+      decodedAudioCache.delete(idx);
       activePauseTimer = window.setTimeout(() => {
         void playIndex(idx + 1);
       }, profile.pauseMs);

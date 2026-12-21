@@ -5274,7 +5274,7 @@ export async function runComicOcr(params: {
                   roi.y1 - roi.y0 >= 110 &&
                   isFadedGrayTextBlock(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1);
                 const isMultiLineCandidate =
-                  ring !== null || isNeutralPanel || isTallGrayBlock || roi.y1 - roi.y0 >= 96;
+                  ring !== null || isNeutralPanel || isColorPanel || isTallGrayBlock || roi.y1 - roi.y0 >= 96;
                 if (isMultiLineCandidate) {
                   // Если это замкнутое окно строго совпало с пользовательским правилом (Единый блок / усиленная склейка),
                   // объединяем строки ТОЛЬКО внутри этого же контура (не затрагивая соседние облачка).
@@ -5307,7 +5307,7 @@ export async function runComicOcr(params: {
                     matchingLines
                   );
                   const hasHorizontalClip =
-                    ring !== null &&
+                    (ring !== null || isNeutralPanel || isColorPanel) &&
                     hasHorizontallyClippedLine(roiDocBox, matchingLines);
                   if (
                     hasInternalGap ||
@@ -5919,6 +5919,7 @@ export async function runComicOcr(params: {
                 if (
                   darkCov.coverageFrac >= 0.78 &&
                   !darkCov.hasInternalGap &&
+                  !hasHorizontallyClippedLine(dDocBox, existingInside) &&
                   (!tallMultiLine || existingInside.length >= 2)
                 ) {
                   continue;

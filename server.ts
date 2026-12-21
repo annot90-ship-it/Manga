@@ -394,22 +394,17 @@ async function startServer() {
   });
 
   // Persistent OCR training & corrections database (stored locally in public/ocr-corrections.json)
-  const correctionsFilePath = path.join(resolveStaticDir('tessdata'), '..', 'ocr-corrections.json');
+  const correctionsFilePath = path.join(MODEL_DATA_DIR, 'ocr-corrections.json');
+  const bundledCorrectionsFilePath = path.join(resolveStaticDir('tessdata'), '..', 'ocr-corrections.json');
   app.get('/api/corrections', async (_req: Request, res: Response) => {
     try {
-      const raw = await fsp.readFile(correctionsFilePath, 'utf-8');
+      let raw: string;
+      try { raw = await fsp.readFile(correctionsFilePath, 'utf-8'); }
+      catch { raw = await fsp.readFile(bundledCorrectionsFilePath, 'utf-8'); }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.send(raw);
     } catch {
-      res.json({
-        version: 2,
-        updatedAt: Date.now(),
-        textRules: [],
-        missedBubbles: [],
-        frameTemplates: [],
-        ignoredRegions: [],
-        pageSnapshots: {},
-      });
+      res.json({ version: 2, updatedAt: Date.now(), textRules: [], missedBubbles: [], frameTemplates: [], ignoredRegions: [], pageSnapshots: {} });
     }
   });
 
@@ -445,10 +440,13 @@ async function startServer() {
   });
 
   // Persistent custom Russian OCR dictionary (supports 40,000 - 200,000+ words in public/custom-dictionary.txt)
-  const customDictFilePath = path.join(resolveStaticDir('tessdata'), '..', 'custom-dictionary.txt');
+  const customDictFilePath = path.join(MODEL_DATA_DIR, 'custom-dictionary.txt');
+  const bundledCustomDictFilePath = path.join(resolveStaticDir('tessdata'), '..', 'custom-dictionary.txt');
   app.get('/api/dictionary', async (_req: Request, res: Response) => {
     try {
-      const raw = await fsp.readFile(customDictFilePath, 'utf-8');
+      let raw: string;
+      try { raw = await fsp.readFile(customDictFilePath, 'utf-8'); }
+      catch { raw = await fsp.readFile(bundledCustomDictFilePath, 'utf-8'); }
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.send(raw);
@@ -496,10 +494,13 @@ async function startServer() {
   );
 
   // Persistent dual Male/Female Russian voice rule catalogs (public/gender-rules.json)
-  const genderRulesFilePath = path.join(resolveStaticDir('tessdata'), '..', 'gender-rules.json');
+  const genderRulesFilePath = path.join(MODEL_DATA_DIR, 'gender-rules.json');
+  const bundledGenderRulesFilePath = path.join(resolveStaticDir('tessdata'), '..', 'gender-rules.json');
   app.get('/api/gender-rules', async (_req: Request, res: Response) => {
     try {
-      const raw = await fsp.readFile(genderRulesFilePath, 'utf-8');
+      let raw: string;
+      try { raw = await fsp.readFile(genderRulesFilePath, 'utf-8'); }
+      catch { raw = await fsp.readFile(bundledGenderRulesFilePath, 'utf-8'); }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.send(raw);

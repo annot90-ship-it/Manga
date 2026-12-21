@@ -1189,6 +1189,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                 if (!background) {
                   setScanStatus(st);
                   setScanProgress(pct);
+                } else if (liveReadingRef.current) {
+                  const normalizedProgress = pct > 1 ? pct / 100 : pct;
+                  setPlaybackStatus(
+                    `${st} · ${Math.round(Math.max(0, Math.min(1, normalizedProgress)) * 100)}%`
+                  );
                 }
               },
             });
@@ -1657,6 +1662,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setIsScanning(true);
     isScanningRef.current = true;
     setScanProgress(0.03);
+    if (background && liveReadingRef.current) {
+      setPlaybackStatus('Подготовка распознавания страницы...');
+    }
 
     try {
       setScanStatus('Сканирование страницы (OCR)...');
@@ -1693,9 +1701,13 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       await warmUpAllVoices({
         voiceProfiles: voiceProfilesRef.current,
         onProgress: (label, percent) => {
-          if (!ctrl.signal.aborted && !background) {
-            setScanStatus(label);
-            setScanProgress(0.5 + (percent / 100) * 0.1);
+          if (!ctrl.signal.aborted) {
+            if (!background) {
+              setScanStatus(label);
+              setScanProgress(0.5 + (percent / 100) * 0.1);
+            } else if (liveReadingRef.current) {
+              setPlaybackStatus(`${label} · ${percent}%`);
+            }
           }
         },
       });
@@ -1707,6 +1719,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         if (!background) {
           setScanStatus(`Озвучка в кэш: ${i + 1} / ${blocks.length}`);
           setScanProgress(0.6 + ((i + 1) / blocks.length) * 0.4);
+        } else if (liveReadingRef.current) {
+          setPlaybackStatus(`Подготовка озвучки: ${i + 1} / ${blocks.length}`);
         }
         await prefetchBlockWav({
           block: b,
@@ -1723,6 +1737,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       if (activePageRef.current?.id !== page.id || ctrl.signal.aborted) return;
       setScanProgress(1);
       setScanStatus(`Готово: ${blocks.length} реплик готово без задержек`);
+      if (background && liveReadingRef.current) {
+        setPlaybackStatus(`Распознавание и подготовка завершены: ${blocks.length} реплик`);
+      }
       if (liveReadingRef.current) {
         liveWakeupRef.current?.();
       }
@@ -2177,6 +2194,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
         fingerprint: fp,
       });
       setCorrectionsDb(nextDb);
+      void persistCorrectionsToServer(nextDb);
       setTrainingStatus(
         `Удалено #${blockId} — область запомнена (не будет проверяться при скане)`
       );
@@ -3309,6 +3327,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     onClick={() => {
                       const nextDb = removeIgnoredRegion(ig.id);
                       setCorrectionsDb(nextDb);
+                      void persistCorrectionsToServer(nextDb);
                       setTrainingStatus('Зона убрана из игнорируемых');
                     }}
                     className="shrink-0 text-[#64748B] hover:text-white"
@@ -5050,6 +5069,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                                   e.stopPropagation();
                                   const nextDb = removeIgnoredRegion(ig.id);
                                   setCorrectionsDb(nextDb);
+                                  void persistCorrectionsToServer(nextDb);
                                   setTrainingStatus('Зона убрана из игнорируемых');
                                 }}
                                 title="Нажмите, чтобы снова разрешить распознавание в этой области"

@@ -20,6 +20,9 @@ import {
   applyFrameGeometryMargins,
   clearCorrectionsDb,
   matchStrictBehaviorTemplate,
+  persistCorrectionsToServer,
+  recordIgnoredRegion,
+  removeIgnoredRegion,
   normalizeTemplateBehavior,
   recordTextCorrection,
   type FrameTemplate,
@@ -236,6 +239,34 @@ test('applyCorrectionsToText is single-pass, idempotent, and blocks self-duplica
   }
 });
 
+test('removing an ignored OCR region persists the updated list to the local corrections server', async () => {
+  const store = new Map<string, string>();
+  const mockStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const prevFetch = globalThis.fetch;
+  let savedIgnoredCount = -1;
+  Object.defineProperty(globalThis, 'localStorage', { value: mockStorage, configurable: true });
+  Object.defineProperty(globalThis, 'window', { value: { localStorage: mockStorage, dispatchEvent: () => true }, configurable: true });
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const payload = JSON.parse(String(init?.body ?? '{}')) as { ignoredRegions?: unknown[] };
+    savedIgnoredCount = payload.ignoredRegions?.length ?? -1;
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    clearCorrectionsDb();
+    const added = recordIgnoredRegion({ pageKey: 'test-page::100x100', bbox: { x0: 10, y0: 10, x1: 40, y1: 40 }, kind: 'false_text', reasonText: 'ложный текст' });
+    assert.equal(added.ignoredRegions.length, 1);
+    const removed = removeIgnoredRegion(added.ignoredRegions[0].id);
+    assert.equal(removed.ignoredRegions.length, 0);
+    assert.equal(await persistCorrectionsToServer(removed), true);
+    assert.equal(savedIgnoredCount, 0, 'server must receive the deletion, not the stale ignored region');
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage); else delete (globalThis as Record<string, unknown>).localStorage;
+    if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow); else delete (globalThis as Record<string, unknown>).window;
+  }
+});
 test('adaptive contour ignores bottom-right starburst spikes and panel-top bars', () => {
   const w = 260;
   const h = 190;
