@@ -129,6 +129,60 @@ export interface FrameVisualFingerprint {
   aspectRatio: number;
 }
 
+export interface FrameGeometryMarginsPx {
+  /** Positive values expand the OCR crop; negative values tighten it. */
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function normalizeFrameGeometryMargins(
+  input?: Partial<FrameGeometryMarginsPx> | null
+): FrameGeometryMarginsPx | undefined {
+  if (!input) return undefined;
+  const margin = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.max(-80, Math.min(160, Math.round(value)))
+      : 0;
+  const normalized = {
+    left: margin(input.left),
+    right: margin(input.right),
+    top: margin(input.top),
+    bottom: margin(input.bottom),
+  };
+  return Object.values(normalized).some((value) => value !== 0) ? normalized : undefined;
+}
+
+/** Apply side-specific OCR crop margins while keeping a valid rectangle inside the page. */
+export function applyFrameGeometryMargins(
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  margins: Partial<FrameGeometryMarginsPx> | null | undefined,
+  width: number,
+  height: number
+): { x0: number; y0: number; x1: number; y1: number } {
+  const m = normalizeFrameGeometryMargins(margins) ?? {
+    left: 0, right: 0, top: 0, bottom: 0,
+  };
+  const maxX = Math.max(8, Math.floor(width));
+  const maxY = Math.max(8, Math.floor(height));
+  let x0 = Math.max(0, Math.min(maxX - 8, Math.round(bbox.x0 - m.left)));
+  let y0 = Math.max(0, Math.min(maxY - 8, Math.round(bbox.y0 - m.top)));
+  let x1 = Math.max(8, Math.min(maxX, Math.round(bbox.x1 + m.right)));
+  let y1 = Math.max(8, Math.min(maxY, Math.round(bbox.y1 + m.bottom)));
+  if (x1 - x0 < 8) {
+    const center = (x0 + x1) / 2;
+    x0 = Math.max(0, Math.min(maxX - 8, Math.round(center - 4)));
+    x1 = x0 + 8;
+  }
+  if (y1 - y0 < 8) {
+    const center = (y0 + y1) / 2;
+    y0 = Math.max(0, Math.min(maxY - 8, Math.round(center - 4)));
+    y1 = y0 + 8;
+  }
+  return { x0, y0, x1, y1 };
+}
+
 export interface FrameTemplate {
   id: string;
   label: string;
@@ -143,6 +197,7 @@ export interface FrameTemplate {
   verticalMergeBoost?: number;
   /** Дополнительный безопасный отступ захвата текста (0–16 px) */
   paddingExpandPx?: number;
+  geometryMarginsPx?: FrameGeometryMarginsPx;
   fingerprint: FrameVisualFingerprint;
   createdAt: number;
 }
@@ -151,8 +206,9 @@ export function normalizeTemplateBehavior(input?: {
   forceSingleBlock?: unknown;
   verticalMergeBoost?: unknown;
   paddingExpandPx?: unknown;
-}): Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx'> {
-  const out: Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx'> = {};
+  geometryMarginsPx?: Partial<FrameGeometryMarginsPx> | null;
+}): Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx' | 'geometryMarginsPx'> {
+  const out: Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx' | 'geometryMarginsPx'> = {};
   if (input?.forceSingleBlock === true) {
     out.forceSingleBlock = true;
   }
@@ -164,6 +220,8 @@ export function normalizeTemplateBehavior(input?: {
     const clamped = Math.max(0, Math.min(16, Math.round(input.paddingExpandPx)));
     if (clamped > 0) out.paddingExpandPx = clamped;
   }
+  const geometryMarginsPx = normalizeFrameGeometryMargins(input?.geometryMarginsPx);
+  if (geometryMarginsPx) out.geometryMarginsPx = geometryMarginsPx;
   return out;
 }
 
@@ -172,7 +230,9 @@ export function hasTemplateBehaviorRules(tpl?: FrameTemplate | null): boolean {
   return Boolean(
     tpl.forceSingleBlock ||
       (typeof tpl.verticalMergeBoost === 'number' && tpl.verticalMergeBoost > 1.0) ||
-      (typeof tpl.paddingExpandPx === 'number' && tpl.paddingExpandPx > 0)
+      (typeof tpl.paddingExpandPx === 'number' && tpl.paddingExpandPx > 0) ||
+      Boolean(tpl.geometryMarginsPx &&
+        Object.values(tpl.geometryMarginsPx).some((value) => value !== 0))
   );
 }
 
@@ -1233,6 +1293,7 @@ export function recordFrameTemplate(params: {
   forceSingleBlock?: boolean;
   verticalMergeBoost?: number;
   paddingExpandPx?: number;
+  geometryMarginsPx?: Partial<FrameGeometryMarginsPx>;
   fingerprint: FrameVisualFingerprint;
 }): OcrCorrectionsDatabase {
   const db = loadCorrectionsDb();
@@ -1272,6 +1333,7 @@ export function updateFrameTemplate(
       | 'forceSingleBlock'
       | 'verticalMergeBoost'
       | 'paddingExpandPx'
+      | 'geometryMarginsPx'
     >
   >
 ): OcrCorrectionsDatabase {
@@ -1292,6 +1354,11 @@ export function updateFrameTemplate(
       const norm = normalizeTemplateBehavior({ paddingExpandPx: patch.paddingExpandPx });
       if (norm.paddingExpandPx) merged.paddingExpandPx = norm.paddingExpandPx;
       else delete merged.paddingExpandPx;
+    }
+    if ('geometryMarginsPx' in patch) {
+      const norm = normalizeTemplateBehavior({ geometryMarginsPx: patch.geometryMarginsPx });
+      if (norm.geometryMarginsPx) merged.geometryMarginsPx = norm.geometryMarginsPx;
+      else delete merged.geometryMarginsPx;
     }
     db.frameTemplates[idx] = merged;
     saveCorrectionsDb(db);
@@ -1585,7 +1652,8 @@ export function matchStrictBehaviorTemplate(
     const ratioDiff = Math.abs(
       Math.log(Math.max(0.2, fp.aspectRatio || 1) / Math.max(0.2, t.aspectRatio || 1))
     );
-    const ratioD = Math.min(26, ratioDiff * 18);
+    // Shape family and frame colors matter more than exact aspect ratio: the same bubble can be stretched.
+    const ratioD = Math.min(10, ratioDiff * 7);
 
     // Если геометрия известна, запрещаем конфликт семейств формы (например rect_box vs oval)
     if (detectedShape) {
@@ -1602,7 +1670,7 @@ export function matchStrictBehaviorTemplate(
     }
   }
 
-  return bestScore <= 40 ? best : null;
+  return bestScore <= 48 ? best : null;
 }
 
 export function boxesOverlapRatio(
