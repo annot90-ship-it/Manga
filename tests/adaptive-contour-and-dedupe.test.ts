@@ -492,7 +492,7 @@ test('saved bubble geometry rule also matches a stretched bubble of the same sha
     label: 'Тестовое облачко',
     role: 'auto_character',
     shape: 'oval',
-    geometryMarginsPx: { right: 24 },
+    geometryMarginsPx: { left: 0, right: 24, top: 0, bottom: 0 },
     fingerprint: {
       borderRgb: [28, 32, 42],
       fillRgb: [252, 252, 252],
