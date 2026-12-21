@@ -3,7 +3,8 @@
 - Цифровой заголовок `ОБЗОР НА 5700 ЗНАКОВ` теперь защищён не только в Pass 1: строки, прошедшие `isConfidentNumericDisplayTitle()`, исключаются из art-noise фильтра Pass 1 и из широких illustration/artwork/faded фильтров ROI Pass 2.
 - Pass 2 сначала вычисляет пересечения ROI со строками Pass 1, затем решает, можно ли применить фильтры. Для обычных ROI порядок и условия отсечения прежние.
 - Изменена только `src/utils/ocrEngine.ts` и документация/номер версии; предыдущие проверки визуальных сигналов и тестовый helper сохранены.
-- Следующий шаг: дождаться Actions для commit v1.4.9 и проверить TSC/OCR tests/Windows setup. Затем пользовательский перескан реальных страниц обязателен.
+- **CI уже успешно завершён:** Actions run #147 (`50808846766`) для commit `4e396f33135974d94fe4f36cbde998dcb19856b7`: TypeScript, `npm run test:ocr`, Windows NSIS installer, готовый ZIP и публикация GitHub Release v1.4.9 — все шаги `success`. Release assets: `Manga-Ozvuchka-Setup-v1.4.9.exe` (268,185,322 bytes) и `Manga-Ozvuchka-v1.4.9-Windows-x64.zip` (282,827,362 bytes).
+- **Следующий обязательный этап — пользовательский OCR-перескан** реальных исходных страниц; до подтверждения оставить `FIXED-UNVERIFIED`.
 
 ---
 

@@ -467,3 +467,12 @@
 - Исключение не распространяется на несвязанные ROI или обычные короткие/цветные арт-фрагменты.
 - CI и реальный OCR перескан v1.4.9 должны быть подтверждены отдельно.
 
+
+
+## Финальная проверка v1.4.9 (2026-12-21)
+
+- GitHub Actions run #147 (`50808846766`) для commit `4e396f33135974d94fe4f36cbde998dcb19856b7` завершён `success`.
+- Успешны: TypeScript type-check; `npm run test:ocr` (переносы, режимы отбора, contour/artwork guards); Windows NSIS installer; упаковка ZIP; публикация GitHub Release v1.4.9.
+- Assets опубликованы: `Manga-Ozvuchka-Setup-v1.4.9.exe` (268,185,322 bytes), `Manga-Ozvuchka-v1.4.9-Windows-x64.zip` (282,827,362 bytes).
+- OCR на реальных пользовательских страницах не проверен после установки v1.4.9. ERR-001/ERR-002 остаются `FIXED-UNVERIFIED` до этого пересканирования.
+
