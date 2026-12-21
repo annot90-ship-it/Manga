@@ -17,8 +17,12 @@ import {
 } from '../src/utils/ocrArtworkGuards.ts';
 import {
   applyCorrectionsToText,
+  applyFrameGeometryMargins,
   clearCorrectionsDb,
+  matchStrictBehaviorTemplate,
+  normalizeTemplateBehavior,
   recordTextCorrection,
+  type FrameTemplate,
 } from '../src/utils/ocrCorrectionsStore.ts';
 
 function makeRgbaCanvas(width: number, height: number, bg: [number, number, number]): Uint8ClampedArray {
