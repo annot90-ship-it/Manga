@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
-  Check,
   ChevronRight,
   CircleHelp,
   FolderSearch,
@@ -145,7 +144,7 @@ const WINDOW_TYPES: {
   {
     id: 'tail',
     label: 'Облачко с указателем',
-    shape: 'oval',
+    shape: 'tailed',
     role: 'auto_character',
     geometry: 'speech',
     description: 'Реплика с хвостиком, направленным к персонажу.',
@@ -328,7 +327,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [selectedShape, setSelectedShape] = useState<FrameShape>('oval');
   const [templateLabel, setTemplateLabel] = useState('Обычное облачко');
   const [initialRecognizedText, setInitialRecognizedText] = useState('');
-  const [recognizedText, setRecognizedText] = useState('');
   const [correctedText, setCorrectedText] = useState('');
   const [contourPolygon, setContourPolygon] = useState<Array<{ x: number; y: number }> | undefined>();
   const [correctionsDb, setCorrectionsDb] = useState(() => loadCorrectionsDb());
@@ -367,7 +365,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       FRAME_SHAPE_LABELS[selectedWindow.suggestedShape]
     );
     setInitialRecognizedText(selectedWindow.text);
-    setRecognizedText(selectedWindow.text);
     setCorrectedText(selectedWindow.text);
     setContourPolygon(undefined);
     setRecognitionStatus('Нажмите «Распознать текст», чтобы проверить выбранное окно отдельно.');
@@ -506,7 +503,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         { expandPx: 0 }
       );
       setInitialRecognizedText(result.text);
-      setRecognizedText(result.text);
       setCorrectedText(result.text);
       setContourPolygon(result.contourPolygon);
       setRecognitionStatus(
