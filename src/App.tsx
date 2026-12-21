@@ -9,12 +9,14 @@ import {
   Info,
   Link2,
   Settings as SettingsIcon,
+  ScanText,
   Trash2,
   Upload,
   Volume2,
   X,
 } from 'lucide-react';
 import { BrowserWorkspace } from './components/BrowserWorkspace';
+import { BubbleTrainingWorkspace } from './components/BubbleTrainingWorkspace';
 import { LibraryExplorerView } from './components/LibraryExplorerView';
 import { ReaderWorkspace } from './components/ReaderWorkspace';
 import { SavedMediaView } from './components/SavedMediaView';
@@ -504,7 +506,9 @@ export function App() {
       ? activeSeries?.title || 'Читалка'
       : activeTab === 'training'
         ? `Обучение · ${activeSeries?.title || 'страница'}`
-        : activeTab === 'library'
+        : activeTab === 'bubbleTraining'
+          ? `Облачка и рамки · ${activeSeries?.title || 'манга'}`
+          : activeTab === 'library'
           ? `Проводник библиотеки (${libraryFiles.length} стр.)`
           : activeTab === 'browser'
             ? 'Браузерный режим'
@@ -517,7 +521,7 @@ export function App() {
     (1024 * 1024)
   ).toFixed(1);
 
-  const showRightSidebar = activeTab !== 'browser';
+  const showRightSidebar = activeTab !== 'browser' && activeTab !== 'bubbleTraining';
   const effectiveMobilePane =
     !showRightSidebar && mobilePane === 'right' ? 'main' : mobilePane;
 
@@ -566,7 +570,9 @@ export function App() {
         >
           {activeTab === 'reader' || activeTab === 'training'
             ? 'Страница'
-            : activeTab === 'library'
+            : activeTab === 'bubbleTraining'
+              ? 'Обучение OCR'
+              : activeTab === 'library'
               ? 'Библиотека'
               : activeTab === 'browser'
                 ? 'Браузер'
@@ -687,6 +693,23 @@ export function App() {
               <span>Обучение</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab !== 'bubbleTraining') stopAllSpeech();
+                setActiveTab('bubbleTraining');
+                setMobilePane('main');
+              }}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                activeTab === 'bubbleTraining'
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white shadow-sm'
+                  : 'border-[#1E293B] bg-[#0B0F17] text-[#CBD5E1] hover:border-[#3B82F6]/60 hover:bg-[#161E2E] hover:text-white'
+              }`}
+            >
+              <ScanText className="h-3.5 w-3.5 shrink-0" />
+              <span>Обучение распознаванию</span>
+            </button>
+
             {/* File Open + Add Manga Actions */}
             <div className="space-y-2">
               <button
@@ -784,6 +807,16 @@ export function App() {
                 onAddCapturedPageToLibrary={handleAddCapturedPageToLibrary}
               />
             </div>
+          )}
+
+          {activeTab === 'bubbleTraining' && (
+            <BubbleTrainingWorkspace
+              seriesList={seriesList}
+              selectedSeriesId={selectedSeriesId}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onOpenClassicTraining={() => setActiveTab('training')}
+            />
           )}
 
           {(activeTab === 'reader' || activeTab === 'training') && (
