@@ -174,6 +174,20 @@ function clampBox(
   return { x0, y0, x1, y1 };
 }
 
+function clampBoxToFrame(
+  box: { x0: number; y0: number; x1: number; y1: number },
+  frame: { x0: number; y0: number; x1: number; y1: number },
+  width: number,
+  height: number
+) {
+  const bounds = clampBox(frame, width, height);
+  const x0 = Math.max(bounds.x0 + 3, Math.min(bounds.x1 - 8, Math.floor(box.x0)));
+  const y0 = Math.max(bounds.y0 + 3, Math.min(bounds.y1 - 8, Math.floor(box.y0)));
+  const x1 = Math.max(x0 + 8, Math.min(bounds.x1 - 3, Math.ceil(box.x1)));
+  const y1 = Math.max(y0 + 8, Math.min(bounds.y1 - 3, Math.ceil(box.y1)));
+  return { x0, y0, x1, y1 };
+}
+
 function paddedBox(
   box: { x0: number; y0: number; x1: number; y1: number },
   width: number,
@@ -319,6 +333,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
+  const [scanPagesDone, setScanPagesDone] = useState(0);
+  const [scanEtaSeconds, setScanEtaSeconds] = useState<number | null>(null);
+  const scanStartedAtRef = useRef<number | null>(null);
   const [scanStatus, setScanStatus] = useState('Найдите текстовые окна во всей выбранной манге.');
   const [isRecognizing, setIsRecognizing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -422,6 +439,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     scanAbortRef.current = controller;
     setIsScanning(true);
     setScanProgress(0);
+    setScanPagesDone(0);
+    setScanEtaSeconds(null);
+    scanStartedAtRef.current = Date.now();
     setWindows([]);
     setSelectedId(null);
     setRecognitionStatus('');
@@ -491,10 +511,18 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           }
         }
         setWindows([...found]);
-        setScanProgress(Math.round(((pageIndex + 1) / activeSeries.pages.length) * 100));
+        const pagesDone = pageIndex + 1;
+        setScanPagesDone(pagesDone);
+        setScanProgress(Math.round((pagesDone / activeSeries.pages.length) * 100));
+        const elapsedMs = Date.now() - (scanStartedAtRef.current ?? Date.now());
+        const averagePageMs = elapsedMs / Math.max(1, pagesDone);
+        setScanEtaSeconds(Math.max(0, Math.ceil(((activeSeries.pages.length - pagesDone) * averagePageMs) / 1000)));
         await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       }
-      setScanStatus('Сканирование завершено. Найдено окон с текстом: ' + found.length + '.');
+      setScanPagesDone(activeSeries.pages.length);
+      setScanEtaSeconds(0);
+      setScanProgress(100);
+      setScanStatus('Сканирование завершено. Обработано страниц: ' + activeSeries.pages.length + '. Найдено окон: ' + found.length + '.');
       if (found.length > 0) setSelectedId(found[0].id);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -511,11 +539,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const stopWindowScan = () => scanAbortRef.current?.abort();
 
   const currentAdjustedBox = selectedWindow
-    ? applyFrameGeometryMargins(
-        selectedWindow.textBbox,
-        geometryMargins,
-        selectedWindow.sourceWidth,
-        selectedWindow.sourceHeight
+    ? clampBoxToFrame(
+        applyFrameGeometryMargins(selectedWindow.textBbox, geometryMargins, selectedWindow.sourceWidth, selectedWindow.sourceHeight),
+        selectedWindow.frameBbox, selectedWindow.sourceWidth, selectedWindow.sourceHeight
       )
     : null;
 
@@ -526,11 +552,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setContourPolygon(undefined);
     try {
       const source = await getPageSource(selectedWindow);
-      const bbox = applyFrameGeometryMargins(
-        selectedWindow.textBbox,
-        geometryMargins,
-        source.width,
-        source.totalHeight
+      const bbox = clampBoxToFrame(
+        applyFrameGeometryMargins(selectedWindow.textBbox, geometryMargins, source.width, source.totalHeight),
+        selectedWindow.frameBbox, source.width, source.totalHeight
       );
       const result = await runOcrOnSingleCropWithMeta(
         source,
@@ -661,10 +685,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
 
       {(isScanning || scanStatus) && (
         <div className="shrink-0 rounded-lg border border-[#243044] bg-[#0F1623] px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
+          <div className="flex items-center justify-between gap-2 text-[10px] text-[#CBD5E1]">
             <span className="truncate">{scanStatus}</span>
             <span className="font-mono-tabular">{scanProgress}%</span>
           </div>
+          <div className="mt-1 text-[9px] text-[#94A3B8]">Страниц: {scanPagesDone}/{activeSeries?.pages.length ?? 0} · найдено окон: {windows.length}{isScanning && scanEtaSeconds !== null ? ' · осталось примерно: ' + (scanEtaSeconds < 60 ? scanEtaSeconds + ' с' : Math.ceil(scanEtaSeconds / 60) + ' мин') : ''}</div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#243044]">
             <div className="h-full rounded-full bg-[#3B82F6] transition-[width]" style={{ width: scanProgress + '%' }} />
           </div>
@@ -734,37 +759,28 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     }
     const previewWidth = selectedWindow.previewBbox.x1 - selectedWindow.previewBbox.x0;
     const previewHeight = selectedWindow.previewBbox.y1 - selectedWindow.previewBbox.y0;
-    const overlay = currentAdjustedBox
-      ? {
-          left: ((currentAdjustedBox.x0 - selectedWindow.previewBbox.x0) / previewWidth) * 100,
-          top: ((currentAdjustedBox.y0 - selectedWindow.previewBbox.y0) / previewHeight) * 100,
-          width: ((currentAdjustedBox.x1 - currentAdjustedBox.x0) / previewWidth) * 100,
-          height: ((currentAdjustedBox.y1 - currentAdjustedBox.y0) / previewHeight) * 100,
-        }
-      : null;
+    const toPreviewOverlay = (box: ScannedWindow['frameBbox']) => ({
+      left: ((box.x0 - selectedWindow.previewBbox.x0) / previewWidth) * 100,
+      top: ((box.y0 - selectedWindow.previewBbox.y0) / previewHeight) * 100,
+      width: ((box.x1 - box.x0) / previewWidth) * 100,
+      height: ((box.y1 - box.y0) / previewHeight) * 100,
+    });
+    const frameOverlay = toPreviewOverlay(selectedWindow.frameBbox);
+    const overlay = currentAdjustedBox ? toPreviewOverlay(currentAdjustedBox) : null;
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
-        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-0.5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)] xl:grid-rows-[minmax(0,1fr)_auto]">
+        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3 xl:row-span-2">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-white">Выбранное окно</div>
             <span className="font-mono-tabular text-[9px] text-[#64748B]">Стр. {selectedWindow.pageIndex + 1}</span>
           </div>
           <div
-            className="relative flex min-h-[170px] max-h-[310px] w-full items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2"
+            className="relative flex min-h-[360px] max-h-[68vh] w-full items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2"
             style={{ aspectRatio: previewWidth + ' / ' + previewHeight }}
           >
             <img src={selectedWindow.previewDataUrl} alt="Область выбранного окна" className="absolute inset-0 h-full w-full object-fill" />
-            {overlay && (
-              <div
-                className="pointer-events-none absolute border-2 border-[#22C55E] bg-[#22C55E]/10"
-                style={{
-                  left: overlay.left + '%',
-                  top: overlay.top + '%',
-                  width: overlay.width + '%',
-                  height: overlay.height + '%',
-                }}
-              />
-            )}
+            <div className="pointer-events-none absolute border-2 border-[#2563EB] bg-[#2563EB]/5" style={{ left: frameOverlay.left + '%', top: frameOverlay.top + '%', width: frameOverlay.width + '%', height: frameOverlay.height + '%' }} />
+            {overlay && <div className="pointer-events-none absolute border-2 border-dashed border-[#38BDF8] bg-[#38BDF8]/10" style={{ left: overlay.left + '%', top: overlay.top + '%', width: overlay.width + '%', height: overlay.height + '%' }} />}
             {contourPolygon && contourPolygon.length > 2 && (
               <svg
                 viewBox={
@@ -783,6 +799,10 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 />
               </svg>
             )}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[#CBD5E1]">
+            <span className="inline-flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border-2 border-[#2563EB]" /> Граница облачка</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border-2 border-dashed border-[#38BDF8]" /> Область чтения OCR</span>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className="text-[10px] text-[#94A3B8]">
@@ -945,13 +965,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       </div>
 
       {section === 'clouds' && (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3 lg:p-4">
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {renderCloudScanner()}
-          </div>
-          <aside className="flex w-[340px] shrink-0 flex-col overflow-hidden border-l border-[#1E293B] pl-3">
-            {renderRightEditor()}
-          </aside>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-3 lg:p-4">
+          <div className="min-h-0 flex-[1.7] overflow-hidden">{renderRightEditor()}</div>
+          <div className="min-h-[230px] flex-1 overflow-hidden border-t border-[#1E293B] pt-3">{renderCloudScanner()}</div>
         </div>
       )}
 

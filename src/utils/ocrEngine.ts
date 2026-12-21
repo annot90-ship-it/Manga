@@ -5369,9 +5369,10 @@ export async function runComicOcr(params: {
                     : baseInnerRoi;
 
                 // Безопасное расширение ROI только при строгом совпадении с пользовательским шаблоном (0–16 px)
+                const behaviorShape = roiRing ?? (isNeutralPanel || isColorPanel ? 'rect_box' : null);
                 const matchedBehaviorTpl =
-                  roiRing && behaviorTemplates.length > 0
-                    ? matchBehaviorTemplateForCanvasRoi(normalCanvas, innerRoi, behaviorTemplates, roiRing)
+                  behaviorShape && behaviorTemplates.length > 0
+                    ? matchBehaviorTemplateForCanvasRoi(normalCanvas, innerRoi, behaviorTemplates, behaviorShape)
                     : null;
                 const extraPad = matchedBehaviorTpl?.paddingExpandPx
                   ? Math.max(0, Math.min(16, Math.round(matchedBehaviorTpl.paddingExpandPx)))
