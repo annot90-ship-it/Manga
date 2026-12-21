@@ -5282,12 +5282,20 @@ export async function runComicOcr(params: {
                     ring && behaviorTemplates.length > 0
                       ? matchBehaviorTemplateForCanvasRoi(normalCanvas, roi, behaviorTemplates, ring)
                       : null;
-                  if (strictTpl && (strictTpl.forceSingleBlock || (strictTpl.verticalMergeBoost ?? 1) > 1)) {
-                    const unifiedId = `roi-wrap-${rIdx}-${Math.round(roi.y0)}-${Math.round(roi.x0)}`;
-                    for (const pb of matchingLines) {
-                      pb.roiGroupId = unifiedId;
-                      if (strictTpl.role === 'neutral') {
-                        pb.isNarrationBox = true;
+                  if (
+                    strictTpl &&
+                    (strictTpl.forceSingleBlock ||
+                      (strictTpl.verticalMergeBoost ?? 1) > 1 ||
+                      (strictTpl.paddingExpandPx ?? 0) > 0 ||
+                      Boolean(strictTpl.geometryMarginsPx))
+                  ) {
+                    if (strictTpl.forceSingleBlock || (strictTpl.verticalMergeBoost ?? 1) > 1) {
+                      const unifiedId = `roi-wrap-${rIdx}-${Math.round(roi.y0)}-${Math.round(roi.x0)}`;
+                      for (const pb of matchingLines) {
+                        pb.roiGroupId = unifiedId;
+                        if (strictTpl.role === 'neutral') {
+                          pb.isNarrationBox = true;
+                        }
                       }
                     }
                     if ((strictTpl.paddingExpandPx && strictTpl.paddingExpandPx > 0) || strictTpl.geometryMarginsPx) {
