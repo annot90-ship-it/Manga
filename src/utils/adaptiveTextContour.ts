@@ -55,6 +55,9 @@ export interface AdaptiveContourOptions {
   padXRatio?: number;
   /** Fraction of median line height used as vertical margin. Default 0.28. */
   padYRatio?: number;
+  maxExpandPx?: { width: number; height: number };
+  minNeighborGapPx?: number;
+  otherBoxes?: ContourRect[];
 }
 
 export function clamp(val: number, min: number, max: number): number {
@@ -906,17 +909,35 @@ export function detectAdaptiveTextContourFromRgba(
   );
   const padY = clamp(Math.round(medianH * padYRatio), 4, 12);
 
-  const lines: DetectedContourLine[] = trimmedLines.map((ln) => ({
-    x0: ln.x0,
-    y0: ln.y0,
-    x1: ln.x1,
-    y1: ln.y1,
-    paddedX0: clamp(ln.x0 - padX, 0, width - 1),
-    paddedY0: clamp(ln.y0 - padY, 0, height - 1),
-    paddedX1: clamp(ln.x1 + padX, 1, width),
-    paddedY1: clamp(ln.y1 + padY, 1, height),
-    componentCount: ln.componentCount,
-  }));
+  const maxExpandWidth = clamp(Math.round(options?.maxExpandPx?.width ?? 40), 0, 160);
+  const maxExpandHeight = clamp(Math.round(options?.maxExpandPx?.height ?? 40), 0, 160);
+  const neighborGap = clamp(Math.round(options?.minNeighborGapPx ?? 16), 0, 160);
+  const otherBoxes = (options?.otherBoxes ?? []).filter((b) =>
+    Number.isFinite(b.x0) && Number.isFinite(b.y0) && Number.isFinite(b.x1) &&
+    Number.isFinite(b.y1) && b.x1 > b.x0 && b.y1 > b.y0
+  );
+  const lines: DetectedContourLine[] = trimmedLines.map((ln) => {
+    let paddedX0 = Math.max(0, ln.x0 - Math.min(padX, maxExpandWidth));
+    let paddedX1 = Math.min(width, ln.x1 + Math.min(padX, maxExpandWidth));
+    let paddedY0 = Math.max(0, ln.y0 - Math.min(padY, maxExpandHeight));
+    let paddedY1 = Math.min(height, ln.y1 + Math.min(padY, maxExpandHeight));
+    const left = otherBoxes.filter((b) => b.x1 <= ln.x0 && b.y1 > ln.y0 && b.y0 < ln.y1).map((b) => b.x1);
+    const right = otherBoxes.filter((b) => b.x0 >= ln.x1 && b.y1 > ln.y0 && b.y0 < ln.y1).map((b) => b.x0);
+    const top = otherBoxes.filter((b) => b.y1 <= ln.y0 && b.x1 > ln.x0 && b.x0 < ln.x1).map((b) => b.y1);
+    const bottom = otherBoxes.filter((b) => b.y0 >= ln.y1 && b.x1 > ln.x0 && b.x0 < ln.x1).map((b) => b.y0);
+    if (left.length) { const edge = Math.max(...left) + neighborGap; if (paddedX0 < edge) paddedX0 = Math.min(ln.x0, edge); }
+    if (right.length) { const edge = Math.min(...right) - neighborGap; if (paddedX1 > edge) paddedX1 = Math.max(ln.x1, edge); }
+    if (top.length) { const edge = Math.max(...top) + neighborGap; if (paddedY0 < edge) paddedY0 = Math.min(ln.y0, edge); }
+    if (bottom.length) { const edge = Math.min(...bottom) - neighborGap; if (paddedY1 > edge) paddedY1 = Math.max(ln.y1, edge); }
+    return {
+      x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1,
+      paddedX0: clamp(paddedX0, 0, width - 1),
+      paddedY0: clamp(paddedY0, 0, height - 1),
+      paddedX1: clamp(paddedX1, 1, width),
+      paddedY1: clamp(paddedY1, 1, height),
+      componentCount: ln.componentCount,
+    };
+  });
 
   const polygon = buildFlowingPolygonFromLines(lines, width, height);
   if (polygon.length < 3) return null;

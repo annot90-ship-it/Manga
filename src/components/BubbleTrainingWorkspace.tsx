@@ -31,9 +31,14 @@ import {
   loadCorrectionsDb,
   matchStrictBehaviorTemplate,
   recordFrameTemplate,
+  persistCorrectionsToServer,
   recordTextCorrection,
   removeFrameTemplate,
   type FrameGeometryMarginsPx,
+  type FrameMaxExpandPx,
+  DEFAULT_FRAME_GEOMETRY_MARGINS,
+  DEFAULT_MAX_EXPAND_PX,
+  DEFAULT_MIN_NEIGHBOR_GAP_PX,
   type FrameShape,
   type FrameTemplateRole,
 } from '../utils/ocrCorrectionsStore';
@@ -78,14 +83,10 @@ interface ScannedWindow {
   previewDataUrl: string;
   sourceWidth: number;
   sourceHeight: number;
+  otherBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }>;
 }
 
-const DEFAULT_MARGINS: FrameGeometryMarginsPx = {
-  left: 12,
-  right: 18,
-  top: 10,
-  bottom: 10,
-};
+const DEFAULT_MARGINS: FrameGeometryMarginsPx = DEFAULT_FRAME_GEOMETRY_MARGINS;
 
 const WINDOW_TYPES: {
   id: string;
@@ -341,6 +342,10 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [isSaving, setIsSaving] = useState(false);
   const [recognitionStatus, setRecognitionStatus] = useState('');
   const [geometryMargins, setGeometryMargins] = useState<FrameGeometryMarginsPx>(DEFAULT_MARGINS);
+  const [maxExpandPx, setMaxExpandPx] = useState<FrameMaxExpandPx>(DEFAULT_MAX_EXPAND_PX);
+  const [minNeighborGapPx, setMinNeighborGapPx] = useState(DEFAULT_MIN_NEIGHBOR_GAP_PX);
+  const [showSelectionFrame, setShowSelectionFrame] = useState(true);
+  const [showMargins, setShowMargins] = useState(true);
   const [selectedShape, setSelectedShape] = useState<FrameShape>('oval');
   const [templateLabel, setTemplateLabel] = useState('Обычное облачко');
   const [initialRecognizedText, setInitialRecognizedText] = useState('');
@@ -377,6 +382,10 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     if (!selectedWindow) return;
     let cancelled = false;
     setGeometryMargins(DEFAULT_MARGINS);
+    setMaxExpandPx(DEFAULT_MAX_EXPAND_PX);
+    setMinNeighborGapPx(DEFAULT_MIN_NEIGHBOR_GAP_PX);
+    setShowSelectionFrame(true);
+    setShowMargins(true);
     setSelectedShape(selectedWindow.suggestedShape);
     setTemplateLabel(
       WINDOW_TYPES.find((item) => item.shape === selectedWindow.suggestedShape)?.label ||
@@ -403,6 +412,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           setGeometryMargins(savedRule.geometryMarginsPx ?? DEFAULT_MARGINS);
           setSelectedShape(savedRule.shape ?? selectedWindow.suggestedShape);
           setTemplateLabel(savedRule.label);
+          setGeometryMargins(savedRule.geometryMarginsPx ?? DEFAULT_MARGINS);
+          setMaxExpandPx(savedRule.maxExpandPx ?? DEFAULT_MAX_EXPAND_PX);
+          setMinNeighborGapPx(savedRule.minNeighborGapPx ?? DEFAULT_MIN_NEIGHBOR_GAP_PX);
           setRecognitionStatus('Загружено сохранённое правило: ' + savedRule.label + '. Нажмите «Распознать текст».');
         } else {
           setRecognitionStatus('Правило для такого окна ещё не сохранено. Нажмите «Распознать текст».');
@@ -500,6 +512,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             previewDataUrl: previewCanvas.toDataURL('image/webp', 0.72),
             sourceWidth: source.width,
             sourceHeight: source.totalHeight,
+            otherBoxes: result.groupedBlocks
+              .filter((other) => other.id !== block.id && Boolean(other.bbox))
+              .map((other) => clampBox(other.bbox!, source.width, source.totalHeight)),
           };
           const duplicateAt = found.findIndex(
             (item) => item.pageId === candidate.pageId && getOverlapRatio(item.frameBbox, candidate.frameBbox) > 0.72
@@ -538,10 +553,22 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
 
   const stopWindowScan = () => scanAbortRef.current?.abort();
 
+  const selectionConstraints = selectedWindow ? {
+    maxExpandPx,
+    minNeighborGapPx,
+    otherBoxes: selectedWindow.otherBoxes,
+  } : undefined;
   const currentAdjustedBox = selectedWindow
-    ? clampBoxToFrame(
-        applyFrameGeometryMargins(selectedWindow.textBbox, geometryMargins, selectedWindow.sourceWidth, selectedWindow.sourceHeight),
-        selectedWindow.frameBbox, selectedWindow.sourceWidth, selectedWindow.sourceHeight
+    ? applyFrameGeometryMargins(
+        selectedWindow.textBbox, geometryMargins,
+        selectedWindow.sourceWidth, selectedWindow.sourceHeight, selectionConstraints
+      )
+    : null;
+  const searchLimitBox = selectedWindow
+    ? applyFrameGeometryMargins(
+        selectedWindow.textBbox,
+        { left: maxExpandPx.width, right: maxExpandPx.width, top: maxExpandPx.height, bottom: maxExpandPx.height },
+        selectedWindow.sourceWidth, selectedWindow.sourceHeight, selectionConstraints
       )
     : null;
 
@@ -552,16 +579,10 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setContourPolygon(undefined);
     try {
       const source = await getPageSource(selectedWindow);
-      const bbox = clampBoxToFrame(
-        applyFrameGeometryMargins(selectedWindow.textBbox, geometryMargins, source.width, source.totalHeight),
-        selectedWindow.frameBbox, source.width, source.totalHeight
-      );
+      const bbox = currentAdjustedBox ?? selectedWindow.textBbox;
       const result = await runOcrOnSingleCropWithMeta(
-        source,
-        bbox,
-        'rus',
-        getUserLearnedWordSet(),
-        { expandPx: 0 }
+        source, bbox, 'rus', getUserLearnedWordSet(),
+        { expandPx: 0, maxExpandPx, minNeighborGapPx, otherBoxes: selectedWindow.otherBoxes }
       );
       setInitialRecognizedText(result.text);
       setCorrectedText(result.text);
@@ -600,8 +621,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         description: 'Геометрия выделения сохранена в сканере окон. Положительные отступы расширяют захват, отрицательные сужают его.',
         previewDataUrl: frameCanvas.toDataURL('image/webp', 0.72),
         geometryMarginsPx: geometryMargins,
+        maxExpandPx,
+        minNeighborGapPx,
         fingerprint,
       });
+      const synced = await persistCorrectionsToServer(loadCorrectionsDb());
       const before = (initialRecognizedText || selectedWindow.text).replace(/\s+/g, ' ').trim();
       const after = correctedText.replace(/\s+/g, ' ').trim();
       if (before && after && before !== after) {
@@ -615,7 +639,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       setCorrectionsDb(loadCorrectionsDb());
       setRecognitionStatus(
         (existing ? 'Правило похожего окна обновлено.' : 'Новое правило окна сохранено.') +
-        (before && after && before !== after ? ' Исправление текста также добавлено в обучение.' : '')
+        (before && after && before !== after ? ' Исправление текста также добавлено в обучение.' : '') +
+        (synced ? ' Синхронизировано с сервером.' : ' Сохранено локально; серверная синхронизация недоступна.')
       );
     } catch (error) {
       setRecognitionStatus(error instanceof Error ? error.message : 'Не удалось сохранить правило окна.');
@@ -765,7 +790,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       width: ((box.x1 - box.x0) / previewWidth) * 100,
       height: ((box.y1 - box.y0) / previewHeight) * 100,
     });
-    const frameOverlay = toPreviewOverlay(selectedWindow.frameBbox);
+    const frameOverlay = searchLimitBox ? toPreviewOverlay(searchLimitBox) : null;
     const overlay = currentAdjustedBox ? toPreviewOverlay(currentAdjustedBox) : null;
     return (
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-0.5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)] xl:grid-rows-[minmax(0,1fr)_auto]">
@@ -779,8 +804,27 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             style={{ aspectRatio: previewWidth + ' / ' + previewHeight }}
           >
             <img src={selectedWindow.previewDataUrl} alt="Область выбранного окна" className="absolute inset-0 h-full w-full object-fill" />
-            <div className="pointer-events-none absolute border-2 border-[#2563EB] bg-[#2563EB]/5" style={{ left: frameOverlay.left + '%', top: frameOverlay.top + '%', width: frameOverlay.width + '%', height: frameOverlay.height + '%' }} />
-            {overlay && <div className="pointer-events-none absolute border-2 border-dashed border-[#38BDF8] bg-[#38BDF8]/10" style={{ left: overlay.left + '%', top: overlay.top + '%', width: overlay.width + '%', height: overlay.height + '%' }} />}
+            {showSelectionFrame && frameOverlay && <div className="pointer-events-none absolute border-2 border-[#2563EB] bg-[#2563EB]/5" style={{ left: frameOverlay.left + '%', top: frameOverlay.top + '%', width: frameOverlay.width + '%', height: frameOverlay.height + '%' }}>
+              <span className="absolute -top-5 left-0 rounded bg-[#1D4ED8] px-1.5 py-0.5 text-[9px] font-semibold text-white">Область поиска (ограничение)</span>
+              <i className="absolute -left-1 -top-1 h-2 w-2 border-l-2 border-t-2 border-[#60A5FA]" /><i className="absolute -right-1 -top-1 h-2 w-2 border-r-2 border-t-2 border-[#60A5FA]" />
+              <i className="absolute -bottom-1 -left-1 h-2 w-2 border-b-2 border-l-2 border-[#60A5FA]" /><i className="absolute -bottom-1 -right-1 h-2 w-2 border-b-2 border-r-2 border-[#60A5FA]" />
+            </div>}
+            {showMargins && overlay && <>
+              <div className="pointer-events-none absolute border-2 border-dashed border-[#38BDF8] bg-[#38BDF8]/10" style={{ left: overlay.left + '%', top: overlay.top + '%', width: overlay.width + '%', height: overlay.height + '%' }}>
+                <span className="absolute -top-5 right-0 rounded bg-[#075985] px-1.5 py-0.5 text-[9px] font-semibold text-white">Область чтения (текст OCR)</span>
+              </div>
+              {frameOverlay && <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <defs><marker id="margin-arrow" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><path d="M0,0 L4,2 L0,4 Z" fill="#FBBF24" /></marker></defs>
+                <line x1={overlay.left + overlay.width/2} y1={frameOverlay.top} x2={overlay.left + overlay.width/2} y2={overlay.top} stroke="#FBBF24" strokeWidth="0.45" markerEnd="url(#margin-arrow)" />
+                <line x1={overlay.left + overlay.width/2} y1={frameOverlay.top + frameOverlay.height} x2={overlay.left + overlay.width/2} y2={overlay.top + overlay.height} stroke="#FBBF24" strokeWidth="0.45" markerEnd="url(#margin-arrow)" />
+                <line x1={frameOverlay.left} y1={overlay.top + overlay.height/2} x2={overlay.left} y2={overlay.top + overlay.height/2} stroke="#FBBF24" strokeWidth="0.45" markerEnd="url(#margin-arrow)" />
+                <line x1={frameOverlay.left + frameOverlay.width} y1={overlay.top + overlay.height/2} x2={overlay.left + overlay.width} y2={overlay.top + overlay.height/2} stroke="#FBBF24" strokeWidth="0.45" markerEnd="url(#margin-arrow)" />
+              </svg>}
+              <span className="pointer-events-none absolute rounded bg-[#422006]/90 px-1 py-0.5 text-[9px] font-mono text-amber-200" style={{ left: (overlay.left+overlay.width/2)+'%', top: (frameOverlay?.top ?? overlay.top)+(overlay.top-(frameOverlay?.top ?? overlay.top))/2+'%' }}>{geometryMargins.top} px</span>
+              <span className="pointer-events-none absolute rounded bg-[#422006]/90 px-1 py-0.5 text-[9px] font-mono text-amber-200" style={{ left: (overlay.left+overlay.width/2)+'%', top: ((frameOverlay?.top ?? overlay.top)+(frameOverlay?.height ?? overlay.height)+overlay.top+overlay.height)/2+'%' }}>{geometryMargins.bottom} px</span>
+              <span className="pointer-events-none absolute rounded bg-[#422006]/90 px-1 py-0.5 text-[9px] font-mono text-amber-200" style={{ left: ((frameOverlay?.left ?? overlay.left)+overlay.left)/2+'%', top: (overlay.top+overlay.height/2)+'%' }}>{geometryMargins.left} px</span>
+              <span className="pointer-events-none absolute rounded bg-[#422006]/90 px-1 py-0.5 text-[9px] font-mono text-amber-200" style={{ left: ((frameOverlay?.left ?? overlay.left)+(frameOverlay?.width ?? overlay.width)+overlay.left+overlay.width)/2+'%', top: (overlay.top+overlay.height/2)+'%' }}>{geometryMargins.right} px</span>
+            </>}
             {contourPolygon && contourPolygon.length > 2 && (
               <svg
                 viewBox={
@@ -801,8 +845,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             )}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[#CBD5E1]">
-            <span className="inline-flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border-2 border-[#2563EB]" /> Граница облачка</span>
-            <span className="inline-flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border-2 border-dashed border-[#38BDF8]" /> Область чтения OCR</span>
+            {showSelectionFrame && <span className="inline-flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border-2 border-[#2563EB]" /> Область поиска (ограничение)</span>}
+            {showMargins && <span className="inline-flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm border-2 border-dashed border-[#38BDF8]" /> Область чтения (текст OCR)</span>}
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className="text-[10px] text-[#94A3B8]">
@@ -846,52 +890,41 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         </div>
 
         <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-white">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#60A5FA]" />
-            Параметры выделения
-          </div>
-          <p className="mb-3 text-[9px] leading-relaxed text-[#94A3B8]">
-            Значения в пикселях относительно найденной текстовой области. Плюс расширяет захват, минус сужает. Каждую сторону можно двигать отдельно, в том числе за контур окна.
-          </p>
-          {([
-            ['left', 'Влево / левая сторона'],
-            ['right', 'Вправо / правая сторона'],
-            ['top', 'Вверх / верхняя сторона'],
-            ['bottom', 'Вниз / нижняя сторона'],
-          ] as [keyof FrameGeometryMarginsPx, string][]).map(([side, label]) => (
-            <label key={side} className="mb-3 block">
-              <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[#CBD5E1]">
-                <span>{label}</span>
-                <span className="font-mono-tabular font-semibold text-white">{geometryMargins[side]} px</span>
-              </div>
-              <input
-                type="range"
-                min="-80"
-                max="160"
-                step="1"
-                value={geometryMargins[side]}
-                onChange={(event) => updateMargin(side, Number(event.target.value))}
-                className="w-full accent-[#3B82F6]"
-              />
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-white"><SlidersHorizontal className="h-3.5 w-3.5 text-[#60A5FA]" />Настройка выделения</div>
+          <p className="mb-3 text-[9px] leading-relaxed text-[#94A3B8]">Отступы задают внутреннюю область чтения; max expansion задаёт жёсткую внешнюю границу, а соседние облачка удерживают промежуток.</p>
+          <label className="block text-[10px] text-[#94A3B8]">Тип облачка / окна
+            <select value={selectedShape} onChange={(event) => { const shape = event.target.value as FrameShape; setSelectedShape(shape); setTemplateLabel(FRAME_SHAPE_LABELS[shape]); }} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 text-[10px] text-white outline-none">
+              {Object.entries(FRAME_SHAPE_LABELS).map(([shape,label]) => <option key={shape} value={shape}>{label}</option>)}
+            </select>
+          </label>
+          <div className="mt-3 text-[10px] font-semibold text-[#CBD5E1]">Отступы от текста (px)</div>
+          <div className="mt-2 grid grid-cols-2 gap-2">{([['top','Сверху'],['bottom','Снизу'],['left','Слева'],['right','Справа']] as [keyof FrameGeometryMarginsPx,string][]).map(([side,label]) => (
+            <label key={side} className="text-[10px] text-[#94A3B8]">{label}
+              <input type="number" min="-80" max="160" step="1" value={geometryMargins[side]} onChange={(event) => updateMargin(side,Math.max(-80,Math.min(160,Number(event.target.value)||0)))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 font-mono-tabular text-xs text-white" />
             </label>
-          ))}
-          <div className="flex items-center justify-between gap-2 text-[9px] text-[#64748B]">
-            <span>Сужение −80 px</span>
-            <span>Расширение +160 px</span>
+          ))}</div>
+          <div className="mt-3 text-[10px] font-semibold text-[#CBD5E1]">Макс. расширение (px)</div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="text-[10px] text-[#94A3B8]">По ширине
+              <input type="number" min="0" max="160" value={maxExpandPx.width} onChange={(event) => { setMaxExpandPx((v) => ({...v,width:Math.max(0,Math.min(160,Number(event.target.value)||0))})); setContourPolygon(undefined); }} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 font-mono-tabular text-xs text-white" />
+            </label>
+            <label className="text-[10px] text-[#94A3B8]">По высоте
+              <input type="number" min="0" max="160" value={maxExpandPx.height} onChange={(event) => { setMaxExpandPx((v) => ({...v,height:Math.max(0,Math.min(160,Number(event.target.value)||0))})); setContourPolygon(undefined); }} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 font-mono-tabular text-xs text-white" />
+            </label>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setGeometryMargins(DEFAULT_MARGINS);
-              setContourPolygon(undefined);
-            }}
-            className="mt-2 rounded-md border border-[#334155] px-2 py-1 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"
-          >
-            Сбросить отступы
-          </button>
+          <label className="mt-3 block text-[10px] text-[#94A3B8]">Минимальный зазор до другого облачка (px)
+            <input type="number" min="0" max="160" value={minNeighborGapPx} onChange={(event) => { setMinNeighborGapPx(Math.max(0,Math.min(160,Number(event.target.value)||0))); setContourPolygon(undefined); }} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 font-mono-tabular text-xs text-white" />
+          </label>
+          <div className="mt-3 space-y-2">
+            <label className="flex items-center gap-2 text-[10px] text-[#CBD5E1]"><input type="checkbox" checked={showSelectionFrame} onChange={(event) => setShowSelectionFrame(event.target.checked)} className="accent-[#2563EB]" />Показывать рамку выделения</label>
+            <label className="flex items-center gap-2 text-[10px] text-[#CBD5E1]"><input type="checkbox" checked={showMargins} onChange={(event) => setShowMargins(event.target.checked)} className="accent-[#2563EB]" />Показывать отступы</label>
+          </div>
+          <button type="button" disabled={isRecognizing} onClick={() => void recognizeSelectedWindow()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-45"><ScanText className="h-3.5 w-3.5" />{isRecognizing ? 'Распознавание…' : 'Распознать текст'}</button>
+          <button type="button" onClick={() => { setGeometryMargins(DEFAULT_MARGINS); setMaxExpandPx(DEFAULT_MAX_EXPAND_PX); setMinNeighborGapPx(DEFAULT_MIN_NEIGHBOR_GAP_PX); setShowSelectionFrame(true); setShowMargins(true); setContourPolygon(undefined); }} className="mt-2 w-full rounded-md border border-[#334155] px-2 py-1.5 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]">Сбросить</button>
         </div>
 
         <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
+          <div className="mb-2 text-xs font-semibold text-white">Распознанный текст</div>        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
           <div className="mb-2 text-xs font-semibold text-white">Распознанный текст</div>
           <textarea
             value={correctedText}
@@ -908,7 +941,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               className="flex items-center justify-center gap-2 rounded-lg bg-[#15803D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-45"
             >
               <Save className="h-3.5 w-3.5" />
-              {isSaving ? 'Сохранение…' : 'Сохранить изменения'}
+              {isSaving ? 'Сохранение…' : 'Сохранить правило'}
             </button>
             <button
               type="button"

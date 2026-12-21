@@ -34,6 +34,7 @@ import {
   hasDarkTextOnLightBackground,
   hasUniformChromaticTextOnLightBackground,
   isContourPolygonNearTextBounds,
+  isSystemUiEdgeArtifact,
 } from './ocrArtworkGuards';
 import {
   applyFrameGeometryMargins,
@@ -739,8 +740,12 @@ function clusterAndSortBoxes(
   direction: ReadingDirection,
   mode: PipelineMode,
   userWords?: Set<string>,
-  selectionMode: OcrSelectionMode = 'combined'
+  selectionMode: OcrSelectionMode = 'combined',
+  pageHeight = Number.POSITIVE_INFINITY
 ): { lines: OcrLineBox[]; groupedBlocks: OcrGroupedBlock[] } {
+  rawBoxes = rawBoxes.filter((box) =>
+    !isSystemUiEdgeArtifact(box.text, box.bbox, pageHeight, box.frameKind)
+  );
   if (selectionMode !== 'combined') {
     rawBoxes = rawBoxes.filter((box) => includeOcrFrame(box.frameKind, selectionMode));
   }
@@ -4816,8 +4821,12 @@ export async function runComicOcr(params: {
                       : 'floating_caption';
               if (!includeOcrFrame(frameKind, selectionMode)) continue;
               const isNarrationBox = frameKind !== 'speech' && frameKind !== 'spiky';
+              const safeFinalGroup = finalGroup.filter((g) =>
+                !isSystemUiEdgeArtifact(g.cleaned, g.docBox, srcH, ringKind)
+              );
+              if (safeFinalGroup.length === 0) continue;
 
-              for (const g of finalGroup) {
+              for (const g of safeFinalGroup) {
                 passA.push({
                   text: g.cleaned,
                   confidence: g.confidence,
@@ -4933,6 +4942,13 @@ export async function runComicOcr(params: {
                       const cleaned = cleanLine(line.text, mode, userWords);
                       if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox, 1.18)) continue;
                       if (!isValidComicText(cleaned)) continue;
+                      const lineDocBox = {
+                        x0: Math.max(0, Math.round((cropX0 + line.bbox.x0 / cropScale) / scale)),
+                        y0: Math.max(0, offsetY + Math.round((cropY0 + line.bbox.y0 / cropScale) / scale)),
+                        x1: Math.min(srcW, Math.round((cropX0 + line.bbox.x1 / cropScale) / scale)),
+                        y1: Math.min(srcH, offsetY + Math.round((cropY0 + line.bbox.y1 / cropScale) / scale)),
+                      };
+                      if (isSystemUiEdgeArtifact(cleaned, lineDocBox, srcH, isoFrameKind)) continue;
                       // Inside a confirmed isolated bubble outline there is no artwork/trees,
                       // so accept stylized comic lines down to conf=22 instead of dropping middle lines!
                       if (line.confidence < 22) continue;
@@ -5237,6 +5253,10 @@ export async function runComicOcr(params: {
                   x1: Math.round(roi.x1 / scale),
                   y1: offsetY + Math.round(roi.y1 / scale),
                 };
+                if (
+                  (roiDocBox.y0 < 48 || roiDocBox.y1 > srcH - 64) &&
+                  ring !== 'speech' && ring !== 'spiky'
+                ) return false;
                 const matchingLines = passA.filter((pb) => {
                   if (boxIoU(pb.bbox, roiDocBox) > 0.16) return true;
                   const cx = (pb.bbox.x0 + pb.bbox.x1) / 2;
@@ -5266,6 +5286,9 @@ export async function runComicOcr(params: {
                 // duplicate OCR lines are merged downstream by mergeDualPassBoxes.
                 const candidateFrameKind =
                   ring ?? matchingLines.find((line) => line.frameKind)?.frameKind;
+                if (matchingLines.length > 0 && matchingLines.every((line) =>
+                  isSystemUiEdgeArtifact(line.text, line.bbox, srcH, candidateFrameKind)
+                )) return false;
                 if (!includeOcrFrame(candidateFrameKind, selectionMode)) return false;
                 if (selectionMode === 'all_rectangles' && (ring !== null || isNeutralPanel || isColorPanel)) return true;
                 if (matchingLines.length === 0) return true;
@@ -5377,27 +5400,48 @@ export async function runComicOcr(params: {
                 const extraPad = matchedBehaviorTpl?.paddingExpandPx
                   ? Math.max(0, Math.min(16, Math.round(matchedBehaviorTpl.paddingExpandPx)))
                   : 0;
-                const roi = matchedBehaviorTpl?.geometryMarginsPx
-                  ? applyFrameGeometryMargins(
-                      innerRoi,
-                      {
-                        left: matchedBehaviorTpl.geometryMarginsPx.left * scale,
-                        right: matchedBehaviorTpl.geometryMarginsPx.right * scale,
-                        top: matchedBehaviorTpl.geometryMarginsPx.top * scale,
-                        bottom: matchedBehaviorTpl.geometryMarginsPx.bottom * scale,
-                      },
-                      normalCanvas.width,
-                      normalCanvas.height
-                    )
-                  : extraPad > 0
-                    ? {
-                        ...innerRoi,
-                        x0: Math.max(0, innerRoi.x0 - extraPad),
-                        y0: Math.max(0, innerRoi.y0 - extraPad),
-                        x1: Math.min(normalCanvas.width, innerRoi.x1 + extraPad),
-                        y1: Math.min(normalCanvas.height, innerRoi.y1 + extraPad),
-                      }
-                    : innerRoi;
+                const maxExpandPx = {
+                  width: (matchedBehaviorTpl?.maxExpandPx?.width ?? 40) * scale,
+                  height: (matchedBehaviorTpl?.maxExpandPx?.height ?? 40) * scale,
+                };
+                const minNeighborGapPx = (matchedBehaviorTpl?.minNeighborGapPx ?? 16) * scale;
+                const neighborBoxes = lightRois
+                  .filter((other) => other !== rawRoi)
+                  .map((other) => ({ x0: other.x0, y0: other.y0, x1: other.x1, y1: other.y1 }));
+                const roiDocBox = {
+                  x0: Math.round(rawRoi.x0 / scale),
+                  y0: offsetY + Math.round(rawRoi.y0 / scale),
+                  x1: Math.round(rawRoi.x1 / scale),
+                  y1: offsetY + Math.round(rawRoi.y1 / scale),
+                };
+                const roiMatchingLines = passA.filter((line) => {
+                  if (boxIoU(line.bbox, roiDocBox) > 0.16) return true;
+                  const cx = (line.bbox.x0 + line.bbox.x1) / 2;
+                  const cy = (line.bbox.y0 + line.bbox.y1) / 2;
+                  return cx >= roiDocBox.x0 - 8 && cx <= roiDocBox.x1 + 8 &&
+                    cy >= roiDocBox.y0 - 8 && cy <= roiDocBox.y1 + 8;
+                });
+                const textAnchor = roiMatchingLines.length > 0 ? {
+                  x0: Math.min(...roiMatchingLines.map((line) => line.bbox.x0 * scale)),
+                  y0: Math.min(...roiMatchingLines.map((line) => (line.bbox.y0 - offsetY) * scale)),
+                  x1: Math.max(...roiMatchingLines.map((line) => line.bbox.x1 * scale)),
+                  y1: Math.max(...roiMatchingLines.map((line) => (line.bbox.y1 - offsetY) * scale)),
+                } : rawRoi;
+                const storedMargins = matchedBehaviorTpl?.geometryMarginsPx ?? {
+                  left: extraPad, right: extraPad, top: extraPad, bottom: extraPad,
+                };
+                const roi = applyFrameGeometryMargins(
+                  textAnchor,
+                  {
+                    left: storedMargins.left * scale,
+                    right: storedMargins.right * scale,
+                    top: storedMargins.top * scale,
+                    bottom: storedMargins.bottom * scale,
+                  },
+                  normalCanvas.width,
+                  normalCanvas.height,
+                  { maxExpandPx, minNeighborGapPx, otherBoxes: neighborBoxes }
+                );
 
                 const isGrayBlock =
                   !roiRing &&
@@ -5547,13 +5591,28 @@ export async function runComicOcr(params: {
                 // Adaptive flowing text contour pass (works for white, gray, colored & dark bubbles,
                 // hugs all lines with space-width side margin and stays clamped inside confirmed bubble walls!)
                 const contourSearchPad = roiRing !== null ? 4 : 10;
-                const contourSearchRoi = roiRing !== null ? innerRoi : rawRoi;
-                const adaptiveContourCrop = buildAdaptiveContourOcrCanvas(normalCanvas, {
-                  x0: Math.max(0, contourSearchRoi.x0 - contourSearchPad),
-                  y0: Math.max(0, contourSearchRoi.y0 - contourSearchPad),
-                  x1: Math.min(normalCanvas.width, contourSearchRoi.x1 + contourSearchPad),
-                  y1: Math.min(normalCanvas.height, contourSearchRoi.y1 + contourSearchPad),
-                });
+                const contourSearchRoi = roi;
+                const contourCropX0 = Math.max(0, contourSearchRoi.x0 - contourSearchPad);
+                const contourCropY0 = Math.max(0, contourSearchRoi.y0 - contourSearchPad);
+                const adaptiveContourCrop = buildAdaptiveContourOcrCanvas(
+                  normalCanvas,
+                  {
+                    x0: contourCropX0,
+                    y0: contourCropY0,
+                    x1: Math.min(normalCanvas.width, contourSearchRoi.x1 + contourSearchPad),
+                    y1: Math.min(normalCanvas.height, contourSearchRoi.y1 + contourSearchPad),
+                  },
+                  {
+                    maxExpandPx,
+                    minNeighborGapPx,
+                    otherBoxes: neighborBoxes.map((box) => ({
+                      x0: box.x0 - contourCropX0,
+                      y0: box.y0 - contourCropY0,
+                      x1: box.x1 - contourCropX0,
+                      y1: box.y1 - contourCropY0,
+                    })),
+                  }
+                );
                 if (adaptiveContourCrop) {
                   const clampBox = {
                     x0: Math.round(contourSearchRoi.x0 / scale),
@@ -5651,6 +5710,11 @@ export async function runComicOcr(params: {
                     foundLines = dpLines;
                   }
                 }
+
+                const pass2FrameKind = roiRing ?? (isNeutralPanel ? 'rect_box' : prepared.frameKind);
+                foundLines = foundLines.filter((line) =>
+                  !isSystemUiEdgeArtifact(line.text, line.bbox, srcH, pass2FrameKind)
+                );
 
                 // Filter short unframed hallucinations on Pass 2 ROIs as well
                 if (!roiRing && foundLines.length > 0) {
@@ -6188,7 +6252,7 @@ export async function runComicOcr(params: {
           }
 
           if (onChunkResult && regions.length > 1 && allBoxes.length > 0) {
-            const partial = clusterAndSortBoxes(allBoxes, direction, mode, userWords, selectionMode);
+            const partial = clusterAndSortBoxes(allBoxes, direction, mode, userWords, selectionMode, srcH);
             onChunkResult(
               {
                 lines: partial.lines,
@@ -6245,7 +6309,7 @@ export async function runComicOcr(params: {
   }
 
   onProgress?.('Анализ ролей диктора и эмоций реплик...', 0.95);
-  const { lines, groupedBlocks } = clusterAndSortBoxes(rawBoxes, direction, mode, userWords, selectionMode);
+  const { lines, groupedBlocks } = clusterAndSortBoxes(rawBoxes, direction, mode, userWords, selectionMode, srcH);
 
   return {
     lines,
@@ -6897,7 +6961,12 @@ export async function runOcrOnSingleCropWithMeta(
   bbox: { x0: number; y0: number; x1: number; y1: number },
   lang: OcrLanguage = 'rus',
   userWords?: Iterable<string>,
-  options?: { expandPx?: number }
+  options?: {
+    expandPx?: number;
+    maxExpandPx?: { width: number; height: number };
+    minNeighborGapPx?: number;
+    otherBoxes?: Array<{ x0: number; y0: number; x1: number; y1: number }>;
+  }
 ): Promise<{ text: string; fontStyle: DetectedFontStyle; contourPolygon?: ContourPoint[] }> {
   const { width, height } = getSourceDims(src);
   // Manual drawn boxes default to expandPx = 0 so they never grow into black bubble borders.
@@ -6945,7 +7014,13 @@ export async function runOcrOnSingleCropWithMeta(
   let contourPolygonDoc: ContourPoint[] | undefined;
   if (rsCtx) {
     drawSourceRegion(src, x0, y0, sw, sh, rsCtx, 0, 0, sw, sh);
-    adaptiveCrop = buildAdaptiveContourOcrCanvas(rawSourceCrop, { x0: 0, y0: 0, x1: sw, y1: sh });
+    adaptiveCrop = buildAdaptiveContourOcrCanvas(rawSourceCrop, { x0: 0, y0: 0, x1: sw, y1: sh }, {
+      maxExpandPx: options?.maxExpandPx,
+      minNeighborGapPx: options?.minNeighborGapPx,
+      otherBoxes: (options?.otherBoxes ?? []).map((box) => ({
+        x0: box.x0 - x0, y0: box.y0 - y0, x1: box.x1 - x0, y1: box.y1 - y0,
+      })),
+    });
     if (adaptiveCrop && adaptiveCrop.polygonDoc.length >= 3) {
       contourPolygonDoc = adaptiveCrop.polygonDoc.map((p) => ({
         x: Math.round(x0 + p.x),

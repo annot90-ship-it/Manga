@@ -1,5 +1,29 @@
 export type TextBounds = { x0: number; y0: number; x1: number; y1: number };
 
+/** Filters single glyphs and phone/tablet status-bar clock artifacts. */
+export function isSystemUiEdgeArtifact(
+  text: string,
+  bounds: TextBounds,
+  pageHeight: number,
+  frameKind?: string | null
+): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const compact = trimmed.replace(/[^\p{L}\p{N}:.,]/gu, '');
+  const nearEdge = bounds.y0 < 48 || bounds.y1 > pageHeight - 64;
+  const clockDigits = compact.toLowerCase()
+    .replace(/[оo]/gu, '0').replace(/[з]/gu, '3').replace(/[б]/gu, '6')
+    .replace(/[ч]/gu, '4').replace(/[іiлl|]/gu, '1');
+  if (nearEdge && /^(?:[01]?\d|2[0-3])[:.][0-5]\d$/u.test(clockDigits)) return true;
+  const letters = compact.match(/\p{L}/gu) ?? [];
+  const words = compact.match(/\p{L}{2,}/gu) ?? [];
+  const digits = compact.match(/\p{N}/gu) ?? [];
+  const confirmedSpeech = frameKind === 'speech' || frameKind === 'spiky';
+  if (letters.length === 1 && words.length === 0 && digits.length === 0 && !confirmedSpeech) return true;
+  const statusToken = /^[0-9оозбчіil|]{1,3}$/iu.test(compact);
+  return nearEdge && statusToken && !confirmedSpeech;
+}
+
 /** Count Russian letters and digits so numeric titles are not treated as short OCR fragments. */
 export function countCyrillicAndDigits(text: string): number {
   return (text.match(/[а-яё0-9]/giu) ?? []).length;

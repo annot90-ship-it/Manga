@@ -140,6 +140,22 @@ export interface FrameGeometryMarginsPx {
   bottom: number;
 }
 
+export interface FrameMaxExpandPx { width: number; height: number; }
+export const DEFAULT_FRAME_GEOMETRY_MARGINS: FrameGeometryMarginsPx = { left: 12, right: 12, top: 12, bottom: 12 };
+export const DEFAULT_MAX_EXPAND_PX: FrameMaxExpandPx = { width: 40, height: 40 };
+export const DEFAULT_MIN_NEIGHBOR_GAP_PX = 16;
+
+export function normalizeFrameMaxExpandPx(input?: Partial<FrameMaxExpandPx> | null): FrameMaxExpandPx | undefined {
+  if (!input) return undefined;
+  const limit = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+    ? Math.max(0, Math.min(160, Math.round(v))) : 40;
+  return { width: limit(input.width), height: limit(input.height) };
+}
+export function normalizeMinNeighborGapPx(input: unknown): number | undefined {
+  if (typeof input !== 'number' || !Number.isFinite(input)) return undefined;
+  return Math.max(0, Math.min(160, Math.round(input)));
+}
+
 export function normalizeFrameGeometryMargins(
   input?: Partial<FrameGeometryMarginsPx> | null
 ): FrameGeometryMarginsPx | undefined {
@@ -159,39 +175,57 @@ export function normalizeFrameGeometryMargins(
 
 /** Apply side-specific OCR crop margins while keeping a valid rectangle inside the page. */
 export function applyFrameGeometryMargins<T extends {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
+  x0: number; y0: number; x1: number; y1: number;
 }>(
   bbox: T,
   margins: Partial<FrameGeometryMarginsPx> | null | undefined,
   width: number,
-  height: number
+  height: number,
+  constraints?: {
+    maxExpandPx?: Partial<FrameMaxExpandPx> | null;
+    minNeighborGapPx?: number;
+    otherBoxes?: Array<{ x0: number; y0: number; x1: number; y1: number }>;
+  }
 ): T {
-  const m = normalizeFrameGeometryMargins(margins) ?? {
-    left: 0, right: 0, top: 0, bottom: 0,
-  };
+  const m = normalizeFrameGeometryMargins(margins) ?? { left: 0, right: 0, top: 0, bottom: 0 };
   const maxX = Math.max(8, Math.floor(width));
   const maxY = Math.max(8, Math.floor(height));
   let x0 = Math.max(0, Math.min(maxX - 8, Math.round(bbox.x0 - m.left)));
   let y0 = Math.max(0, Math.min(maxY - 8, Math.round(bbox.y0 - m.top)));
   let x1 = Math.max(8, Math.min(maxX, Math.round(bbox.x1 + m.right)));
   let y1 = Math.max(8, Math.min(maxY, Math.round(bbox.y1 + m.bottom)));
-  if (x1 - x0 < 8) {
-    const center = (x0 + x1) / 2;
-    x0 = Math.max(0, Math.min(maxX - 8, Math.round(center - 4)));
-    x1 = x0 + 8;
+  const maxExpand = normalizeFrameMaxExpandPx(constraints?.maxExpandPx);
+  if (maxExpand) {
+    x0 = Math.max(x0, bbox.x0 - maxExpand.width);
+    x1 = Math.min(x1, bbox.x1 + maxExpand.width);
+    y0 = Math.max(y0, bbox.y0 - maxExpand.height);
+    y1 = Math.min(y1, bbox.y1 + maxExpand.height);
   }
-  if (y1 - y0 < 8) {
-    const center = (y0 + y1) / 2;
-    y0 = Math.max(0, Math.min(maxY - 8, Math.round(center - 4)));
-    y1 = y0 + 8;
+  const neighbors = (constraints?.otherBoxes ?? []).filter((o) =>
+    Number.isFinite(o.x0) && Number.isFinite(o.y0) && Number.isFinite(o.x1) &&
+    Number.isFinite(o.y1) && o.x1 > o.x0 && o.y1 > o.y0
+  );
+  if (neighbors.length) {
+    const gap = normalizeMinNeighborGapPx(constraints?.minNeighborGapPx) ?? DEFAULT_MIN_NEIGHBOR_GAP_PX;
+    const left = neighbors.filter((o) => o.x1 <= bbox.x0 && o.y1 > bbox.y0 && o.y0 < bbox.y1).map((o) => o.x1);
+    const right = neighbors.filter((o) => o.x0 >= bbox.x1 && o.y1 > bbox.y0 && o.y0 < bbox.y1).map((o) => o.x0);
+    const top = neighbors.filter((o) => o.y1 <= bbox.y0 && o.x1 > bbox.x0 && o.x0 < bbox.x1).map((o) => o.y1);
+    const bottom = neighbors.filter((o) => o.y0 >= bbox.y1 && o.x1 > bbox.x0 && o.x0 < bbox.x1).map((o) => o.y0);
+    if (left.length) { const edge = Math.max(...left) + gap; if (x0 < edge) x0 = Math.min(bbox.x0, edge); }
+    if (right.length) { const edge = Math.min(...right) - gap; if (x1 > edge) x1 = Math.max(bbox.x1, edge); }
+    if (top.length) { const edge = Math.max(...top) + gap; if (y0 < edge) y0 = Math.min(bbox.y0, edge); }
+    if (bottom.length) { const edge = Math.min(...bottom) - gap; if (y1 > edge) y1 = Math.max(bbox.y1, edge); }
   }
+  x0 = Math.max(0, Math.min(maxX - 8, x0));
+  y0 = Math.max(0, Math.min(maxY - 8, y0));
+  x1 = Math.max(8, Math.min(maxX, x1));
+  y1 = Math.max(8, Math.min(maxY, y1));
+  if (x1 - x0 < 8) { x0 = Math.max(0, Math.min(maxX - 8, Math.round((x0 + x1) / 2 - 4))); x1 = x0 + 8; }
+  if (y1 - y0 < 8) { y0 = Math.max(0, Math.min(maxY - 8, Math.round((y0 + y1) / 2 - 4))); y1 = y0 + 8; }
   return { ...bbox, x0, y0, x1, y1 };
 }
 
-export interface FrameTemplate {
+export interface FrameTemplate {export interface FrameTemplate {
   id: string;
   label: string;
   role: FrameTemplateRole;
@@ -206,6 +240,8 @@ export interface FrameTemplate {
   /** Дополнительный безопасный отступ захвата текста (0–16 px) */
   paddingExpandPx?: number;
   geometryMarginsPx?: FrameGeometryMarginsPx;
+  maxExpandPx?: FrameMaxExpandPx;
+  minNeighborGapPx?: number;
   fingerprint: FrameVisualFingerprint;
   createdAt: number;
 }
@@ -215,8 +251,10 @@ export function normalizeTemplateBehavior(input?: {
   verticalMergeBoost?: unknown;
   paddingExpandPx?: unknown;
   geometryMarginsPx?: Partial<FrameGeometryMarginsPx> | null;
-}): Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx' | 'geometryMarginsPx'> {
-  const out: Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx' | 'geometryMarginsPx'> = {};
+  maxExpandPx?: Partial<FrameMaxExpandPx> | null;
+  minNeighborGapPx?: unknown;
+}): Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx' | 'geometryMarginsPx' | 'maxExpandPx' | 'minNeighborGapPx'> {
+  const out: Pick<FrameTemplate, 'forceSingleBlock' | 'verticalMergeBoost' | 'paddingExpandPx' | 'geometryMarginsPx' | 'maxExpandPx' | 'minNeighborGapPx'> = {};
   if (input?.forceSingleBlock === true) {
     out.forceSingleBlock = true;
   }
@@ -230,6 +268,10 @@ export function normalizeTemplateBehavior(input?: {
   }
   const geometryMarginsPx = normalizeFrameGeometryMargins(input?.geometryMarginsPx);
   if (geometryMarginsPx) out.geometryMarginsPx = geometryMarginsPx;
+  const maxExpandPx = normalizeFrameMaxExpandPx(input?.maxExpandPx);
+  if (maxExpandPx) out.maxExpandPx = maxExpandPx;
+  const minNeighborGapPx = normalizeMinNeighborGapPx(input?.minNeighborGapPx);
+  if (minNeighborGapPx !== undefined) out.minNeighborGapPx = minNeighborGapPx;
   return out;
 }
 
@@ -239,7 +281,8 @@ export function hasTemplateBehaviorRules(tpl?: FrameTemplate | null): boolean {
     tpl.forceSingleBlock ||
       (typeof tpl.verticalMergeBoost === 'number' && tpl.verticalMergeBoost > 1.0) ||
       (typeof tpl.paddingExpandPx === 'number' && tpl.paddingExpandPx > 0) ||
-      Boolean(tpl.geometryMarginsPx)
+      Boolean(tpl.geometryMarginsPx) || Boolean(tpl.maxExpandPx) ||
+      typeof tpl.minNeighborGapPx === 'number'
   );
 }
 
@@ -1301,6 +1344,8 @@ export function recordFrameTemplate(params: {
   verticalMergeBoost?: number;
   paddingExpandPx?: number;
   geometryMarginsPx?: Partial<FrameGeometryMarginsPx>;
+  maxExpandPx?: Partial<FrameMaxExpandPx>;
+  minNeighborGapPx?: number;
   fingerprint: FrameVisualFingerprint;
 }): OcrCorrectionsDatabase {
   const db = loadCorrectionsDb();
@@ -1341,6 +1386,8 @@ export function updateFrameTemplate(
       | 'verticalMergeBoost'
       | 'paddingExpandPx'
       | 'geometryMarginsPx'
+      | 'maxExpandPx'
+      | 'minNeighborGapPx'
     >
   >
 ): OcrCorrectionsDatabase {
@@ -1366,6 +1413,16 @@ export function updateFrameTemplate(
       const norm = normalizeTemplateBehavior({ geometryMarginsPx: patch.geometryMarginsPx });
       if (norm.geometryMarginsPx) merged.geometryMarginsPx = norm.geometryMarginsPx;
       else delete merged.geometryMarginsPx;
+    }
+    if ('maxExpandPx' in patch) {
+      const norm = normalizeTemplateBehavior({ maxExpandPx: patch.maxExpandPx });
+      if (norm.maxExpandPx) merged.maxExpandPx = norm.maxExpandPx;
+      else delete merged.maxExpandPx;
+    }
+    if ('minNeighborGapPx' in patch) {
+      const norm = normalizeTemplateBehavior({ minNeighborGapPx: patch.minNeighborGapPx });
+      if (norm.minNeighborGapPx !== undefined) merged.minNeighborGapPx = norm.minNeighborGapPx;
+      else delete merged.minNeighborGapPx;
     }
     db.frameTemplates[idx] = merged;
     saveCorrectionsDb(db);

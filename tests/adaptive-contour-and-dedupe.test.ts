@@ -14,6 +14,7 @@ import {
   hasDarkTextOnLightBackground,
   hasUniformChromaticTextOnLightBackground,
   isContourPolygonNearTextBounds,
+  isSystemUiEdgeArtifact,
 } from '../src/utils/ocrArtworkGuards.ts';
 import {
   applyCorrectionsToText,
@@ -550,4 +551,51 @@ test('saved bubble geometry rule also matches a stretched bubble of the same sha
   };
   const matched = matchStrictBehaviorTemplate(stretchedFingerprint, [template], 'speech');
   assert.equal(matched?.id, template.id);
+});
+
+test('frame expansion is capped independently on all four sides', () => {
+  const adjusted = applyFrameGeometryMargins({ x0: 100, y0: 90, x1: 200, y1: 170 },
+    { left: 80, right: 80, top: 80, bottom: 80 }, 320, 260,
+    { maxExpandPx: { width: 12, height: 15 }, minNeighborGapPx: 16 });
+  assert.deepEqual(adjusted, { x0: 88, y0: 75, x1: 212, y1: 185 });
+});
+
+test('neighbour barriers preserve 16px clearance around adjacent spiky bubbles', () => {
+  const adjusted = applyFrameGeometryMargins({ x0: 100, y0: 100, x1: 200, y1: 200 },
+    { left: 40, right: 40, top: 40, bottom: 40 }, 320, 300, {
+      maxExpandPx: { width: 40, height: 40 }, minNeighborGapPx: 16,
+      otherBoxes: [
+        { x0: 20, y0: 120, x1: 80, y1: 180 }, { x0: 220, y0: 120, x1: 280, y1: 180 },
+        { x0: 120, y0: 20, x1: 180, y1: 80 }, { x0: 120, y0: 220, x1: 180, y1: 280 },
+      ],
+    });
+  assert.deepEqual(adjusted, { x0: 96, y0: 96, x1: 204, y1: 204 });
+});
+
+test('adaptive contour respects max expansion and stops at a neighbour ROI', () => {
+  const w = 260, h = 150;
+  const pixels = makeRgbaCanvas(w, h, [255, 255, 255]);
+  drawFakeWordLine(pixels, w, h, 84, 55, 8, 10, 18, [12, 12, 12]);
+  const contour = detectAdaptiveTextContourFromRgba(pixels, w, h, {
+    minPadX: 30, maxPadX: 30, padXRatio: 1, padYRatio: 1,
+    maxExpandPx: { width: 7, height: 6 }, minNeighborGapPx: 16,
+    otherBoxes: [{ x0: 4, y0: 45, x1: 60, y1: 90 }],
+  });
+  assert.ok(contour);
+  for (const line of contour.lines) {
+    assert.ok(line.paddedX0 >= line.x0 - 7);
+    assert.ok(line.paddedX1 <= line.x1 + 7);
+    assert.ok(line.paddedY0 >= line.y0 - 6);
+    assert.ok(line.paddedY1 <= line.y1 + 6);
+    assert.ok(line.paddedX0 - 60 >= 16);
+  }
+});
+
+test('status-bar clock and isolated Cyrillic Z are filtered unless inside confirmed speech', () => {
+  const height = 1200;
+  assert.equal(isSystemUiEdgeArtifact('З', { x0: 20, y0: 1144, x1: 32, y1: 1168 }, height), true);
+  assert.equal(isSystemUiEdgeArtifact('23:47', { x0: 250, y0: 1150, x1: 310, y1: 1175 }, height), true);
+  assert.equal(isSystemUiEdgeArtifact('З', { x0: 90, y0: 300, x1: 106, y1: 320 }, height), true);
+  assert.equal(isSystemUiEdgeArtifact('З', { x0: 90, y0: 300, x1: 106, y1: 320 }, height, 'spiky'), false);
+  assert.equal(isSystemUiEdgeArtifact('23:47', { x0: 250, y0: 1150, x1: 310, y1: 1175 }, height, 'speech'), true);
 });
