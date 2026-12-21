@@ -712,8 +712,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             <div className="text-xs font-semibold text-white">Выбранное окно</div>
             <span className="font-mono-tabular text-[9px] text-[#64748B]">Стр. {selectedWindow.pageIndex + 1}</span>
           </div>
-          <div className="relative flex min-h-[170px] items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2">
-            <img src={selectedWindow.previewDataUrl} alt="Область выбранного окна" className="block max-h-[310px] w-full object-contain" />
+          <div
+            className="relative flex min-h-[170px] max-h-[310px] w-full items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2"
+            style={{ aspectRatio: previewWidth + ' / ' + previewHeight }}
+          >
+            <img src={selectedWindow.previewDataUrl} alt="Область выбранного окна" className="absolute inset-0 h-full w-full object-fill" />
             {overlay && (
               <div
                 className="pointer-events-none absolute border-2 border-[#22C55E] bg-[#22C55E]/10"
