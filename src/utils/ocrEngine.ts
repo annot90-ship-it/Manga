@@ -950,16 +950,25 @@ function clusterAndSortBoxes(
     const text = joinClusterLines(bubble.items, userWords);
     if (!isValidComicText(text)) return;
 
-    // Hard guard against 2-3 char non-dictionary sword/armor/crystal hallucinations (e.g. "ФО", "ЫХ")
-    // that may have slipped past Pass 1.5/Pass 2 when bright glow fooled ring detection.
+    // Hard guard against 1-3 char non-word sword/armor/crystal hallucinations (e.g. "ФО", "ЫХ", "ВЕ").
+    // Note: custom-dictionary.txt (275k forms) includes obscure 2-letter tokens like "фо" and "ве",
+    // so <= 2 Cyrillic letters without punctuation must match real interjections / common words.
     const blkCyrCount = (text.match(/[а-яё]/gi) ?? []).length;
     if (blkCyrCount <= 3 && !/[!?…]/.test(text)) {
       const bareBlk = text.toLowerCase().replace(/[^а-яё]+/giu, '');
+      const isCommonTwo =
+        bareBlk.length <= 2 &&
+        (COMMON_2LETTER_RUSSIAN_WORDS.has(bareBlk) ||
+          SHORT_RUSSIAN_INTERJECTIONS.has(bareBlk) ||
+          VALID_CONSONANT_INTERJECTIONS.has(bareBlk) ||
+          Boolean(userWords?.has(bareBlk)));
       const inDictOrInterj =
-        SHORT_RUSSIAN_INTERJECTIONS.has(bareBlk) ||
-        VALID_CONSONANT_INTERJECTIONS.has(bareBlk) ||
-        Boolean(checkWordInDictionary(bareBlk)) ||
-        Boolean(userWords?.has(bareBlk));
+        bareBlk.length <= 2
+          ? isCommonTwo
+          : SHORT_RUSSIAN_INTERJECTIONS.has(bareBlk) ||
+            VALID_CONSONANT_INTERJECTIONS.has(bareBlk) ||
+            Boolean(checkWordInDictionary(bareBlk)) ||
+            Boolean(userWords?.has(bareBlk));
       if (!inDictOrInterj) return;
     }
 
@@ -1028,9 +1037,27 @@ function clusterAndSortBoxes(
       prevSpeakerGender = analysis.gender;
     }
 
-    const contourPolygon =
+    const rawContourPolygon =
       votePool.find((i) => i.contourPolygon && i.contourPolygon.length >= 3)?.contourPolygon ??
       bubble.items.find((i) => i.contourPolygon && i.contourPolygon.length >= 3)?.contourPolygon;
+    // Never let a stale 1-line contour polygon hide line 2+ of a multi-line bubble (e.g. #14)
+    let contourPolygon: ContourPoint[] | undefined = rawContourPolygon;
+    if (rawContourPolygon && rawContourPolygon.length >= 3) {
+      let py0 = Infinity;
+      let py1 = -Infinity;
+      for (const p of rawContourPolygon) {
+        if (p.y < py0) py0 = p.y;
+        if (p.y > py1) py1 = p.y;
+      }
+      const blkHeight = Math.max(1, bubble.maxY - bubble.minY);
+      const polyHeight = Math.max(0, py1 - py0);
+      if (bubble.items.length >= 2 && polyHeight < blkHeight * 0.72) {
+        contourPolygon = undefined;
+      } else if (polyHeight > blkHeight * 2.2 + 48) {
+        // Also drop runaway contour polygons that leak massively below the recognized text (e.g. #2, #15)
+        contourPolygon = undefined;
+      }
+    }
 
     groupedBlocks.push({
       id: groupNum,
@@ -1163,10 +1190,11 @@ function isLikelyIllustrationRegion(
   if (whiteFrac >= 0.50) return false;
 
   // Allow uniform single-color giant display titles on pure white paper (e.g. purple "ОБЗОР НА 5700 ЗНАКОВ")
-  if (whiteFrac >= 0.24 && palette.size <= 12) return false;
+  if (whiteFrac >= 0.22 && palette.size <= 16) return false;
 
   // Allow crisp black outlined lettering over bright glowing skies/gold panels (e.g. "И ДАЖЕ МЕСТОПОЛОЖЕНИЕ...")
-  if (darkInkFrac >= 0.04 && whiteFrac >= 0.14) return false;
+  // Keep tight enough to reject narrow dark sword hilts over saturated golden glow (#17 ФО).
+  if (darkInkFrac >= 0.045 && darkInkFrac <= 0.36 && whiteFrac >= 0.20) return false;
 
   // Allow neutral achromatic light-gray gradient narrator panels (e.g. ornate metal-framed boxes)
   if (isNeutralFramedPanelBox(canvas, x0, y0, x1, y1)) {
@@ -1470,7 +1498,8 @@ function isArtworkNoiseRegion(
   x0: number,
   y0: number,
   x1: number,
-  y1: number
+  y1: number,
+  options?: { skipSpeedlineCheck?: boolean }
 ): boolean {
   const left = Math.max(0, Math.floor(x0));
   const top = Math.max(0, Math.floor(y0));
@@ -1558,16 +1587,26 @@ function isArtworkNoiseRegion(
     if (stdAvg <= 42) isUniformColoredTitleOnWhite = true;
   }
 
-  const hasCrispBlackOutlinedText = darkNeutralFrac >= 0.035 && whiteFrac >= 0.14;
+  // Uniform single-color giant display titles on pure white paper (e.g. purple "ОБЗОР НА 5700 ЗНАКОВ")
+  // must bypass speedline detection as well (tall condensed purple stems mimic vertical lines).
+  if (isUniformColoredTitleOnWhite) {
+    return false;
+  }
+
+  const hasCrispBlackOutlinedText =
+    darkNeutralFrac >= 0.045 && darkNeutralFrac <= 0.36 && whiteFrac >= 0.20;
 
   if (
-    !isUniformColoredTitleOnWhite &&
     !hasCrispBlackOutlinedText &&
     nonWhiteSamples >= 12 &&
     chromaInkFrac >= 0.42 &&
     whiteFrac < 0.72
   ) {
     return true;
+  }
+
+  if (options?.skipSpeedlineCheck) {
+    return false;
   }
 
   // 2. Vertical speedlines / shadow hatching detector:
@@ -4882,11 +4921,17 @@ export async function runComicOcr(params: {
                       const isoCyr = (cleaned.match(/[а-яё]/gi) ?? []).length;
                       if (isoCyr <= 3 && !/[!?…]/.test(cleaned)) {
                         const bareIso = cleaned.toLowerCase().replace(/[^а-яё]+/giu, '');
-                        if (
-                          !SHORT_RUSSIAN_INTERJECTIONS.has(bareIso) &&
-                          !VALID_CONSONANT_INTERJECTIONS.has(bareIso) &&
-                          !checkWordInDictionary(bareIso)
-                        ) {
+                        const okIso =
+                          bareIso.length <= 2
+                            ? COMMON_2LETTER_RUSSIAN_WORDS.has(bareIso) ||
+                              SHORT_RUSSIAN_INTERJECTIONS.has(bareIso) ||
+                              VALID_CONSONANT_INTERJECTIONS.has(bareIso) ||
+                              Boolean(userWords?.has(bareIso))
+                            : SHORT_RUSSIAN_INTERJECTIONS.has(bareIso) ||
+                              VALID_CONSONANT_INTERJECTIONS.has(bareIso) ||
+                              Boolean(checkWordInDictionary(bareIso)) ||
+                              Boolean(userWords?.has(bareIso));
+                        if (!okIso) {
                           continue;
                         }
                       }
@@ -5537,6 +5582,34 @@ export async function runComicOcr(params: {
                   }
                 }
 
+                // Fallback deslant for slanted white starburst bubbles surrounded by pure black
+                // even if roiRing was missed (e.g. "СРАБОТАЛО. / ЭТО ДЕЙСТВИТЕЛЬ- / НО СРАБОТАЛО!").
+                if (
+                  foundLines.length === 0 &&
+                  !isGrayBlock &&
+                  !isNeutralPanel &&
+                  !isColorPanel &&
+                  roi.x1 - roi.x0 <= normalCanvas.width * 0.65 &&
+                  roi.y1 - roi.y0 <= normalCanvas.height * 0.35
+                ) {
+                  const deslantedPrep = deslantCanvasForOcr(prepared.canvas, -11);
+                  await setPsm(PSM.SINGLE_BLOCK);
+                  const dpRes = await Promise.race([
+                    worker.recognize(deslantedPrep, {}, { blocks: true }),
+                    timeoutPromise(16000),
+                  ]);
+                  const dpLines = collectValidLines(
+                    dpRes.data,
+                    prepared.cropX0,
+                    prepared.cropY0,
+                    prepared.cropScale,
+                    roiRing !== null ? 22 : 34
+                  );
+                  if (dpLines.length > 0) {
+                    foundLines = dpLines;
+                  }
+                }
+
                 // Filter short unframed hallucinations on Pass 2 ROIs as well
                 if (!roiRing && foundLines.length > 0) {
                   const joined = foundLines.map((fl) => fl.text).join(' ').trim();
@@ -5544,7 +5617,15 @@ export async function runComicOcr(params: {
                   const avgC = foundLines.reduce((a, b) => a + b.confidence, 0) / foundLines.length;
                   const bare = joined.toLowerCase().replace(/[^а-яё]+/giu, '');
                   const inDict =
-                    SHORT_RUSSIAN_INTERJECTIONS.has(bare) || checkWordInDictionary(bare);
+                    bare.length <= 2
+                      ? COMMON_2LETTER_RUSSIAN_WORDS.has(bare) ||
+                        SHORT_RUSSIAN_INTERJECTIONS.has(bare) ||
+                        VALID_CONSONANT_INTERJECTIONS.has(bare) ||
+                        Boolean(userWords?.has(bare))
+                      : SHORT_RUSSIAN_INTERJECTIONS.has(bare) ||
+                        VALID_CONSONANT_INTERJECTIONS.has(bare) ||
+                        Boolean(checkWordInDictionary(bare)) ||
+                        Boolean(userWords?.has(bare));
                   if (cyrCnt <= 4) {
                     if (!/[!?…]/.test(joined)) {
                       if ((!inDict && cyrCnt <= 3) || (!inDict && avgC < 92) || avgC < 74) {
@@ -5748,7 +5829,7 @@ export async function runComicOcr(params: {
             // Pass 3a: Targeted dark narration / bold white-on-black title ROIs (e.g. "КОНЕЧНО...", #5-#8)
             const darkRoiBoxes: RawBox[] = [];
             let hadMissedDarkRoi = false;
-            for (let dk = 0; includeOcrFrame('dark_box', selectionMode) && dk < Math.min(darkRois.length, 24); dk++) {
+            for (let dk = 0; includeOcrFrame('dark_box', selectionMode) && dk < Math.min(darkRois.length, 28); dk++) {
               if (dk > 0) {
                 await yieldToUi(12);
               }
@@ -5785,15 +5866,17 @@ export async function runComicOcr(params: {
                 }
               }
 
-              // Validate dark caption background FIRST, and check artwork noise on the
-              // INVERTED canvas (running dark-column speedline detection on raw black background
-              // falsely rejected pure white-on-black captions like #5-#8, "ОН ЗАПОМИНАЛ...", "КОНЕЧНО..."!).
+              // Validate dark caption background FIRST, and skip vertical-speedline rejection
+              // on inverted single-line bold condensed white-on-black lettering (e.g. "КОНЕЧНО...",
+              // "ДОТОШНО И ТЩАТЕЛЬНО.", "ОН ЗАПОМИНАЛ ИСТОРИЮ," — vertical stems give vertToHorizRatio > 5!).
               if (!hasNeutralDarkCaptionBackground(normalCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1)) {
                 continue;
               }
               if (
                 invertedDarkBoxCanvas &&
-                isArtworkNoiseRegion(invertedDarkBoxCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1)
+                isArtworkNoiseRegion(invertedDarkBoxCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1, {
+                  skipSpeedlineCheck: true,
+                })
               ) {
                 continue;
               }
@@ -6004,7 +6087,8 @@ export async function runComicOcr(params: {
                         line.bbox.x0,
                         line.bbox.y0,
                         line.bbox.x1,
-                        line.bbox.y1
+                        line.bbox.y1,
+                        { skipSpeedlineCheck: true }
                       )
                     ) {
                       continue;
@@ -6314,6 +6398,16 @@ const SHORT_RUSSIAN_INTERJECTIONS = new Set([
   'ах', 'ох', 'эх', 'ух', 'ой', 'ай', 'хм', 'эй', 'фу', 'оу',
   'да', 'нет', 'ну', 'аха', 'ха', 'хи', 'хе', 'хо', 'аа', 'оо', 'ээ', 'уу', 'ии',
   'мм', 'ммм', 'гы', 'га', 'ба', 'ого', 'эге', 'тс', 'тсс', 'бр', 'брр', 'пф', 'пфф',
+]);
+
+// Common real 2-letter Russian words allowed without punctuation (prevents obscure 2-letter
+// entries from the 275k custom-dictionary.txt like "фо" / "ве" hallucinated on swords/armor).
+const COMMON_2LETTER_RUSSIAN_WORDS = new Set([
+  'да', 'не', 'ну', 'он', 'мы', 'вы', 'ты', 'ей', 'им', 'их', 'её', 'ее',
+  'же', 'ли', 'бы', 'то', 'на', 'по', 'от', 'до', 'за', 'из', 'ко', 'об',
+  'со', 'во', 'ни', 'но', 'я', 'а', 'в', 'и', 'к', 'о', 'с', 'у',
+  'ах', 'ох', 'эх', 'ух', 'ой', 'ай', 'эй', 'фу', 'хм', 'оу', 'ха', 'хе',
+  'хи', 'хо', 'ау', 'ам', 'уф', 'гм', 'тс', 'пф', 'мм', 'эм', 'бр',
 ]);
 
 function deslantCanvasForOcr(src: HTMLCanvasElement, angleDeg = -11): HTMLCanvasElement {

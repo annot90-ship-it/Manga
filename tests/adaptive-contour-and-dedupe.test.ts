@@ -381,3 +381,26 @@ test('adaptive contour strips lonely narrow vertical phantom blob below-right (#
     `contour must not leak downward into bottom-right lobe (got y1=${contour.bbox.y1})`
   );
 });
+
+test('adaptive contour strips hollow curved right-bottom border arc glued to edge (#2 circle bubble)', () => {
+  const w = 280;
+  const h = 190;
+  const px = makeRgbaCanvas(w, h, [254, 254, 254]);
+
+  // Real single line inside circle bubble
+  drawFakeWordLine(px, w, h, 36, 44, 11, 11, 22, [16, 16, 18]);
+  // Hollow curved right-bottom border arc touching the right & bottom edges
+  for (let t = 0; t < 60; t++) {
+    const x = Math.min(w - 1, 258 - Math.floor(t * 0.9));
+    const y = Math.min(h - 1, 118 + t);
+    drawRect(px, w, h, x, y, x + 3, y + 3, [18, 18, 20]);
+  }
+
+  const contour = detectAdaptiveTextContourFromRgba(px, w, h);
+  assert.ok(contour, 'main line contour should be detected');
+  assert.equal(contour.lines.length, 1, 'hollow curved border arc must be stripped');
+  assert.ok(
+    contour.bbox.y1 < 95,
+    `contour must stay tightly around text line (got y1=${contour.bbox.y1})`
+  );
+});

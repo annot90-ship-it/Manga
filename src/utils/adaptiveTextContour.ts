@@ -629,11 +629,13 @@ export function detectAdaptiveTextContourFromRgba(
     const isPureEdgeFrameBar =
       c.touchesEdge &&
       ((cw >= width * 0.36 && ch <= 12) || (ch >= height * 0.36 && cw <= 12));
-    // Reject broken spiky starburst teeth / panel-top art clusters glued to the crop border
+    // Reject broken spiky starburst teeth / panel-top art clusters / hollow curved bubble arcs glued to crop border
     const isEdgeSpikeCluster =
       c.touchesEdge &&
       fillRatio < 0.28 &&
       (cw >= width * 0.24 || ch >= height * 0.24);
+    const isHollowEdgeArc =
+      c.touchesEdge && fillRatio < 0.17 && Math.max(cw, ch) >= 22;
     const isEdgePanelBlock =
       c.edgeTouchCount >= 2 &&
       (c.area > total * 0.06 || cw >= width * 0.35 || ch >= height * 0.35);
@@ -644,6 +646,7 @@ export function detectAdaptiveTextContourFromRgba(
       isLongThinLine ||
       isPureEdgeFrameBar ||
       isEdgeSpikeCluster ||
+      isHollowEdgeArc ||
       isEdgePanelBlock
     ) {
       continue;
@@ -793,12 +796,14 @@ export function detectAdaptiveTextContourFromRgba(
     return lw >= 3 && lh >= 5;
   });
 
-  // Drop sparse bottom/top phantom "lines" consisting mostly of edge-touching noise
-  // or lonely narrow vertical spikes hanging off the corner of a real text block (e.g. #2, #16).
-  if (validLineGroups.length >= 2) {
+  // Iteratively drop sparse bottom/top phantom "lines" consisting of edge-touching noise,
+  // hollow curved bubble arcs, or lonely narrow vertical spikes hanging off a real text block (#2, #15, #16).
+  let prunedOuter = true;
+  while (prunedOuter && validLineGroups.length >= 2) {
+    prunedOuter = false;
     const maxLineComps = Math.max(...validLineGroups.map((l) => l.comps.length));
     const maxLineW = Math.max(...validLineGroups.map((l) => l.x1 - l.x0 + 1));
-    validLineGroups = validLineGroups.filter((ln, idx) => {
+    const nextGroups = validLineGroups.filter((ln, idx) => {
       const isOuter = idx === 0 || idx === validLineGroups.length - 1;
       if (!isOuter) return true;
       const edgeCount = ln.comps.filter((c) => c.touchesEdge).length;
@@ -806,18 +811,39 @@ export function detectAdaptiveTextContourFromRgba(
       const lh = ln.y1 - ln.y0 + 1;
       const neighbor = idx === 0 ? validLineGroups[1] : validLineGroups[validLineGroups.length - 2];
       const gap = idx === 0 ? neighbor.y0 - ln.y1 : ln.y0 - neighbor.y1;
+      const meanFill =
+        ln.comps.reduce((acc, c) => {
+          const bw = Math.max(1, c.x1 - c.x0 + 1);
+          const bh = Math.max(1, c.y1 - c.y0 + 1);
+          return acc + c.area / (bw * bh);
+        }, 0) / Math.max(1, ln.comps.length);
       if (
         edgeCount >= 1 &&
         ln.comps.length <= Math.max(2, Math.floor(maxLineComps * 0.25)) &&
-        (gap >= medianH * 0.75 || lh >= medianH * 1.45 || lw <= maxLineW * 0.22)
+        (gap >= medianH * 0.65 || lh >= medianH * 1.35 || lw <= maxLineW * 0.28 || meanFill < 0.22)
       ) {
         return false;
       }
-      if (ln.comps.length <= 2 && lw <= maxLineW * 0.16 && lh >= medianH * 1.35) {
+      if (
+        ln.comps.length <= 2 &&
+        lw <= maxLineW * 0.20 &&
+        (lh >= medianH * 1.35 || meanFill < 0.22 || gap >= medianH * 0.70)
+      ) {
+        return false;
+      }
+      if (
+        ln.comps.length <= 2 &&
+        meanFill < 0.18 &&
+        Math.max(lw, lh) >= medianH * 1.4
+      ) {
         return false;
       }
       return true;
     });
+    if (nextGroups.length < validLineGroups.length && nextGroups.length >= 1) {
+      validLineGroups = nextGroups;
+      prunedOuter = true;
+    }
   }
 
   if (validLineGroups.length === 0) return null;
