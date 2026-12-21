@@ -154,7 +154,7 @@ export function normalizeFrameGeometryMargins(
     top: margin(input.top),
     bottom: margin(input.bottom),
   };
-  return Object.values(normalized).some((value) => value !== 0) ? normalized : undefined;
+  return normalized;
 }
 
 /** Apply side-specific OCR crop margins while keeping a valid rectangle inside the page. */
@@ -239,8 +239,7 @@ export function hasTemplateBehaviorRules(tpl?: FrameTemplate | null): boolean {
     tpl.forceSingleBlock ||
       (typeof tpl.verticalMergeBoost === 'number' && tpl.verticalMergeBoost > 1.0) ||
       (typeof tpl.paddingExpandPx === 'number' && tpl.paddingExpandPx > 0) ||
-      Boolean(tpl.geometryMarginsPx &&
-        Object.values(tpl.geometryMarginsPx).some((value) => value !== 0))
+      Boolean(tpl.geometryMarginsPx)
   );
 }
 
