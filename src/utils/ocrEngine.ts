@@ -5379,7 +5379,12 @@ export async function runComicOcr(params: {
                 const roi = matchedBehaviorTpl?.geometryMarginsPx
                   ? applyFrameGeometryMargins(
                       innerRoi,
-                      matchedBehaviorTpl.geometryMarginsPx,
+                      {
+                        left: matchedBehaviorTpl.geometryMarginsPx.left * scale,
+                        right: matchedBehaviorTpl.geometryMarginsPx.right * scale,
+                        top: matchedBehaviorTpl.geometryMarginsPx.top * scale,
+                        bottom: matchedBehaviorTpl.geometryMarginsPx.bottom * scale,
+                      },
                       normalCanvas.width,
                       normalCanvas.height
                     )
