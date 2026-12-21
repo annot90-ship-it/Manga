@@ -486,6 +486,15 @@ test('frame geometry margins are normalized and clamped to supported limits', ()
   );
 });
 
+test('explicit zero geometry margins remain an active saved rule', () => {
+  assert.deepEqual(
+    normalizeTemplateBehavior({
+      geometryMarginsPx: { left: 0, right: 0, top: 0, bottom: 0 },
+    }).geometryMarginsPx,
+    { left: 0, right: 0, top: 0, bottom: 0 }
+  );
+});
+
 test('saved bubble geometry rule also matches a stretched bubble of the same shape family', () => {
   const template: FrameTemplate = {
     id: 'stretched-bubble-rule',
