@@ -29,6 +29,12 @@ import {
 } from './russianMangaDict';
 import { includeOcrFrame } from './ocrSelection';
 import {
+  countCyrillicAndDigits,
+  hasDarkTextOnLightBackground,
+  hasUniformChromaticTextOnLightBackground,
+  isContourPolygonNearTextBounds,
+} from './ocrArtworkGuards';
+import {
   extractFrameFingerprintFromCanvas,
   hasTemplateBehaviorRules,
   matchStrictBehaviorTemplate,
@@ -1051,10 +1057,15 @@ function clusterAndSortBoxes(
       }
       const blkHeight = Math.max(1, bubble.maxY - bubble.minY);
       const polyHeight = Math.max(0, py1 - py0);
-      if (bubble.items.length >= 2 && polyHeight < blkHeight * 0.72) {
-        contourPolygon = undefined;
-      } else if (polyHeight > blkHeight * 2.2 + 48) {
-        // Also drop runaway contour polygons that leak massively below the recognized text (e.g. #2, #15)
+      const staysNearText = isContourPolygonNearTextBounds(rawContourPolygon, {
+        x0: bubble.minX, y0: bubble.minY, x1: bubble.maxX, y1: bubble.maxY,
+      });
+      if (
+        (bubble.items.length >= 2 && polyHeight < blkHeight * 0.72) ||
+        polyHeight > blkHeight * 2.2 + 48 ||
+        !staysNearText
+      ) {
+        // Discard stale contour polygons that leak onto a bubble border or speech tail.
         contourPolygon = undefined;
       }
     }
@@ -1155,6 +1166,7 @@ function isLikelyIllustrationRegion(
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
   const pixels = ctx.getImageData(left, top, cropWidth, cropHeight).data;
+  if (hasDarkTextOnLightBackground(pixels, cropWidth, cropHeight) || hasUniformChromaticTextOnLightBackground(pixels, cropWidth, cropHeight)) return false;
   const step = Math.max(2, Math.floor(Math.min(cropWidth, cropHeight) / 28));
   const palette = new Set<number>();
   let colorfulPixels = 0;
@@ -1512,6 +1524,7 @@ function isArtworkNoiseRegion(
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
   const data = ctx.getImageData(left, top, cw, ch).data;
+  if (hasDarkTextOnLightBackground(data, cw, ch) || hasUniformChromaticTextOnLightBackground(data, cw, ch)) return false;
 
   const strideX = Math.max(1, Math.floor(cw / 96));
   const strideY = Math.max(1, Math.floor(ch / 48));
@@ -4539,6 +4552,9 @@ export async function runComicOcr(params: {
                   if (line.confidence < 52) continue;
 
                   const cyrCount = (cleaned.match(/[а-яё]/gi) ?? []).length;
+                  const textSymbolCount = countCyrillicAndDigits(cleaned);
+                  const isNumericDisplayTitle =
+                    textSymbolCount >= 14 && cyrCount >= 10 && /\\d/.test(cleaned) && line.confidence >= 68;
                   const onIllustration = isLikelyIllustrationRegion(
                     normalCanvas,
                     line.bbox.x0,
@@ -4556,7 +4572,7 @@ export async function runComicOcr(params: {
                   if (isArtNoise && (line.confidence < 88 || cyrCount < 14)) {
                     continue;
                   }
-                  if (onIllustration && (line.confidence < 76 || cyrCount < 6)) {
+                  if (onIllustration && !isNumericDisplayTitle && (line.confidence < 76 || cyrCount < 6)) {
                     continue;
                   }
                   if (
@@ -4646,8 +4662,11 @@ export async function runComicOcr(params: {
               // Reject short unframed hallucinations on artwork/columns/sword hilts (e.g. "два", "ИГВ")
               const groupTextJoined = group.map((g) => g.cleaned).join(' ').trim();
               const groupCyrCount = (groupTextJoined.match(/[а-яё]/gi) ?? []).length;
+              const groupTextSymbolCount = countCyrillicAndDigits(groupTextJoined);
               const groupAvgConf =
                 group.reduce((a, b) => a + b.confidence, 0) / Math.max(1, group.length);
+              const isNumericDisplayTitle =
+                groupTextSymbolCount >= 14 && groupCyrCount >= 10 && /\\d/.test(groupTextJoined) && groupAvgConf >= 68;
               if (selectionMode === 'bubbles' && ringKind && groupCyrCount <= 4) {
                 const bareBubbleText = groupTextJoined.toLowerCase().replace(/[^а-яё]+/giu, '');
                 const hasBubblePunctuation = /[!?…]/.test(groupTextJoined);
@@ -4657,7 +4676,7 @@ export async function runComicOcr(params: {
                 if (!hasBubblePunctuation && !isKnownBubbleWord) continue;
               }
               if (!ringKind) {
-                if (groupIsArtNoise && (groupAvgConf < 90 || groupCyrCount < 14)) {
+                if (groupIsArtNoise && !isNumericDisplayTitle && (groupAvgConf < 90 || groupTextSymbolCount < 14)) {
                   continue;
                 }
                 const bareSingle = groupTextJoined.toLowerCase().replace(/[^а-яё]+/giu, '');
@@ -4668,7 +4687,7 @@ export async function runComicOcr(params: {
                     checkWordInDictionary(bareSingle));
                 if (groupCyrCount <= 4) {
                   if (!hasPunct) {
-                    if ((!inDict && groupCyrCount <= 3) || (!inDict && groupAvgConf < 92) || groupAvgConf < 74) {
+                    if ((!inDict && groupCyrCount <= 3) || (!inDict && groupAvgConf < 92) || groupAvgConf < (inDict ? 52 : 74)) {
                       continue;
                     }
                     if (
@@ -4679,6 +4698,7 @@ export async function runComicOcr(params: {
                     }
                   } else if (
                     groupCyrCount <= 3 &&
+                    !(SHORT_RUSSIAN_INTERJECTIONS.has(bareSingle) || VALID_CONSONANT_INTERJECTIONS.has(bareSingle)) &&
                     (groupAvgConf < 76 ||
                       !hasCleanPaperBackgroundForUnframedShortText(normalCanvas, gx0, gy0, gx1, gy1))
                   ) {
@@ -5628,7 +5648,7 @@ export async function runComicOcr(params: {
                         Boolean(userWords?.has(bare));
                   if (cyrCnt <= 4) {
                     if (!/[!?…]/.test(joined)) {
-                      if ((!inDict && cyrCnt <= 3) || (!inDict && avgC < 92) || avgC < 74) {
+                      if ((!inDict && cyrCnt <= 3) || (!inDict && avgC < 92) || avgC < (inDict ? 52 : 74)) {
                         foundLines = [];
                       } else if (
                         cyrCnt <= 3 &&
@@ -5644,6 +5664,7 @@ export async function runComicOcr(params: {
                       }
                     } else if (
                       cyrCnt <= 3 &&
+                      !(SHORT_RUSSIAN_INTERJECTIONS.has(bare) || VALID_CONSONANT_INTERJECTIONS.has(bare)) &&
                       (avgC < 76 ||
                         !hasCleanPaperBackgroundForUnframedShortText(
                           normalCanvas,
@@ -5658,12 +5679,29 @@ export async function runComicOcr(params: {
                   }
                 }
 
-                // If a CONFIRMED compact speech/spiky bubble returned empty (e.g. thick brush SFX like "АХ..."),
-                // retry with 1px ink thinning + tight trim (strictly gated on roiRing so empty art never burns 6 calls)
+                // A compact round interjection such as "АХ..." may be missed when the bubble ring is not confirmed.
+                // Retry only if the ROI also has clean paper and a distributed dark-on-light text signal.
+                let hasUnframedCompactTextSignal = false;
                 if (
-                  !isGrayBlock &&
-                  foundLines.length === 0 &&
-                  (roiRing === 'speech' || roiRing === 'spiky') &&
+                  !isGrayBlock && foundLines.length === 0 && roiRing === null &&
+                  roi.x1 - roi.x0 <= normalCanvas.width * 0.62 &&
+                  roi.y1 - roi.y0 <= normalCanvas.height * 0.28 &&
+                  hasCleanPaperBackgroundForUnframedShortText(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)
+                ) {
+                  const sigX0 = Math.max(0, Math.floor(roi.x0));
+                  const sigY0 = Math.max(0, Math.floor(roi.y0));
+                  const sigX1 = Math.min(normalCanvas.width, Math.ceil(roi.x1));
+                  const sigY1 = Math.min(normalCanvas.height, Math.ceil(roi.y1));
+                  const sigCtx = normalCanvas.getContext('2d');
+                  if (sigCtx && sigX1 - sigX0 >= 24 && sigY1 - sigY0 >= 14) {
+                    const sigPixels = sigCtx.getImageData(sigX0, sigY0, sigX1 - sigX0, sigY1 - sigY0).data;
+                    hasUnframedCompactTextSignal = hasDarkTextOnLightBackground(sigPixels, sigX1 - sigX0, sigY1 - sigY0);
+                  }
+                }
+                // Tight fallback for confirmed bubbles and the guarded compact text case above.
+                if (
+                  !isGrayBlock && foundLines.length === 0 &&
+                  ((roiRing === 'speech' || roiRing === 'spiky') || hasUnframedCompactTextSignal) &&
                   roi.x1 - roi.x0 <= normalCanvas.width * 0.62 &&
                   roi.y1 - roi.y0 <= normalCanvas.height * 0.28
                 ) {

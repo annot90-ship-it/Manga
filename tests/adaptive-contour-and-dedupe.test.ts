@@ -9,6 +9,12 @@ import {
 } from '../src/utils/adaptiveTextContour.ts';
 import { analyzeDialogueLine, collapseOcrRepetitionLoops } from '../src/utils/voiceAi.ts';
 import {
+  countCyrillicAndDigits,
+  hasDarkTextOnLightBackground,
+  hasUniformChromaticTextOnLightBackground,
+  isContourPolygonNearTextBounds,
+} from '../src/utils/ocrArtworkGuards.ts';
+import {
   applyCorrectionsToText,
   clearCorrectionsDb,
   recordTextCorrection,
@@ -403,4 +409,51 @@ test('adaptive contour strips hollow curved right-bottom border arc glued to edg
     contour.bbox.y1 < 95,
     `contour must stay tightly around text line (got y1=${contour.bbox.y1})`
   );
+});
+
+
+test('numeric display title counts digits as meaningful glyphs', () => {
+  assert.equal(countCyrillicAndDigits('ОБЗОР НА 5700 ЗНАКОВ'), 17);
+});
+
+test('artwork guard recognizes black text with a white halo on a colored background', () => {
+  const w = 320, h = 110;
+  const px = makeRgbaCanvas(w, h, [232, 194, 118]);
+  for (let i = 0; i < 9; i++) {
+    const x = 22 + i * 32;
+    drawRect(px, w, h, x - 3, 28, x + 22, 70, [250, 249, 242]);
+    drawRect(px, w, h, x, 31, x + 19, 67, [14, 14, 16]);
+  }
+  assert.equal(hasDarkTextOnLightBackground(px, w, h), true);
+});
+
+test('artwork guard does not mistake a narrow sword-like stroke for text', () => {
+  const w = 320, h = 110;
+  const px = makeRgbaCanvas(w, h, [232, 194, 118]);
+  drawRect(px, w, h, 145, 16, 157, 94, [250, 249, 242]);
+  drawRect(px, w, h, 149, 16, 153, 94, [14, 14, 16]);
+  assert.equal(hasDarkTextOnLightBackground(px, w, h), false);
+});
+
+test('artwork guard recognizes a uniform colored heading on light paper', () => {
+  const w = 420, h = 150;
+  const px = makeRgbaCanvas(w, h, [252, 252, 254]);
+  for (let i = 0; i < 6; i++) {
+    const x = 28 + i * 60;
+    drawRect(px, w, h, x, 20, x + 42, 130, [118, 56, 178]);
+  }
+  assert.equal(hasUniformChromaticTextOnLightBackground(px, w, h), true);
+});
+
+test('cached contour is rejected when it leaks past the right side and below a one-line text box', () => {
+  const bounds = { x0: 100, y0: 42, x1: 360, y1: 86 };
+  const tight = [
+    { x: 95, y: 36 }, { x: 365, y: 36 }, { x: 365, y: 92 }, { x: 95, y: 92 },
+  ];
+  const leaking = [
+    { x: 95, y: 36 }, { x: 392, y: 36 }, { x: 392, y: 198 },
+    { x: 330, y: 198 }, { x: 330, y: 92 }, { x: 95, y: 92 },
+  ];
+  assert.equal(isContourPolygonNearTextBounds(tight, bounds), true);
+  assert.equal(isContourPolygonNearTextBounds(leaking, bounds), false);
 });
