@@ -225,7 +225,7 @@ export function applyFrameGeometryMargins<T extends {
   return { ...bbox, x0, y0, x1, y1 };
 }
 
-export interface FrameTemplate {export interface FrameTemplate {
+export interface FrameTemplate {
   id: string;
   label: string;
   role: FrameTemplateRole;

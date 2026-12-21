@@ -924,7 +924,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         </div>
 
         <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
-          <div className="mb-2 text-xs font-semibold text-white">Распознанный текст</div>        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
           <div className="mb-2 text-xs font-semibold text-white">Распознанный текст</div>
           <textarea
             value={correctedText}
