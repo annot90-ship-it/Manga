@@ -4460,7 +4460,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+        <div ref={queueContainerRef} className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
           {!ocrResult || ocrResult.groupedBlocks.length === 0 ? (
             <div className="flex h-full min-h-[76px] flex-col items-center justify-center rounded-lg border border-dashed border-[#243044] p-3 text-center text-xs text-[#94A3B8]">
               <p>Очередь озвучивания пуста.</p>
