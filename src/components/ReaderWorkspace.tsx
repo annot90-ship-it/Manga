@@ -536,6 +536,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   const isScanningRef = useRef(isScanning);
   isScanningRef.current = isScanning;
   const queueItemRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const queueContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Mutable refs for async loops
   const activeSeriesRef = useRef(activeSeries);
@@ -1358,11 +1359,19 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     []
   );
 
-  // Scroll active speaking block into view inside Озвучивание queue
+  // Keep the active row visible without smooth scrollIntoView animations or scrolling parent panes.
   useEffect(() => {
     if (speakingBlockId === null) return;
+    const container = queueContainerRef.current;
     const row = queueItemRefs.current.get(speakingBlockId);
-    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (!container || !row) return;
+    const containerRect = container.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.bottom > containerRect.bottom) {
+      container.scrollTop += rowRect.bottom - containerRect.bottom;
+    } else if (rowRect.top < containerRect.top) {
+      container.scrollTop -= containerRect.top - rowRect.top;
+    }
   }, [speakingBlockId]);
 
   const kickLiveReadingLoop = useCallback(() => {
@@ -1439,7 +1448,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           isSpeakingNowRef.current = false;
           activeLiveBlockRef.current = nextBlock;
           setSpeakingBlockId(nextBlock.id);
-          setSelectedBlockId(nextBlock.id);
           setTtsError(null);
           setPlaybackStatus(`Озвучиваю #${nextBlock.id}: ${nextBlock.text.slice(0, 28)}...`);
 
@@ -1758,6 +1766,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     if (!tileSet || !page) return;
 
     const startSession = ++playbackStartSessionRef.current;
+    setSelectedBlockId(null);
     setIsPreparingReading(true);
     setLiveReadingActive(true);
     liveReadingRef.current = true;
@@ -4880,7 +4889,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
 
               {/* Reader Mode SVG Highlight Overlay (non-interactive) */}
               {!isTrainingMode &&
-                ((settings.highlightCurrentLine && liveReadingActive) || selectedBlockId !== null) &&
+                ((settings.highlightCurrentLine && liveReadingActive) || (!liveReadingActive && selectedBlockId !== null)) &&
                 ocrResult &&
                 canvasDims.w > 0 &&
                 canvasDims.h > 0 && (
