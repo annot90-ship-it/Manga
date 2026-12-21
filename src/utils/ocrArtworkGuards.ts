@@ -5,6 +5,12 @@ export function countCyrillicAndDigits(text: string): number {
   return (text.match(/[а-яё0-9]/giu) ?? []).length;
 }
 
+/** Guard for long Russian display headings that include digits (for example, 5700). */
+export function isConfidentNumericDisplayTitle(text: string, confidence: number): boolean {
+  const cyrillicCount = (text.match(/[а-яё]/giu) ?? []).length;
+  return countCyrillicAndDigits(text) >= 14 && cyrillicCount >= 10 && /\\d/.test(text) && confidence >= 68;
+}
+
 /** Detect distributed neutral-dark glyphs with adjacent light pixels, not isolated art strokes. */
 export function hasDarkTextOnLightBackground(
   pixels: Uint8ClampedArray,
@@ -34,7 +40,7 @@ export function hasDarkTextOnLightBackground(
       if (lum > 96 || chroma > 58) continue;
 
       let hasLightNeighbor = false;
-      for (const radius of [stride, stride * 2]) {
+      for (const radius of [stride, stride * 2, stride * 3, stride * 4]) {
         for (const [dx, dy] of [
           [-radius, 0], [radius, 0], [0, -radius], [0, radius],
           [-radius, -radius], [radius, -radius], [-radius, radius], [radius, radius],

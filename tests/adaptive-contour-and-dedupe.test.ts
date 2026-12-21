@@ -10,6 +10,7 @@ import {
 import { analyzeDialogueLine, collapseOcrRepetitionLoops } from '../src/utils/voiceAi.ts';
 import {
   countCyrillicAndDigits,
+  isConfidentNumericDisplayTitle,
   hasDarkTextOnLightBackground,
   hasUniformChromaticTextOnLightBackground,
   isContourPolygonNearTextBounds,
@@ -412,8 +413,12 @@ test('adaptive contour strips hollow curved right-bottom border arc glued to edg
 });
 
 
-test('numeric display title counts digits as meaningful glyphs', () => {
-  assert.equal(countCyrillicAndDigits('ОБЗОР НА 5700 ЗНАКОВ'), 17);
+test('numeric display title counts digits and meets the confidence guard', () => {
+  const title = 'ОБЗОР НА 5700 ЗНАКОВ';
+  assert.equal(countCyrillicAndDigits(title), 17);
+  assert.equal(isConfidentNumericDisplayTitle(title, 68), true);
+  assert.equal(isConfidentNumericDisplayTitle(title, 67), false);
+  assert.equal(isConfidentNumericDisplayTitle('ОБЗОР НА ЗНАКОВ', 95), false);
 });
 
 test('artwork guard recognizes black text with a white halo on a colored background', () => {

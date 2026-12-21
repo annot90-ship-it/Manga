@@ -30,6 +30,7 @@ import {
 import { includeOcrFrame } from './ocrSelection';
 import {
   countCyrillicAndDigits,
+  isConfidentNumericDisplayTitle,
   hasDarkTextOnLightBackground,
   hasUniformChromaticTextOnLightBackground,
   isContourPolygonNearTextBounds,
@@ -4552,9 +4553,7 @@ export async function runComicOcr(params: {
                   if (line.confidence < 52) continue;
 
                   const cyrCount = (cleaned.match(/[а-яё]/gi) ?? []).length;
-                  const textSymbolCount = countCyrillicAndDigits(cleaned);
-                  const isNumericDisplayTitle =
-                    textSymbolCount >= 14 && cyrCount >= 10 && /\\d/.test(cleaned) && line.confidence >= 68;
+                  const isNumericDisplayTitle = isConfidentNumericDisplayTitle(cleaned, line.confidence);
                   const onIllustration = isLikelyIllustrationRegion(
                     normalCanvas,
                     line.bbox.x0,
@@ -4665,8 +4664,7 @@ export async function runComicOcr(params: {
               const groupTextSymbolCount = countCyrillicAndDigits(groupTextJoined);
               const groupAvgConf =
                 group.reduce((a, b) => a + b.confidence, 0) / Math.max(1, group.length);
-              const isNumericDisplayTitle =
-                groupTextSymbolCount >= 14 && groupCyrCount >= 10 && /\\d/.test(groupTextJoined) && groupAvgConf >= 68;
+              const isNumericDisplayTitle = isConfidentNumericDisplayTitle(groupTextJoined, groupAvgConf);
               if (selectionMode === 'bubbles' && ringKind && groupCyrCount <= 4) {
                 const bareBubbleText = groupTextJoined.toLowerCase().replace(/[^а-яё]+/giu, '');
                 const hasBubblePunctuation = /[!?…]/.test(groupTextJoined);
@@ -4698,8 +4696,7 @@ export async function runComicOcr(params: {
                     }
                   } else if (
                     groupCyrCount <= 3 &&
-                    !(SHORT_RUSSIAN_INTERJECTIONS.has(bareSingle) || VALID_CONSONANT_INTERJECTIONS.has(bareSingle)) &&
-                    (groupAvgConf < 76 ||
+                    (groupAvgConf < (SHORT_RUSSIAN_INTERJECTIONS.has(bareSingle) || VALID_CONSONANT_INTERJECTIONS.has(bareSingle) ? 52 : 76) ||
                       !hasCleanPaperBackgroundForUnframedShortText(normalCanvas, gx0, gy0, gx1, gy1))
                   ) {
                     // Reject short unframed hallucinations on clothes/glowing backgrounds even with "..." (e.g. "эй..." on shirt)
@@ -5664,8 +5661,7 @@ export async function runComicOcr(params: {
                       }
                     } else if (
                       cyrCnt <= 3 &&
-                      !(SHORT_RUSSIAN_INTERJECTIONS.has(bare) || VALID_CONSONANT_INTERJECTIONS.has(bare)) &&
-                      (avgC < 76 ||
+                      (avgC < (SHORT_RUSSIAN_INTERJECTIONS.has(bare) || VALID_CONSONANT_INTERJECTIONS.has(bare) ? 52 : 76) ||
                         !hasCleanPaperBackgroundForUnframedShortText(
                           normalCanvas,
                           roi.x0,
