@@ -462,3 +462,48 @@ test('cached contour is rejected when it leaks past the right side and below a o
   assert.equal(isContourPolygonNearTextBounds(tight, bounds), true);
   assert.equal(isContourPolygonNearTextBounds(leaking, bounds), false);
 });
+
+test('per-side frame geometry margins expand and tighten only requested edges', () => {
+  const adjusted = applyFrameGeometryMargins(
+    { x0: 50, y0: 40, x1: 150, y1: 100 },
+    { left: 25, right: -8, top: 12, bottom: 20 },
+    200,
+    160
+  );
+  assert.deepEqual(adjusted, { x0: 25, y0: 28, x1: 142, y1: 120 });
+});
+
+test('frame geometry margins are normalized and clamped to supported limits', () => {
+  assert.deepEqual(
+    normalizeTemplateBehavior({
+      geometryMarginsPx: { left: -500, right: 500, top: 6.4, bottom: 0 },
+    }).geometryMarginsPx,
+    { left: -80, right: 160, top: 6, bottom: 0 }
+  );
+});
+
+test('saved bubble geometry rule also matches a stretched bubble of the same shape family', () => {
+  const template: FrameTemplate = {
+    id: 'stretched-bubble-rule',
+    label: 'Тестовое облачко',
+    role: 'auto_character',
+    shape: 'oval',
+    geometryMarginsPx: { right: 24 },
+    fingerprint: {
+      borderRgb: [28, 32, 42],
+      fillRgb: [252, 252, 252],
+      borderLuma: 31,
+      fillLuma: 252,
+      saturation: 0.02,
+      contrast: 221,
+      aspectRatio: 1.4,
+    },
+    createdAt: 1,
+  };
+  const stretchedFingerprint = {
+    ...template.fingerprint,
+    aspectRatio: 2.25,
+  };
+  const matched = matchStrictBehaviorTemplate(stretchedFingerprint, [template], 'speech');
+  assert.equal(matched?.id, template.id);
+});
