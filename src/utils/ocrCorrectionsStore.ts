@@ -158,12 +158,17 @@ export function normalizeFrameGeometryMargins(
 }
 
 /** Apply side-specific OCR crop margins while keeping a valid rectangle inside the page. */
-export function applyFrameGeometryMargins(
-  bbox: { x0: number; y0: number; x1: number; y1: number },
+export function applyFrameGeometryMargins<T extends {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}>(
+  bbox: T,
   margins: Partial<FrameGeometryMarginsPx> | null | undefined,
   width: number,
   height: number
-): { x0: number; y0: number; x1: number; y1: number } {
+): T {
   const m = normalizeFrameGeometryMargins(margins) ?? {
     left: 0, right: 0, top: 0, bottom: 0,
   };
@@ -183,7 +188,7 @@ export function applyFrameGeometryMargins(
     y0 = Math.max(0, Math.min(maxY - 8, Math.round(center - 4)));
     y1 = y0 + 8;
   }
-  return { x0, y0, x1, y1 };
+  return { ...bbox, x0, y0, x1, y1 };
 }
 
 export interface FrameTemplate {
