@@ -447,7 +447,13 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           signal: controller.signal,
           onProgress: (status, progress) => {
             setScanStatus('Страница ' + (pageIndex + 1) + ' из ' + activeSeries.pages.length + ': ' + status);
-            setScanProgress(Math.round(((pageIndex + Math.max(0, Math.min(100, progress)) / 100) / activeSeries.pages.length) * 100));
+            const normalizedProgress = progress > 1 ? progress / 100 : progress;
+            setScanProgress(
+              Math.round(
+                ((pageIndex + Math.max(0, Math.min(1, normalizedProgress))) /
+                  activeSeries.pages.length) * 100
+              )
+            );
           },
         });
 
