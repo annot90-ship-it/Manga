@@ -410,7 +410,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           lang: 'rus',
           direction: activeSeries.direction,
           mode: settings.pipelineMode,
-          selectionMode: settings.ocrSelectionMode,
+          selectionMode: 'combined',
           frameTemplates: db.frameTemplates,
           userWords: getUserLearnedWordSet(db),
           signal: controller.signal,
@@ -424,7 +424,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           if (!block.bbox || !block.text.trim()) continue;
           const expanded = expandBboxToEnclosingFrame(source, block.bbox);
           const frameBbox = clampBox(expanded.bbox, source.width, source.totalHeight);
-          const previewBbox = paddedBox(frameBbox, source.width, source.totalHeight);
+          const previewBbox = paddedBox(frameBbox, source.width, source.totalHeight, 180, 180);
           const previewCanvas = makeCropCanvas(source, previewBbox, 500);
           const detectedGeometry = expanded.detectedShape;
           const candidate: ScannedWindow = {
