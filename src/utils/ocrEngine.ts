@@ -4822,7 +4822,7 @@ export async function runComicOcr(params: {
               if (!includeOcrFrame(frameKind, selectionMode)) continue;
               const isNarrationBox = frameKind !== 'speech' && frameKind !== 'spiky';
               const safeFinalGroup = finalGroup.filter((g) =>
-                !isSystemUiEdgeArtifact(g.cleaned, g.docBox, srcH, ringKind)
+                !isSystemUiEdgeArtifact(g.cleaned, g.docBox, srcH, frameKind)
               );
               if (safeFinalGroup.length === 0) continue;
 
@@ -5253,10 +5253,14 @@ export async function runComicOcr(params: {
                   x1: Math.round(roi.x1 / scale),
                   y1: offsetY + Math.round(roi.y1 / scale),
                 };
-                if (
-                  (roiDocBox.y0 < 48 || roiDocBox.y1 > srcH - 64) &&
-                  ring !== 'speech' && ring !== 'spiky'
-                ) return false;
+                const nearSystemUiEdge = roiDocBox.y0 < 48 || roiDocBox.y1 > srcH - 64;
+                const roiWidth = roiDocBox.x1 - roiDocBox.x0;
+                const roiHeight = roiDocBox.y1 - roiDocBox.y0;
+                const compactStatusBarRegion = nearSystemUiEdge && (
+                  (roiWidth <= 28 && roiHeight <= 48) ||
+                  (roiWidth <= 120 && roiHeight <= 36 && roiWidth >= roiHeight * 1.7)
+                );
+                if (compactStatusBarRegion && ring !== 'speech' && ring !== 'spiky') return false;
                 const matchingLines = passA.filter((pb) => {
                   if (boxIoU(pb.bbox, roiDocBox) > 0.16) return true;
                   const cx = (pb.bbox.x0 + pb.bbox.x1) / 2;
