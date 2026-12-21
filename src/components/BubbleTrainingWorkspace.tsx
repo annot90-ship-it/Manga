@@ -290,7 +290,7 @@ function DemoWindowCard({
           {item.lines.map((line, index) => (
             <div
               key={item.id + '-' + index}
-              className="mx-auto my-1 h-[7px] overflow-hidden rounded bg-[#263244]/80 text-[8px] leading-[7px] text-transparent"
+              className="mx-auto my-1 break-words text-center text-[8px] font-semibold leading-[1.25] text-[#263244]"
               style={{ width: [88, 67, 96, 76, 56][index] + '%' }}
               aria-label={line}
               title={line}
@@ -358,6 +358,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
 
   useEffect(() => {
     if (!selectedWindow) return;
+    let cancelled = false;
     setGeometryMargins(DEFAULT_MARGINS);
     setSelectedShape(selectedWindow.suggestedShape);
     setTemplateLabel(
@@ -367,8 +368,38 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setInitialRecognizedText(selectedWindow.text);
     setCorrectedText(selectedWindow.text);
     setContourPolygon(undefined);
-    setRecognitionStatus('Нажмите «Распознать текст», чтобы проверить выбранное окно отдельно.');
-  }, [selectedWindow?.id]);
+    setRecognitionStatus('Проверка ранее сохранённого правила окна…');
+    void (async () => {
+      try {
+        const page = activeSeries?.pages[selectedWindow.pageIndex];
+        if (!page) return;
+        const source = await renderPageToTiles(page, 'rus', settings.contrastMode);
+        const frameCanvas = makeCropCanvas(source, selectedWindow.frameBbox, 480);
+        const fingerprint = extractFrameFingerprintFromCanvas(frameCanvas);
+        const savedRule = matchStrictBehaviorTemplate(
+          fingerprint,
+          correctionsDb.frameTemplates,
+          selectedWindow.detectedGeometry
+        );
+        if (cancelled) return;
+        if (savedRule) {
+          setGeometryMargins(savedRule.geometryMarginsPx ?? DEFAULT_MARGINS);
+          setSelectedShape(savedRule.shape ?? selectedWindow.suggestedShape);
+          setTemplateLabel(savedRule.label);
+          setRecognitionStatus('Загружено сохранённое правило: ' + savedRule.label + '. Нажмите «Распознать текст».');
+        } else {
+          setRecognitionStatus('Правило для такого окна ещё не сохранено. Нажмите «Распознать текст».');
+        }
+      } catch {
+        if (!cancelled) {
+          setRecognitionStatus('Нажмите «Распознать текст», чтобы проверить выбранное окно отдельно.');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedWindow?.id, activeSeries?.id, correctionsDb.frameTemplates]);
 
   useEffect(() => {
     setCorrectionsDb(loadCorrectionsDb());
