@@ -36,6 +36,7 @@ import {
   isContourPolygonNearTextBounds,
 } from './ocrArtworkGuards';
 import {
+  applyFrameGeometryMargins,
   extractFrameFingerprintFromCanvas,
   hasTemplateBehaviorRules,
   matchStrictBehaviorTemplate,
@@ -5289,7 +5290,7 @@ export async function runComicOcr(params: {
                         pb.isNarrationBox = true;
                       }
                     }
-                    if (strictTpl.paddingExpandPx && strictTpl.paddingExpandPx > 0) {
+                    if ((strictTpl.paddingExpandPx && strictTpl.paddingExpandPx > 0) || strictTpl.geometryMarginsPx) {
                       return true;
                     }
                   }
@@ -5367,8 +5368,14 @@ export async function runComicOcr(params: {
                 const extraPad = matchedBehaviorTpl?.paddingExpandPx
                   ? Math.max(0, Math.min(16, Math.round(matchedBehaviorTpl.paddingExpandPx)))
                   : 0;
-                const roi =
-                  extraPad > 0
+                const roi = matchedBehaviorTpl?.geometryMarginsPx
+                  ? applyFrameGeometryMargins(
+                      innerRoi,
+                      matchedBehaviorTpl.geometryMarginsPx,
+                      normalCanvas.width,
+                      normalCanvas.height
+                    )
+                  : extraPad > 0
                     ? {
                         ...innerRoi,
                         x0: Math.max(0, innerRoi.x0 - extraPad),
