@@ -559,10 +559,36 @@ function normalizeLoopToken(tok: string): string {
   return tok.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 }
 
+function isSameOrNearLoopToken(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length < 5 || b.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+  // Simple edit-distance <= 1 check catches OCR stutter loops like "ПРИВЕТ ПРИВЕГ ПРИВЕТ"
+  let i = 0;
+  let j = 0;
+  let diffs = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+    } else {
+      diffs++;
+      if (diffs > 1) return false;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else {
+        i++;
+        j++;
+      }
+    }
+  }
+  return diffs + (a.length - i) + (b.length - j) <= 1;
+}
+
 /**
- * Collapses OCR hallucination loops (e.g. a word repeated 3-10x or a 2-8 word phrase
- * repeated 2+ times consecutively) while preserving natural Russian laughter, stutters,
- * and brief emphatic repeats like "Нет, нет!" or "Ха ха ха".
+ * Collapses OCR hallucination loops (e.g. a word repeated 2-10x, near-duplicate OCR stutter loops,
+ * or a 2-8 word phrase repeated 2+ times consecutively) while preserving natural Russian laughter,
+ * stutters, and brief emphatic repeats like "Нет, нет!" or "Ха ха ха".
  */
 export function collapseOcrRepetitionLoops(raw: string): {
   text: string;
@@ -571,12 +597,12 @@ export function collapseOcrRepetitionLoops(raw: string): {
 } {
   if (!raw || !raw.trim()) return { text: raw, collapsedCount: 0, maxRun: 1 };
   let tokens = raw.trim().split(/\s+/).filter(Boolean);
-  if (tokens.length < 3) return { text: raw.trim(), collapsedCount: 0, maxRun: 1 };
+  if (tokens.length < 2) return { text: raw.trim(), collapsedCount: 0, maxRun: 1 };
 
   let collapsedCount = 0;
   let maxRun = 1;
 
-  // Pass 1: Collapse consecutive identical words (loops like "слово слово слово слово...")
+  // Pass 1: Collapse consecutive identical or near-identical words (loops like "слово слово слово...")
   const dedupWords: string[] = [];
   let i = 0;
   while (i < tokens.length) {
@@ -587,7 +613,7 @@ export function collapseOcrRepetitionLoops(raw: string): {
       continue;
     }
     let j = i + 1;
-    while (j < tokens.length && normalizeLoopToken(tokens[j]) === normCur) {
+    while (j < tokens.length && isSameOrNearLoopToken(normCur, normalizeLoopToken(tokens[j]))) {
       j++;
     }
     const runLen = j - i;
@@ -616,9 +642,11 @@ export function collapseOcrRepetitionLoops(raw: string): {
       const firstClean = first.replace(/[!?….,;:]+$/u, '');
       dedupWords.push(lastPunct ? `${firstClean}${lastPunct}` : first);
       collapsedCount += runLen - 1;
-    } else if (runLen === 2 && normCur.length >= 4 && !hasPunct) {
-      // Long non-interjection word repeated back-to-back with no punctuation ("жизнь жизнь") -> keep 1
-      dedupWords.push(tokens[i]);
+    } else if (runLen === 2 && normCur.length >= 3 && (!hasPunct || normCur.length >= 5)) {
+      // Non-interjection word repeated back-to-back (e.g. "жизнь жизнь", "слово, слово") -> keep 1
+      const first = tokens[i].replace(/[!?….,;:]+$/u, '');
+      const lastPunct = tokens[j - 1].match(/[!?….,;:]+$/u)?.[0] ?? '';
+      dedupWords.push(lastPunct ? `${first}${lastPunct}` : tokens[i]);
       collapsedCount += 1;
     } else {
       for (let k = 0; k < runLen; k++) dedupWords.push(tokens[i + k]);

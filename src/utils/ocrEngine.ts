@@ -34,6 +34,10 @@ import {
   matchStrictBehaviorTemplate,
   type FrameTemplate,
 } from './ocrCorrectionsStore';
+import {
+  buildAdaptiveContourOcrCanvas,
+  type ContourPoint,
+} from './adaptiveTextContour';
 
 async function yieldToUi(ms = 12): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -355,13 +359,23 @@ function hasImplausibleRussianGlyphSpacing(
   const letterCount = (trimmed.match(/[а-яёa-z]/giu) ?? []).length;
   if (letterCount === 0) return false;
 
+  // Short Russian interjections & ellipsis/hyphenated speech bubbles ("АХ...", "НАКОНЕЦ-ТО...")
+  // naturally have wide dot/hyphen/space spans relative to their 2-9 Cyrillic letters.
+  const bare = trimmed.toLowerCase().replace(/[^а-яё]+/giu, '');
+  if (SHORT_RUSSIAN_INTERJECTIONS.has(bare)) return false;
+  if (/[…!?]|\.{2,}/.test(trimmed) && letterCount <= 12) return false;
+
   const width = Math.max(0, bbox.x1 - bbox.x0);
   const height = Math.max(1, bbox.y1 - bbox.y0);
   if (height < 7 || width < height * 0.8) return false;
 
+  const punctCount = (trimmed.match(/[.,!?;:…—–\-'"«»„“”()[\]]/g) ?? []).length;
+  const spaceCount = (trimmed.match(/\s+/g) ?? []).length;
+  const visualUnits = letterCount + punctCount * 0.45 + spaceCount * 0.45;
+
   // Russian glyphs normally occupy substantially less than one line-height each.
   // Dense CJK title lettering misread as a few Cyrillic letters produces a much wider ratio.
-  return width / (height * letterCount) > maxRatio;
+  return width / (height * Math.max(1, visualUnits)) > maxRatio;
 }
 
 function rejoinSpacedCharacters(text: string): string {
@@ -434,8 +448,34 @@ function stripUnmatchedEdgeQuotes(text: string): string {
   return text;
 }
 
+function normalizeLatinHomoglyphsToCyrillic(text: string): string {
+  return text.replace(/[\p{L}]+/gu, (word) => {
+    if (isHeroRankToken(word)) return word;
+    if (!/[A-Za-z]/.test(word)) return word;
+    // Only convert tokens made 100% of Cyrillic letters + Latin lookalikes (e.g. "AX...", "HAKOHEU"->"НАКОНЕ...", "HАКОНЕЦ-ТО")
+    let out = '';
+    for (const ch of word) {
+      if (/[а-яёА-ЯЁ]/.test(ch)) {
+        out += ch;
+      } else if (LATIN_TO_CYRILLIC_LOOKALIKES[ch]) {
+        out += LATIN_TO_CYRILLIC_LOOKALIKES[ch];
+      } else {
+        return word;
+      }
+    }
+    // Avoid converting valid English abbreviations unless already mixed with Cyrillic or clearly Russian interjection ("AX","OX","ЭХ")
+    const hasCyr = /[а-яёА-ЯЁ]/.test(word);
+    const low = out.toLowerCase();
+    if (hasCyr || low === 'ах' || low === 'ох' || low === 'эх' || low === 'ух' || low === 'ха' || low === 'хе' || low === 'хо' || low === 'на' || low === 'не' || low === 'но' || low === 'то' || low === 'по' || low === 'он' || low === 'мы' || low === 'ты') {
+      return out;
+    }
+    return word;
+  });
+}
+
 function cleanLine(raw: string, mode: PipelineMode, userWords?: Set<string>): string {
   let s = rejoinSpacedCharacters(raw.replace(/\s+/g, ' ').trim());
+  s = normalizeLatinHomoglyphsToCyrillic(s);
   // Fix common Cyrillic/symbol OCR misreads on bold uppercase manga letters (e.g. "ФУ" -> "0$" / "O$" / "О$" / "Ф$")
   // IMPORTANT: run these BEFORE stripping stray $ next to Cyrillic letters!
   s = s
@@ -526,6 +566,7 @@ interface RawBox {
   frameKind?: BubbleFrameKind;
   roiGroupId?: string;
   isHeaderCandidate?: boolean;
+  contourPolygon?: ContourPoint[];
 }
 
 function boxIoU(
@@ -541,6 +582,25 @@ function boxIoU(
   return inter / Math.min(areaA, areaB);
 }
 
+function tokenOverlapSimilarity(a: string, b: string): number {
+  const toks = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^а-яёa-z0-9\s]/giu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 2);
+  const ta = toks(a);
+  const tb = toks(b);
+  if (ta.length === 0 || tb.length === 0) return 0;
+  const setA = new Set(ta);
+  const setB = new Set(tb);
+  let shared = 0;
+  for (const w of setA) {
+    if (setB.has(w)) shared++;
+  }
+  return shared / Math.min(setA.size, setB.size);
+}
+
 function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
   const norm = (s: string) => s.toLowerCase().replace(/[^а-яёa-z0-9]/giu, '');
   const merged: RawBox[] = [...primary];
@@ -549,12 +609,14 @@ function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
       if (boxIoU(m.bbox, cand.bbox) > 0.22) return true;
       const yInter = Math.max(0, Math.min(m.bbox.y1, cand.bbox.y1) - Math.max(m.bbox.y0, cand.bbox.y0));
       const minH = Math.max(1, Math.min(m.bbox.y1 - m.bbox.y0, cand.bbox.y1 - cand.bbox.y0));
-      if (yInter / minH < 0.55) return false;
+      if (yInter / minH < 0.48) return false;
       const xInter = Math.max(0, Math.min(m.bbox.x1, cand.bbox.x1) - Math.max(m.bbox.x0, cand.bbox.x0));
       if (xInter <= 0) return false;
       const a = norm(m.text);
       const b = norm(cand.text);
-      return Boolean(a && b && (a.includes(b) || b.includes(a)));
+      if (a && b && (a.includes(b) || b.includes(a))) return true;
+      // Fuzzy token overlap catches overlapping duplicates with a 1-letter OCR typo
+      return tokenOverlapSimilarity(m.text, cand.text) >= 0.65;
     });
     if (overlapIdx === -1) {
       merged.push(cand);
@@ -594,6 +656,7 @@ function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
         combinedSpeechFrame === 'speech' || combinedSpeechFrame === 'spiky'
           ? false
           : existing.isHeaderCandidate || cand.isHeaderCandidate;
+      const bestPoly = cand.contourPolygon ?? existing.contourPolygon;
 
       if (candExtendsExisting || candScore > existScore + 4) {
         merged[overlapIdx] = {
@@ -602,6 +665,7 @@ function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
           frameKind: combinedSpeechFrame,
           roiGroupId: existing.roiGroupId ?? cand.roiGroupId,
           isHeaderCandidate: combinedIsHeader,
+          contourPolygon: bestPoly,
         };
       } else if (candIsFullRoiRect) {
         merged[overlapIdx] = {
@@ -610,6 +674,7 @@ function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
           frameKind: 'rect_box',
           roiGroupId: cand.roiGroupId,
           isHeaderCandidate: true,
+          contourPolygon: bestPoly,
         };
       } else if (
         (combinedSpeechFrame === 'speech' || combinedSpeechFrame === 'spiky') &&
@@ -621,11 +686,18 @@ function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
           isHeaderCandidate: false,
           frameKind: combinedSpeechFrame,
           roiGroupId: existing.roiGroupId ?? cand.roiGroupId,
+          contourPolygon: bestPoly,
         };
       } else if (!existing.roiGroupId && cand.roiGroupId) {
         merged[overlapIdx] = {
           ...existing,
           roiGroupId: cand.roiGroupId,
+          contourPolygon: bestPoly,
+        };
+      } else if (!existing.contourPolygon && cand.contourPolygon) {
+        merged[overlapIdx] = {
+          ...existing,
+          contourPolygon: cand.contourPolygon,
         };
       }
     }
@@ -634,17 +706,24 @@ function mergeDualPassBoxes(primary: RawBox[], secondary: RawBox[]): RawBox[] {
 }
 
 function joinClusterLines(items: RawBox[], userWords?: Set<string>): string {
+  const normLine = (s: string) => s.toLowerCase().replace(/[^а-яёa-z0-9]/giu, '');
   let out = '';
+  const seenExactLines = new Set<string>();
   for (const item of items) {
     const t = item.text.trim();
     if (!t) continue;
+    const key = normLine(t);
+    // Drop exact duplicate line fragments (>= 4 chars) inside the same bubble
+    if (key.length >= 4 && seenExactLines.has(key)) continue;
+    if (key.length >= 4) seenExactLines.add(key);
     // Join Russian/Latin hyphenated line wraps cleanly: "НЕЗНАКОМЫЙ ПО-" + "ТОЛОК" -> "НЕЗНАКОМЫЙ ПОТОЛОК"
     out = out ? joinBrokenLinePair(out, t) : t;
   }
-  return verifyAndRepairTextWithDictionary(
+  const repaired = verifyAndRepairTextWithDictionary(
     joinHyphenatedWraps(rejoinSpacedCharacters(out.replace(/\s+/g, ' ').trim())),
     { fontStyle: 'print', userWords }
   ).text;
+  return collapseOcrRepetitionLoops(repaired).text;
 }
 
 function clusterAndSortBoxes(
@@ -854,10 +933,35 @@ function clusterAndSortBoxes(
   let lineOrder = 1;
   let prevSpeakerGender: SpeakerGender | undefined;
 
+  const commentBands: Array<{ y0: number; y1: number }> = [];
+  const COMMENT_UI_RE =
+    /(?:комментари|топовый\s+комм|все\s+коммент|пожаловат|ответит|часов\s+назад|дней\s+назад|автор\s+только|обзор\s+на\s+\d|сериализац|выгорани|веб-новелл|вебтун|исекай|лмао|лол\b|бедный\s+автор|держись\s+там|знаков\.\s*это|т_т|ким\s+сану|ким\s+сону|ходячий\s+ии|лайкни\s+этот|аяйкни)/iu;
+  for (const bi of bubbleInfos) {
+    const t = joinClusterLines(bi.items, userWords);
+    if (COMMENT_UI_RE.test(t) || /^\s*\d{2,3}\.\d{2,3}\s+/.test(t)) {
+      commentBands.push({ y0: bi.minY, y1: bi.maxY });
+    }
+  }
+  const commentFeedMinY = commentBands.length >= 2 ? Math.min(...commentBands.map((b) => b.y0)) - 120 : Infinity;
+  const commentFeedMaxY = commentBands.length >= 2 ? Math.max(...commentBands.map((b) => b.y1)) + 120 : -Infinity;
+
   bubbleInfos.forEach((bubble, bIdx) => {
     const groupNum = bIdx + 1;
     const text = joinClusterLines(bubble.items, userWords);
     if (!isValidComicText(text)) return;
+
+    // Hard guard against 2-3 char non-dictionary sword/armor/crystal hallucinations (e.g. "ФО", "ЫХ")
+    // that may have slipped past Pass 1.5/Pass 2 when bright glow fooled ring detection.
+    const blkCyrCount = (text.match(/[а-яё]/gi) ?? []).length;
+    if (blkCyrCount <= 3 && !/[!?…]/.test(text)) {
+      const bareBlk = text.toLowerCase().replace(/[^а-яё]+/giu, '');
+      const inDictOrInterj =
+        SHORT_RUSSIAN_INTERJECTIONS.has(bareBlk) ||
+        VALID_CONSONANT_INTERJECTIONS.has(bareBlk) ||
+        Boolean(checkWordInDictionary(bareBlk)) ||
+        Boolean(userWords?.has(bareBlk));
+      if (!inDictOrInterj) return;
+    }
 
     const avgConf = Math.round(
       bubble.items.reduce((acc, i) => acc + i.confidence, 0) / bubble.items.length
@@ -880,14 +984,30 @@ function clusterAndSortBoxes(
         bestFrameCnt = cnt;
         frameKind = fk;
       } else if (cnt === bestFrameCnt && frameKind) {
-        if (fk === 'rect_box') frameKind = 'rect_box';
+        if (fk === 'rect_box' || fk === 'dark_box' || fk === 'title_banner') frameKind = fk;
         else if ((fk === 'speech' || fk === 'spiky') && frameKind === 'floating_caption') {
           frameKind = fk;
         }
       }
     }
     if (!frameKind) {
-      frameKind = bubble.items.some((i) => i.isNarrationBox) ? 'dark_box' : 'speech';
+      // Unclassified text outside a confirmed speech/spiky bubble defaults to narrator
+      frameKind = bubble.items.some((i) => i.isNarrationBox) ? 'dark_box' : 'floating_caption';
+    }
+    // Forum/comment UI lines & metadata (plus flat rows inside a multi-comment feed) always use narrator voice
+    const blkW = bubble.maxX - bubble.minX;
+    const blkH = Math.max(1, bubble.maxY - bubble.minY);
+    const inCommentFeed =
+      commentBands.length >= 2 &&
+      bubble.minY >= commentFeedMinY &&
+      bubble.maxY <= commentFeedMaxY &&
+      (blkH <= 96 || blkW / blkH >= 2.2);
+    const looksLikeCommentOrUi =
+      inCommentFeed ||
+      COMMENT_UI_RE.test(text) ||
+      /^\s*\d{2,3}\.\d{2,3}\s+/.test(text);
+    if (looksLikeCommentOrUi && (frameKind === 'speech' || frameKind === 'spiky')) {
+      frameKind = 'floating_caption';
     }
     const isNarrationBox = frameKind !== 'speech' && frameKind !== 'spiky';
     const isHeaderCandidate =
@@ -908,6 +1028,10 @@ function clusterAndSortBoxes(
       prevSpeakerGender = analysis.gender;
     }
 
+    const contourPolygon =
+      votePool.find((i) => i.contourPolygon && i.contourPolygon.length >= 3)?.contourPolygon ??
+      bubble.items.find((i) => i.contourPolygon && i.contourPolygon.length >= 3)?.contourPolygon;
+
     groupedBlocks.push({
       id: groupNum,
       text,
@@ -923,6 +1047,7 @@ function clusterAndSortBoxes(
         x1: bubble.maxX,
         y1: bubble.maxY,
       },
+      ...(contourPolygon ? { contourPolygon } : {}),
     });
 
     bubble.items.forEach((item) => {
@@ -1008,6 +1133,7 @@ function isLikelyIllustrationRegion(
   let colorfulPixels = 0;
   let midTonePixels = 0;
   let pureWhitePaperPixels = 0;
+  let crispDarkInkPixels = 0;
   let samples = 0;
 
   for (let y = 0; y < cropHeight; y += step) {
@@ -1021,6 +1147,7 @@ function isLikelyIllustrationRegion(
       if (chroma >= 32) colorfulPixels++;
       if (lum >= 85 && lum <= 198) midTonePixels++;
       if (lum >= 225 && chroma < 20) pureWhitePaperPixels++;
+      if (lum < 58 && chroma < 24) crispDarkInkPixels++;
       palette.add(((red >> 5) << 6) | ((green >> 5) << 3) | (blue >> 5));
       samples++;
     }
@@ -1030,9 +1157,16 @@ function isLikelyIllustrationRegion(
   const whiteFrac = pureWhitePaperPixels / samples;
   const colorFrac = colorfulPixels / samples;
   const midFrac = midTonePixels / samples;
+  const darkInkFrac = crispDarkInkPixels / samples;
 
   // Clean white/light bubble paper interiors should never be skipped even if outer border touches color
   if (whiteFrac >= 0.50) return false;
+
+  // Allow uniform single-color giant display titles on pure white paper (e.g. purple "ОБЗОР НА 5700 ЗНАКОВ")
+  if (whiteFrac >= 0.24 && palette.size <= 12) return false;
+
+  // Allow crisp black outlined lettering over bright glowing skies/gold panels (e.g. "И ДАЖЕ МЕСТОПОЛОЖЕНИЕ...")
+  if (darkInkFrac >= 0.04 && whiteFrac >= 0.14) return false;
 
   // Allow neutral achromatic light-gray gradient narrator panels (e.g. ornate metal-framed boxes)
   if (isNeutralFramedPanelBox(canvas, x0, y0, x1, y1)) {
@@ -1358,9 +1492,17 @@ function isArtworkNoiseRegion(
 
   const lumGrid = new Float32Array(gridW * gridH);
   let nonWhiteSamples = 0;
-  let chromaticNonWhite = 0;
+  let chromaticDarkInk = 0;
+  let darkNeutralInk = 0;
   let whiteSamples = 0;
+  let pureWhiteSamples = 0;
   let totalSamples = 0;
+  let chrRSum = 0;
+  let chrGSum = 0;
+  let chrBSum = 0;
+  let chrRSq = 0;
+  let chrGSq = 0;
+  let chrBSq = 0;
 
   for (let gy = 0; gy < gridH; gy++) {
     const sy = gy * strideY;
@@ -1376,18 +1518,55 @@ function isArtworkNoiseRegion(
       totalSamples++;
       if (lum >= 218 && chroma < 24) {
         whiteSamples++;
+        if (lum >= 238 && chroma < 16) pureWhiteSamples++;
       } else {
         nonWhiteSamples++;
-        if (chroma >= 30) chromaticNonWhite++;
+        if (lum < 58 && chroma < 24) {
+          darkNeutralInk++;
+        } else if (lum < 175 && chroma >= 30) {
+          chromaticDarkInk++;
+          chrRSum += r;
+          chrGSum += g;
+          chrBSum += b;
+          chrRSq += r * r;
+          chrGSq += g * g;
+          chrBSq += b * b;
+        }
       }
     }
   }
 
-  // 1. If most of the "ink/dark" pixels are strongly colored (glowing portal, orange aura, skin, sky)
+  // 1. If most of the dark/mid-tone "ink" pixels are strongly colored (glowing portal, aura, skin, sky)
   //    rather than neutral black/gray lettering, reject as artwork.
+  //    EXCEPTIONS:
+  //    (a) Uniform single-color giant display titles on pure white paper (e.g. purple "ОБЗОР НА 5700 ЗНАКОВ")
+  //    (b) Crisp black outlined lettering sitting on bright glowing skies/gold panels
   const whiteFrac = whiteSamples / Math.max(1, totalSamples);
-  const chromaInkFrac = nonWhiteSamples > 0 ? chromaticNonWhite / nonWhiteSamples : 0;
-  if (nonWhiteSamples >= 12 && chromaInkFrac >= 0.42 && whiteFrac < 0.72) {
+  const pureWhiteFrac = pureWhiteSamples / Math.max(1, totalSamples);
+  const darkNeutralFrac = darkNeutralInk / Math.max(1, totalSamples);
+  const chromaInkFrac = nonWhiteSamples > 0 ? chromaticDarkInk / nonWhiteSamples : 0;
+
+  let isUniformColoredTitleOnWhite = false;
+  if (pureWhiteFrac >= 0.22 && chromaticDarkInk >= 12) {
+    const mr = chrRSum / chromaticDarkInk;
+    const mg = chrGSum / chromaticDarkInk;
+    const mb = chrBSum / chromaticDarkInk;
+    const varR = Math.max(0, chrRSq / chromaticDarkInk - mr * mr);
+    const varG = Math.max(0, chrGSq / chromaticDarkInk - mg * mg);
+    const varB = Math.max(0, chrBSq / chromaticDarkInk - mb * mb);
+    const stdAvg = (Math.sqrt(varR) + Math.sqrt(varG) + Math.sqrt(varB)) / 3;
+    if (stdAvg <= 42) isUniformColoredTitleOnWhite = true;
+  }
+
+  const hasCrispBlackOutlinedText = darkNeutralFrac >= 0.035 && whiteFrac >= 0.14;
+
+  if (
+    !isUniformColoredTitleOnWhite &&
+    !hasCrispBlackOutlinedText &&
+    nonWhiteSamples >= 12 &&
+    chromaInkFrac >= 0.42 &&
+    whiteFrac < 0.72
+  ) {
     return true;
   }
 
@@ -1529,7 +1708,7 @@ function hasNeutralDarkCaptionBackground(
   if (total < 16) return false;
   const darkFrac = darkPx / total;
   const brightFrac = brightPx / total;
-  if (darkFrac < 0.30 || brightFrac < 0.04 || brightFrac > 0.72) return false;
+  if (darkFrac < 0.28 || brightFrac < 0.02 || brightFrac > 0.78) return false;
   const avgDarkChroma = darkChromaSum / Math.max(1, darkPx);
   const avgBrightChroma = brightChromaSum / Math.max(1, brightPx);
   return avgDarkChroma <= 34 && avgBrightChroma <= 42 && lumMax - lumMin >= 110;
@@ -1687,7 +1866,7 @@ function isFadedLowContrastRegion(
   const chromaFrac = chromaPx / samples;
 
   // Reject ultra-faint ghosts regardless of color
-  if (maxLum - minLum < 32) return true;
+  if (maxLum - minLum < 22) return true;
 
   // Allow crisp dark-gray lettering on bright white speech bubble paper (e.g. thin uppercase manga fonts)
   if (
@@ -1699,12 +1878,12 @@ function isFadedLowContrastRegion(
     return false;
   }
 
-  // Allow clean monochrome gray-on-white text blocks (comments, disclaimers, footnotes)
+  // Allow clean monochrome gray-on-white text blocks (comments, disclaimers, footnotes — including faint gradients)
   if (
-    whiteFrac >= 0.38 &&
-    chromaFrac < 0.14 &&
-    maxLum - minLum >= 36 &&
-    ((cw >= 90 && ch >= 20 && paleGrayFrac >= 0.025) || paleGrayFrac >= 0.045)
+    whiteFrac >= 0.36 &&
+    chromaFrac < 0.16 &&
+    maxLum - minLum >= 22 &&
+    ((cw >= 70 && ch >= 16 && paleGrayFrac >= 0.014) || paleGrayFrac >= 0.03)
   ) {
     return false;
   }
@@ -2779,7 +2958,7 @@ function detectTextRoiCandidates(
           veryBrightPx >= 1 &&
           textInkFrac >= 0.06 &&
           textInkFrac <= 0.92 &&
-          maxLum - minLum >= 42) ||
+          maxLum - minLum >= 28) ||
         (neutralLightGrayFrac >= 0.28 &&
           darkPx >= 1 &&
           textInkFrac >= 0.06 &&
@@ -2901,20 +3080,20 @@ function detectTextRoiCandidates(
     return mergedRois.slice(0, limit);
   };
 
-  // Prioritize clean achromatic white-on-black ROIs (like "КОНЕЧНО...") with generous horizontal pad
-  // so thick trailing letters ("О...") are never clipped by cell rounding
-  const pureDarkRois = groupMaskIntoRois(pureDarkBoxMask, true, 3, 48, 14, 16, 5, 2);
-  const broadDarkRois = groupMaskIntoRois(darkBoxMask, true, 3, 36, 16, 12, 5, 3);
+  // Prioritize clean achromatic white-on-black ROIs (like "КОНЕЧНО...", "ДОТОШНО И ТЩАТЕЛЬНО.", "ОН ЗАПОМИНАЛ ИСТОРИЮ,")
+  // with generous horizontal pad so thick trailing letters ("О...") are never clipped by cell rounding
+  const pureDarkRois = groupMaskIntoRois(pureDarkBoxMask, true, 3, 48, 22, 28, 5, 5);
+  const broadDarkRois = groupMaskIntoRois(darkBoxMask, true, 3, 36, 22, 20, 5, 5);
   const combinedDarkRois: TextRoiCandidate[] = [...pureDarkRois];
   for (const br of broadDarkRois) {
-    if (combinedDarkRois.length >= 16) break;
+    if (combinedDarkRois.length >= 28) break;
     const dup = combinedDarkRois.some((pr) => boxIoU(pr, br) > 0.35);
     if (!dup) combinedDarkRois.push(br);
   }
 
   return {
-    // Tighten bridging so bubbles stay separated from surrounding sky/clouds/page margins instead of merging into mega-ROIs.
-    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 20, 20, 48, 2, 4),
+    // Tighten horizontal bridging so bubbles stay separated from margins, while bridgeY=5 keeps 2-line captions (#15) together
+    lightRois: groupMaskIntoRois(lightTextMask, false, 2, 20, 20, 48, 2, 5),
     darkRois: combinedDarkRois,
     darkCellMask: darkBoxMask,
     darkCellHits,
@@ -3954,7 +4133,7 @@ function prepareDarkBoxRoiCrop(
   const tightY0 = Math.max(0, ty0 - 6);
   const tightW = Math.min(w - tightX0, tx1 - tx0 + 12);
   const tightH = Math.min(h - tightY0, ty1 - ty0 + 12);
-  const isSingleLineBanner = tightW / Math.max(1, tightH) >= 1.9 && tightH <= 185;
+  const isSingleLineBanner = tightW / Math.max(1, tightH) >= 3.2 && tightH <= 72;
 
   // Downscale isolated giant bold display words (like "КОНЕЧНО..." ~70-140px tall)
   // down to ~42px cap-height so Tesseract reads condensed white-on-black letters accurately
@@ -4450,7 +4629,7 @@ export async function runComicOcr(params: {
                     checkWordInDictionary(bareSingle));
                 if (groupCyrCount <= 4) {
                   if (!hasPunct) {
-                    if ((!inDict && groupAvgConf < 90) || groupAvgConf < 72) {
+                    if ((!inDict && groupCyrCount <= 3) || (!inDict && groupAvgConf < 92) || groupAvgConf < 74) {
                       continue;
                     }
                     if (
@@ -4479,11 +4658,11 @@ export async function runComicOcr(params: {
                 onWhite &&
                 !groupIsArtNoise &&
                 !isSpeechRing &&
-                avgLineH >= 52 &&
-                gW >= 140 &&
-                groupAvgConf < 82
+                avgLineH >= 48 &&
+                gW >= 120 &&
+                (groupAvgConf < 88 || gW < normalCanvas.width * 0.62)
               ) {
-                const targetScale = Math.max(0.42, Math.min(0.68, 42 / avgLineH));
+                const targetScale = Math.max(0.38, Math.min(0.68, 42 / avgLineH));
                 const cropX0 = Math.max(0, Math.floor(gx0 - 20));
                 const cropY0 = Math.max(0, Math.floor(gy0 - 20));
                 const cropW = Math.min(normalCanvas.width - cropX0, Math.ceil(gW + 40));
@@ -4523,7 +4702,7 @@ export async function runComicOcr(params: {
                         for (const dl of dp.lines) {
                           const dc = cleanLine(dl.text, mode, userWords);
                           if (hasImplausibleRussianGlyphSpacing(dl.text, dl.bbox)) continue;
-                          if (!isValidComicText(dc) || dl.confidence < 52) continue;
+                          if (!isValidComicText(dc) || dl.confidence < 44) continue;
                           const cx0 = cropX0 + (dl.bbox.x0 - downPad) / targetScale;
                           const cy0 = cropY0 + (dl.bbox.y0 - downPad) / targetScale;
                           const cx1 = cropX0 + (dl.bbox.x1 - downPad) / targetScale;
@@ -4547,7 +4726,15 @@ export async function runComicOcr(params: {
                         group.reduce((a, b) => a + b.confidence, 0) / group.length;
                       const nextAvgConf =
                         downLines.reduce((a, b) => a + b.confidence, 0) / downLines.length;
-                      if (nextAvgConf >= prevAvgConf - 8) {
+                      const prevLetters = group.reduce(
+                        (a, b) => a + (b.cleaned.match(/\p{L}/gu) ?? []).length,
+                        0
+                      );
+                      const nextLetters = downLines.reduce(
+                        (a, b) => a + (b.cleaned.match(/\p{L}/gu) ?? []).length,
+                        0
+                      );
+                      if (nextLetters > prevLetters + 2 || nextAvgConf >= prevAvgConf - 8) {
                         finalGroup = downLines;
                       }
                     }
@@ -4692,6 +4879,17 @@ export async function runComicOcr(params: {
                       // Inside a confirmed isolated bubble outline there is no artwork/trees,
                       // so accept stylized comic lines down to conf=22 instead of dropping middle lines!
                       if (line.confidence < 22) continue;
+                      const isoCyr = (cleaned.match(/[а-яё]/gi) ?? []).length;
+                      if (isoCyr <= 3 && !/[!?…]/.test(cleaned)) {
+                        const bareIso = cleaned.toLowerCase().replace(/[^а-яё]+/giu, '');
+                        if (
+                          !SHORT_RUSSIAN_INTERJECTIONS.has(bareIso) &&
+                          !VALID_CONSONANT_INTERJECTIONS.has(bareIso) &&
+                          !checkWordInDictionary(bareIso)
+                        ) {
+                          continue;
+                        }
+                      }
                       out.push({
                         text: cleaned,
                         confidence: line.confidence,
@@ -4787,13 +4985,90 @@ export async function runComicOcr(params: {
                 }
               }
 
+              // Run our adaptive flowing text contour pass strictly inside the isolated bubble interior
+              // (+4px safety only, never +16px which pulls outer starburst spikes or the next panel below into the contour).
+              const isoPad = 4;
+              const isoContourCrop = buildAdaptiveContourOcrCanvas(normalCanvas, {
+                x0: Math.max(0, iso.innerBox.x0 - isoPad),
+                y0: Math.max(0, iso.innerBox.y0 - isoPad),
+                x1: Math.min(normalCanvas.width, iso.innerBox.x1 + isoPad),
+                y1: Math.min(normalCanvas.height, iso.innerBox.y1 + isoPad),
+              });
+              const isoDocBox = {
+                x0: Math.round(iso.innerBox.x0 / scale),
+                y0: offsetY + Math.round(iso.innerBox.y0 / scale),
+                x1: Math.round(iso.innerBox.x1 / scale),
+                y1: offsetY + Math.round(iso.innerBox.y1 / scale),
+              };
+              const isoDocPoly: ContourPoint[] | undefined = isoContourCrop
+                ? isoContourCrop.polygonDoc.map((p) => ({
+                    x: Math.max(isoDocBox.x0 - 3, Math.min(isoDocBox.x1 + 3, Math.round(p.x / scale))),
+                    y: Math.max(isoDocBox.y0 - 3, Math.min(isoDocBox.y1 + 3, offsetY + Math.round(p.y / scale))),
+                  }))
+                : undefined;
+              if (isoContourCrop) {
+                await setPsm(PSM.SINGLE_BLOCK);
+                const cIsoRes = await Promise.race([
+                  worker.recognize(isoContourCrop.canvas, {}, { blocks: true }),
+                  timeoutPromise(16000),
+                ]);
+                const cIsoLines = collectIsoLines(
+                  cIsoRes.data,
+                  isoContourCrop.cropX0,
+                  isoContourCrop.cropY0,
+                  isoContourCrop.cropScale
+                );
+                if (cIsoLines.length > 0 && scoreIso(cIsoLines) >= bestIsoScore) {
+                  bestIsoLines = cIsoLines;
+                  bestIsoScore = scoreIso(cIsoLines);
+                }
+
+                // For slanted/italic starburst text (e.g. "СРАБОТАЛО. / ЭТО ДЕЙСТВИТЕЛЬ- / НО СРАБОТАЛО!"),
+                // retry a deslanted SINGLE_BLOCK pass when the normal pass looks short or low-confidence.
+                const curAvgConf =
+                  bestIsoLines.length > 0
+                    ? bestIsoLines.reduce((a, b) => a + b.confidence, 0) / bestIsoLines.length
+                    : 0;
+                const boxTallEnoughForMulti = iso.innerBox.y1 - iso.innerBox.y0 >= 64;
+                if (
+                  (isoFrameKind === 'spiky' || isoFrameKind === 'speech') &&
+                  (bestIsoLines.length === 0 || (boxTallEnoughForMulti && bestIsoLines.length <= 1) || curAvgConf < 72)
+                ) {
+                  const deslanted = deslantCanvasForOcr(isoContourCrop.canvas, -11);
+                  const dIsoRes = await Promise.race([
+                    worker.recognize(deslanted, {}, { blocks: true }),
+                    timeoutPromise(16000),
+                  ]);
+                  const dRawLines = collectIsoLines(
+                    dIsoRes.data,
+                    isoContourCrop.cropX0,
+                    isoContourCrop.cropY0,
+                    isoContourCrop.cropScale
+                  );
+                  // Keep vertical extents safely within the isolated bubble interior
+                  const dIsoLines = dRawLines.map((dl) => ({
+                    ...dl,
+                    bbox: {
+                      x0: Math.max(isoDocBox.x0, Math.min(isoDocBox.x1 - 4, dl.bbox.x0)),
+                      y0: Math.max(isoDocBox.y0, Math.min(isoDocBox.y1 - 4, dl.bbox.y0)),
+                      x1: Math.max(isoDocBox.x0 + 4, Math.min(isoDocBox.x1, dl.bbox.x1)),
+                      y1: Math.max(isoDocBox.y0 + 4, Math.min(isoDocBox.y1, dl.bbox.y1)),
+                    },
+                  }));
+                  if (dIsoLines.length > 0 && scoreIso(dIsoLines) > bestIsoScore) {
+                    bestIsoLines = dIsoLines;
+                    bestIsoScore = scoreIso(dIsoLines);
+                  }
+                }
+              }
+
+              if (isoDocPoly && isoDocPoly.length >= 3) {
+                for (const bl of bestIsoLines) {
+                  bl.contourPolygon = isoDocPoly;
+                }
+              }
+
               if (bestIsoLines.length > 0) {
-                const isoDocBox = {
-                  x0: Math.round(iso.innerBox.x0 / scale),
-                  y0: offsetY + Math.round(iso.innerBox.y0 / scale),
-                  x1: Math.round(iso.innerBox.x1 / scale),
-                  y1: offsetY + Math.round(iso.innerBox.y1 / scale),
-                };
                 partialRescanRoiBoxes.push({
                   roiDocBox: isoDocBox,
                   roiGroupId: isoGroupId,
@@ -5143,8 +5418,9 @@ export async function runComicOcr(params: {
                           .toLowerCase()
                           .replace(/[^а-яё]+/giu, '');
                         const isKnownInterjection = SHORT_RUSSIAN_INTERJECTIONS.has(bareToken);
-                        const effMinConf = isKnownInterjection
-                          ? Math.min(minConf, 30)
+                        const isConfirmedBubble = roiRing === 'speech' || roiRing === 'spiky';
+                        const effMinConf = isKnownInterjection || (isConfirmedBubble && /[!?…]/.test(cleaned))
+                          ? Math.min(minConf, 22)
                           : minConf;
                         if (line.confidence < effMinConf) continue;
                         found.push({
@@ -5181,6 +5457,86 @@ export async function runComicOcr(params: {
                   roiRing !== null || isNeutralPanel ? 26 : isGrayBlock ? 48 : 44
                 );
 
+                // Adaptive flowing text contour pass (works for white, gray, colored & dark bubbles,
+                // hugs all lines with space-width side margin and stays clamped inside confirmed bubble walls!)
+                const contourSearchPad = roiRing !== null ? 4 : 10;
+                const contourSearchRoi = roiRing !== null ? innerRoi : rawRoi;
+                const adaptiveContourCrop = buildAdaptiveContourOcrCanvas(normalCanvas, {
+                  x0: Math.max(0, contourSearchRoi.x0 - contourSearchPad),
+                  y0: Math.max(0, contourSearchRoi.y0 - contourSearchPad),
+                  x1: Math.min(normalCanvas.width, contourSearchRoi.x1 + contourSearchPad),
+                  y1: Math.min(normalCanvas.height, contourSearchRoi.y1 + contourSearchPad),
+                });
+                if (adaptiveContourCrop) {
+                  const clampBox = {
+                    x0: Math.round(contourSearchRoi.x0 / scale),
+                    y0: offsetY + Math.round(contourSearchRoi.y0 / scale),
+                    x1: Math.round(contourSearchRoi.x1 / scale),
+                    y1: offsetY + Math.round(contourSearchRoi.y1 / scale),
+                  };
+                  const docContourPoly: ContourPoint[] = adaptiveContourCrop.polygonDoc.map((p) => {
+                    const dx = Math.round(p.x / scale);
+                    const dy = offsetY + Math.round(p.y / scale);
+                    if (roiRing !== null) {
+                      return {
+                        x: Math.max(clampBox.x0 - 3, Math.min(clampBox.x1 + 3, dx)),
+                        y: Math.max(clampBox.y0 - 3, Math.min(clampBox.y1 + 3, dy)),
+                      };
+                    }
+                    return { x: dx, y: dy };
+                  });
+                  await setPsm(PSM.SINGLE_BLOCK);
+                  const contourRes = await Promise.race([
+                    worker.recognize(adaptiveContourCrop.canvas, {}, { blocks: true }),
+                    timeoutPromise(18000),
+                  ]);
+                  let contourLines = collectValidLines(
+                    contourRes.data,
+                    adaptiveContourCrop.cropX0,
+                    adaptiveContourCrop.cropY0,
+                    adaptiveContourCrop.cropScale,
+                    roiRing !== null || isNeutralPanel || isColorPanel ? 22 : 38
+                  );
+                  // Retry deslanted OCR on italic starburst/speech bubbles when only 0-1 lines came back
+                  if (
+                    (roiRing === 'spiky' || roiRing === 'speech') &&
+                    (contourLines.length === 0 || (roi.y1 - roi.y0 >= 64 && contourLines.length <= 1))
+                  ) {
+                    const deslanted = deslantCanvasForOcr(adaptiveContourCrop.canvas, -11);
+                    const dRes = await Promise.race([
+                      worker.recognize(deslanted, {}, { blocks: true }),
+                      timeoutPromise(16000),
+                    ]);
+                    const dLines = collectValidLines(
+                      dRes.data,
+                      adaptiveContourCrop.cropX0,
+                      adaptiveContourCrop.cropY0,
+                      adaptiveContourCrop.cropScale,
+                      22
+                    );
+                    const scoreTmp = (arr: RawBox[]) =>
+                      arr.length * 45 + arr.reduce((s, l) => s + (l.text.match(/[а-яёa-z]/giu) ?? []).length, 0) * 3;
+                    if (dLines.length > 0 && scoreTmp(dLines) > scoreTmp(contourLines)) {
+                      contourLines = dLines;
+                    }
+                  }
+                  for (const cl of contourLines) {
+                    cl.contourPolygon = docContourPoly;
+                  }
+                  const scoreLineSet = (arr: RawBox[]) => {
+                    const letters = arr.reduce((s, l) => s + (l.text.match(/[а-яёa-z]/giu) ?? []).length, 0);
+                    const avgC = arr.length > 0 ? arr.reduce((s, l) => s + l.confidence, 0) / arr.length : 0;
+                    return arr.length * 45 + letters * 3 + avgC;
+                  };
+                  if (contourLines.length > 0 && scoreLineSet(contourLines) >= scoreLineSet(foundLines)) {
+                    foundLines = contourLines;
+                  } else if (foundLines.length > 0 && docContourPoly.length >= 3) {
+                    for (const fl of foundLines) {
+                      fl.contourPolygon = docContourPoly;
+                    }
+                  }
+                }
+
                 // Filter short unframed hallucinations on Pass 2 ROIs as well
                 if (!roiRing && foundLines.length > 0) {
                   const joined = foundLines.map((fl) => fl.text).join(' ').trim();
@@ -5191,7 +5547,7 @@ export async function runComicOcr(params: {
                     SHORT_RUSSIAN_INTERJECTIONS.has(bare) || checkWordInDictionary(bare);
                   if (cyrCnt <= 4) {
                     if (!/[!?…]/.test(joined)) {
-                      if ((!inDict && avgC < 90) || avgC < 74) {
+                      if ((!inDict && cyrCnt <= 3) || (!inDict && avgC < 92) || avgC < 74) {
                         foundLines = [];
                       } else if (
                         cyrCnt <= 3 &&
@@ -5227,8 +5583,8 @@ export async function runComicOcr(params: {
                   !isGrayBlock &&
                   foundLines.length === 0 &&
                   (roiRing === 'speech' || roiRing === 'spiky') &&
-                  roi.x1 - roi.x0 <= normalCanvas.width * 0.48 &&
-                  roi.y1 - roi.y0 <= normalCanvas.height * 0.24
+                  roi.x1 - roi.x0 <= normalCanvas.width * 0.62 &&
+                  roi.y1 - roi.y0 <= normalCanvas.height * 0.28
                 ) {
                   for (const stripDots of [false, true]) {
                     const thinCrop = prepareThinDotFilteredBubbleCrop(normalCanvas, roi, stripDots);
@@ -5247,7 +5603,7 @@ export async function runComicOcr(params: {
                         thinCrop.cropX0,
                         thinCrop.cropY0,
                         1,
-                        38
+                        22
                       );
                       if (foundLines.length > 0) break;
                     }
@@ -5389,9 +5745,10 @@ export async function runComicOcr(params: {
 
             throwIfAborted();
 
-            // Pass 3a: Targeted dark narration / bold white-on-black title ROIs (e.g. "КОНЕЧНО...")
+            // Pass 3a: Targeted dark narration / bold white-on-black title ROIs (e.g. "КОНЕЧНО...", #5-#8)
             const darkRoiBoxes: RawBox[] = [];
-            for (let dk = 0; includeOcrFrame('dark_box', selectionMode) && dk < Math.min(darkRois.length, 16); dk++) {
+            let hadMissedDarkRoi = false;
+            for (let dk = 0; includeOcrFrame('dark_box', selectionMode) && dk < Math.min(darkRois.length, 24); dk++) {
               if (dk > 0) {
                 await yieldToUi(12);
               }
@@ -5403,67 +5760,210 @@ export async function runComicOcr(params: {
                 x1: Math.round(dRoi.x1 / scale),
                 y1: offsetY + Math.round(dRoi.y1 / scale),
               };
-              const alreadyCovered = combined.some((cb) => boxIoU(cb.bbox, dDocBox) > 0.45);
-              if (alreadyCovered) continue;
+              // Check true vertical coverage instead of IoMin (boxIoU returns 1.0 when a single
+              // Pass 1 line sits inside a 2-3 line white-on-black box, which previously skipped #5-#8!)
+              const existingInside = combined.filter((cb) => {
+                if (boxIoU(cb.bbox, dDocBox) > 0.25) return true;
+                const cx = (cb.bbox.x0 + cb.bbox.x1) / 2;
+                const cy = (cb.bbox.y0 + cb.bbox.y1) / 2;
+                return (
+                  cx >= dDocBox.x0 - 8 &&
+                  cx <= dDocBox.x1 + 8 &&
+                  cy >= dDocBox.y0 - 8 &&
+                  cy <= dDocBox.y1 + 8
+                );
+              });
+              if (existingInside.length > 0) {
+                const darkCov = computeMergedVerticalCoverage(dDocBox, existingInside);
+                const tallMultiLine = dDocBox.y1 - dDocBox.y0 >= 95;
+                if (
+                  darkCov.coverageFrac >= 0.78 &&
+                  !darkCov.hasInternalGap &&
+                  (!tallMultiLine || existingInside.length >= 2)
+                ) {
+                  continue;
+                }
+              }
 
-              // Reject speedlines across faces, temple columns/portals, and chromatic illustrations
-              if (isArtworkNoiseRegion(normalCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1)) {
+              // Validate dark caption background FIRST, and check artwork noise on the
+              // INVERTED canvas (running dark-column speedline detection on raw black background
+              // falsely rejected pure white-on-black captions like #5-#8, "ОН ЗАПОМИНАЛ...", "КОНЕЧНО..."!).
+              if (!hasNeutralDarkCaptionBackground(normalCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1)) {
                 continue;
               }
-              if (!hasNeutralDarkCaptionBackground(normalCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1)) {
+              if (
+                invertedDarkBoxCanvas &&
+                isArtworkNoiseRegion(invertedDarkBoxCanvas, dRoi.x0, dRoi.y0, dRoi.x1, dRoi.y1)
+              ) {
                 continue;
               }
 
               const dPrep = prepareDarkBoxRoiCrop(normalCanvas, dRoi);
-              if (!dPrep) continue;
+              const dContourPad = 14;
+              const dContourCrop = buildAdaptiveContourOcrCanvas(normalCanvas, {
+                x0: Math.max(0, dRoi.x0 - dContourPad),
+                y0: Math.max(0, dRoi.y0 - dContourPad),
+                x1: Math.min(normalCanvas.width, dRoi.x1 + dContourPad),
+                y1: Math.min(normalCanvas.height, dRoi.y1 + dContourPad),
+              });
+              if (!dPrep && !dContourCrop) continue;
 
-              const modesToTry = dPrep.isSingleLineBanner
-                ? [PSM.SINGLE_LINE, PSM.SINGLE_BLOCK]
-                : [PSM.SINGLE_BLOCK, PSM.SINGLE_LINE];
-              let foundDarkLines: RawBox[] = [];
-              for (const psmMode of modesToTry) {
-                await setPsm(psmMode);
-                const dRes = await Promise.race([
-                  worker.recognize(dPrep.canvas, {}, { blocks: true }),
-                  timeoutPromise(14000),
-                ]);
-                for (const block of dRes.data.blocks ?? []) {
+              const darkContourPoly: ContourPoint[] | undefined = dContourCrop
+                ? dContourCrop.polygonDoc.map((p) => ({
+                    x: Math.round(p.x / scale),
+                    y: offsetY + Math.round(p.y / scale),
+                  }))
+                : undefined;
+
+              const collectDarkLines = (
+                data: Awaited<ReturnType<typeof worker.recognize>>['data'],
+                cropX0: number,
+                cropY0: number,
+                cropScale: number
+              ): RawBox[] => {
+                const out: RawBox[] = [];
+                for (const block of data.blocks ?? []) {
                   for (const para of block.paragraphs) {
                     for (const line of para.lines) {
                       const cleaned = cleanLine(line.text, mode, userWords);
-                  if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
+                      if (hasImplausibleRussianGlyphSpacing(line.text, line.bbox)) continue;
                       if (!isValidComicText(cleaned)) continue;
-                      if (line.confidence < 46) continue;
+                      if (line.confidence < 42) continue;
                       const cyrCount = (cleaned.match(/[а-яё]/gi) ?? []).length;
                       if (cyrCount <= 4 && !/[!?…]/.test(cleaned)) {
                         const bare = cleaned.toLowerCase().replace(/[^а-яё]+/giu, '');
                         const inDict =
                           SHORT_RUSSIAN_INTERJECTIONS.has(bare) || checkWordInDictionary(bare);
-                        if (!inDict || line.confidence < 74) continue;
+                        if (!inDict || line.confidence < 72) continue;
                       }
-                      foundDarkLines.push({
+                      out.push({
                         text: cleaned,
                         confidence: line.confidence,
                         isNarrationBox: true,
                         frameKind: 'dark_box',
                         roiGroupId: `dark-roi-${rIdx}-${dk}`,
+                        ...(darkContourPoly && darkContourPoly.length >= 3
+                          ? { contourPolygon: darkContourPoly }
+                          : {}),
                         bbox: {
-                          x0: Math.max(0, Math.round((dPrep.cropX0 + line.bbox.x0 / dPrep.cropScale) / scale)),
+                          x0: Math.max(0, Math.round((cropX0 + line.bbox.x0 / cropScale) / scale)),
                           y0: Math.max(
                             0,
-                            offsetY + Math.round((dPrep.cropY0 + line.bbox.y0 / dPrep.cropScale) / scale)
+                            offsetY + Math.round((cropY0 + line.bbox.y0 / cropScale) / scale)
                           ),
-                          x1: Math.min(srcW, Math.round((dPrep.cropX0 + line.bbox.x1 / dPrep.cropScale) / scale)),
+                          x1: Math.min(srcW, Math.round((cropX0 + line.bbox.x1 / cropScale) / scale)),
                           y1: Math.min(
                             srcH,
-                            offsetY + Math.round((dPrep.cropY0 + line.bbox.y1 / dPrep.cropScale) / scale)
+                            offsetY + Math.round((cropY0 + line.bbox.y1 / cropScale) / scale)
                           ),
                         },
                       });
                     }
                   }
                 }
-                if (foundDarkLines.length > 0) break;
+                return out;
+              };
+
+              const scoreDark = (arr: RawBox[]) => {
+                const letters = arr.reduce((s, l) => s + (l.text.match(/[а-яёa-z]/giu) ?? []).length, 0);
+                const avgC = arr.length > 0 ? arr.reduce((s, l) => s + l.confidence, 0) / arr.length : 0;
+                return arr.length * 55 + letters * 3 + avgC;
+              };
+
+              let foundDarkLines: RawBox[] = [];
+              let bestDarkScore = -1;
+
+              // Always try SINGLE_BLOCK first on the adaptive flowing contour crop (prevents dropping line 2 / top line)
+              if (dContourCrop) {
+                await setPsm(PSM.SINGLE_BLOCK);
+                const dcRes = await Promise.race([
+                  worker.recognize(dContourCrop.canvas, {}, { blocks: true }),
+                  timeoutPromise(16000),
+                ]);
+                const dcLines = collectDarkLines(
+                  dcRes.data,
+                  dContourCrop.cropX0,
+                  dContourCrop.cropY0,
+                  dContourCrop.cropScale
+                );
+                if (dcLines.length > 0) {
+                  foundDarkLines = dcLines;
+                  bestDarkScore = scoreDark(dcLines);
+                } else {
+                  // Single-line bold white-on-black captions (e.g. "КОНЕЧНО...", "ДОТОШНО И ТЩАТЕЛЬНО.", "ОН ЗАПОМИНАЛ ИСТОРИЮ,")
+                  // often return empty with SINGLE_BLOCK but read cleanly with SINGLE_LINE.
+                  await setPsm(PSM.SINGLE_LINE);
+                  const dcLineRes = await Promise.race([
+                    worker.recognize(dContourCrop.canvas, {}, { blocks: true }),
+                    timeoutPromise(14000),
+                  ]);
+                  const dcSingleLines = collectDarkLines(
+                    dcLineRes.data,
+                    dContourCrop.cropX0,
+                    dContourCrop.cropY0,
+                    dContourCrop.cropScale
+                  );
+                  if (dcSingleLines.length > 0) {
+                    foundDarkLines = dcSingleLines;
+                    bestDarkScore = scoreDark(dcSingleLines);
+                  }
+                }
+              }
+
+              // Also evaluate prepared inverted dark-box crop with SINGLE_BLOCK (and SINGLE_LINE fallback whenever still empty)
+              if (dPrep) {
+                await setPsm(PSM.SINGLE_BLOCK);
+                const dbRes = await Promise.race([
+                  worker.recognize(dPrep.canvas, {}, { blocks: true }),
+                  timeoutPromise(14000),
+                ]);
+                const dbLines = collectDarkLines(
+                  dbRes.data,
+                  dPrep.cropX0,
+                  dPrep.cropY0,
+                  dPrep.cropScale
+                );
+                if (dbLines.length > 0 && scoreDark(dbLines) > bestDarkScore) {
+                  foundDarkLines = dbLines;
+                  bestDarkScore = scoreDark(dbLines);
+                }
+                if (foundDarkLines.length === 0) {
+                  await setPsm(PSM.SINGLE_LINE);
+                  const dlRes = await Promise.race([
+                    worker.recognize(dPrep.canvas, {}, { blocks: true }),
+                    timeoutPromise(14000),
+                  ]);
+                  const dlLines = collectDarkLines(
+                    dlRes.data,
+                    dPrep.cropX0,
+                    dPrep.cropY0,
+                    dPrep.cropScale
+                  );
+                  if (dlLines.length > 0) {
+                    foundDarkLines = dlLines;
+                  }
+                }
+              }
+
+              if (foundDarkLines.length > 0 && existingInside.length > 0) {
+                const prevLetters = existingInside.reduce(
+                  (acc, p) => acc + (p.text.match(/\p{L}/gu) ?? []).length,
+                  0
+                );
+                const nextLetters = foundDarkLines.reduce(
+                  (acc, p) => acc + (p.text.match(/\p{L}/gu) ?? []).length,
+                  0
+                );
+                if (
+                  nextLetters > prevLetters ||
+                  (foundDarkLines.length > existingInside.length && nextLetters >= prevLetters)
+                ) {
+                  const dropSet = new Set(existingInside);
+                  combined = combined.filter((cb) => !dropSet.has(cb));
+                }
+              }
+              if (foundDarkLines.length === 0) {
+                hadMissedDarkRoi = true;
               }
               darkRoiBoxes.push(...foundDarkLines);
             }
@@ -5471,8 +5971,8 @@ export async function runComicOcr(params: {
               combined = mergeDualPassBoxes(combined, darkRoiBoxes);
             }
 
-            // Pass 3b: Dark narration boxes fallback (strictly validated against neutral dark background & speedlines)
-            if (invertedDarkBoxCanvas && darkRoiBoxes.length === 0) {
+            // Pass 3b: Dark narration boxes fallback (runs when no dark ROI succeeded OR any dark ROI came back empty)
+            if (invertedDarkBoxCanvas && (darkRoiBoxes.length === 0 || hadMissedDarkRoi)) {
               await setPsm(PSM.SPARSE_TEXT);
               const invRes = await Promise.race([
                 worker.recognize(invertedDarkBoxCanvas, {}, { blocks: true }),
@@ -6244,7 +6744,7 @@ export async function runOcrOnSingleCropWithMeta(
   lang: OcrLanguage = 'rus',
   userWords?: Iterable<string>,
   options?: { expandPx?: number }
-): Promise<{ text: string; fontStyle: DetectedFontStyle }> {
+): Promise<{ text: string; fontStyle: DetectedFontStyle; contourPolygon?: ContourPoint[] }> {
   const { width, height } = getSourceDims(src);
   // Manual drawn boxes default to expandPx = 0 so they never grow into black bubble borders.
   // Tight scanner bboxes ("Распознать рамку" in edit card) pass expandPx = 4 to rescue clipped л/м/endings.
@@ -6281,6 +6781,25 @@ export async function runOcrOnSingleCropWithMeta(
     y1: borderPad + dh,
     isDarkBox: false,
   };
+  // Build the adaptive flowing text contour directly from the raw color crop (supports white,
+  // gray, colored, and dark bubbles; keeps space-width side padding and removes bubble borders).
+  const rawSourceCrop = document.createElement('canvas');
+  rawSourceCrop.width = sw;
+  rawSourceCrop.height = sh;
+  const rsCtx = rawSourceCrop.getContext('2d', { willReadFrequently: true });
+  let adaptiveCrop: ReturnType<typeof buildAdaptiveContourOcrCanvas> = null;
+  let contourPolygonDoc: ContourPoint[] | undefined;
+  if (rsCtx) {
+    drawSourceRegion(src, x0, y0, sw, sh, rsCtx, 0, 0, sw, sh);
+    adaptiveCrop = buildAdaptiveContourOcrCanvas(rawSourceCrop, { x0: 0, y0: 0, x1: sw, y1: sh });
+    if (adaptiveCrop && adaptiveCrop.polygonDoc.length >= 3) {
+      contourPolygonDoc = adaptiveCrop.polygonDoc.map((p) => ({
+        x: Math.round(x0 + p.x),
+        y: Math.round(y0 + p.y),
+      }));
+    }
+  }
+
   const neutralPanelCrop =
     isNeutralFramedPanelBox(
       baseCanvas,
@@ -6419,7 +6938,7 @@ export async function runOcrOnSingleCropWithMeta(
     const isInterj = SHORT_RUSSIAN_INTERJECTIONS.has(bareSingle);
     // Heavy penalty if Tesseract hallucinated repeating word/phrase loops
     const loopPenalty =
-      rawLoopCheck.collapsedCount * 32 + (rawLoopCheck.maxRun >= 3 ? 45 : 0);
+      rawLoopCheck.collapsedCount * 60 + (rawLoopCheck.maxRun >= 3 ? 90 : 0);
     // Reward full multi-line captures without capping at 17 letters (prevents 1 clean line beating 3 lines like #37!)
     const lineBonus = Math.min(lineCount, Math.max(1, lineBands)) * 14;
     const score =
@@ -6483,9 +7002,22 @@ export async function runOcrOnSingleCropWithMeta(
     };
 
     try {
+      // 0. Adaptive flowing text contour crop FIRST — cleanly masks borders/spikes/backgrounds
+      //    around ALL lines with space-width side margin (handles white, gray, colored & dark bubbles).
+      if (adaptiveCrop) {
+        const adaptivePsm =
+          adaptiveCrop.contour.lines.length <= 1 ? PSM.SINGLE_LINE : PSM.SINGLE_BLOCK;
+        if (await tryPass(adaptiveCrop.canvas, adaptivePsm)) {
+          return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
+        }
+        if (adaptiveCrop.contour.lines.length >= 2) {
+          await tryPass(adaptiveCrop.canvas, PSM.AUTO);
+        }
+      }
+
       // Use the same neutral-panel cleanup as full-page OCR for gray/lavender narrator frames.
       if (neutralPanelCrop && (await tryPass(neutralPanelCrop, PSM.SINGLE_BLOCK))) {
-        return { text: bestText, fontStyle };
+        return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
       }
 
       // NEVER run PSM.SINGLE_LINE or PSM.SINGLE_WORD on multi-line speech bubbles!
@@ -6493,24 +7025,22 @@ export async function runOcrOnSingleCropWithMeta(
       const secondaryPsm = isSingleLineCrop ? PSM.SINGLE_BLOCK : PSM.AUTO;
       const tertiaryPsm = isSingleLineCrop ? PSM.SINGLE_WORD : PSM.SPARSE_TEXT;
 
-      // 1. Border-arc-stripped crops FIRST (prevents bubble edges turning into "/", "\\", "выть", "д жизн! ви")
+      // 1. Border-arc-stripped crops (prevents bubble edges turning into "/", "\\", "выть", "д жизн! ви")
       const cleanGrayStrong = await tryPass(edgeCleanGray, primaryPsm);
-      // If nothing was erased from the edge and edgeCleanGray is very strong, we can return immediately
-      if (cleanGrayStrong && !edgeStrippedAnything) return { text: bestText, fontStyle };
+      if (cleanGrayStrong && !edgeStrippedAnything) return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
 
       const cleanBinStrong = await tryPass(edgeCleanBin, primaryPsm);
-      if (cleanBinStrong && !edgeStrippedAnything) return { text: bestText, fontStyle };
+      if (cleanBinStrong && !edgeStrippedAnything) return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
 
-      // 2. Always compare with unstripped primaryGray whenever edge stripping erased components,
-      //    so if an edge letter (л, м, ending) was touched, the full intact word wins by dictRatio & score!
+      // 2. Always compare with unstripped primaryGray whenever edge stripping erased components
       if (await tryPass(primaryGray, primaryPsm) && cleanGrayStrong) {
-        return { text: bestText, fontStyle };
+        return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
       }
-      if (await tryPass(edgeCleanGray, secondaryPsm)) return { text: bestText, fontStyle };
-      if (await tryPass(primaryGray, secondaryPsm)) return { text: bestText, fontStyle };
+      if (await tryPass(edgeCleanGray, secondaryPsm)) return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
+      if (await tryPass(primaryGray, secondaryPsm)) return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
 
       // 3. Hard binarized pass
-      if (await tryPass(primaryBin, primaryPsm)) return { text: bestText, fontStyle };
+      if (await tryPass(primaryBin, primaryPsm)) return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
       if (!bestText || bestScore < 95 || (lineBands >= 2 && bestLineCount < lineBands)) {
         await tryPass(edgeCleanGray, tertiaryPsm);
       }
@@ -6519,16 +7049,16 @@ export async function runOcrOnSingleCropWithMeta(
       if (isSingleLineCrop || !bestText) {
         ensureThinCrops();
         if (thinWithDots && (await tryPass(thinWithDots, isSingleLineCrop ? PSM.SINGLE_LINE : PSM.SINGLE_BLOCK))) {
-          return { text: bestText, fontStyle };
+          return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
         }
         if (isSingleLineCrop && thinNoDots && (await tryPass(thinNoDots, PSM.SINGLE_WORD, true))) {
-          return { text: bestText, fontStyle };
+          return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
         }
         if (isSingleLineCrop && thinDeslanted && (await tryPass(thinDeslanted, PSM.SINGLE_LINE, true))) {
-          return { text: bestText, fontStyle };
+          return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
         }
         if (isSingleLineCrop && thinWithDotsDeslanted && (await tryPass(thinWithDotsDeslanted, PSM.SINGLE_LINE))) {
-          return { text: bestText, fontStyle };
+          return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
         }
       }
 
@@ -6541,7 +7071,7 @@ export async function runOcrOnSingleCropWithMeta(
       ) {
         const softCrop = makeSoftGrayContrastCrop(baseCanvas, panelRoi, 6);
         if (await tryPass(softCrop.canvas, PSM.SINGLE_BLOCK)) {
-          return { text: bestText, fontStyle };
+          return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
         }
         if (lineBands >= 2 && bestLineCount < lineBands) {
           await tryPass(softCrop.canvas, PSM.SPARSE_TEXT);
@@ -6556,7 +7086,7 @@ export async function runOcrOnSingleCropWithMeta(
         }
       }
 
-      return { text: bestText, fontStyle };
+      return { text: bestText, fontStyle, contourPolygon: contourPolygonDoc };
     } finally {
       await worker
         .setParameters({

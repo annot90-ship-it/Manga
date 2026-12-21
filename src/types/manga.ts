@@ -76,6 +76,7 @@ export interface OcrGroupedBlock {
     x1: number;
     y1: number;
   };
+  contourPolygon?: Array<{ x: number; y: number }>;
 }
 
 export interface BrowserBookmark {

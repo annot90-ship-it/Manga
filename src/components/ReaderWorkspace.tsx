@@ -47,7 +47,6 @@ import type {
   OcrLanguage,
   OcrLineBox,
   OcrRunResult,
-  OcrSelectionMode,
   SavedMediaItem,
   VoiceMode,
 } from '../types/manga';
@@ -56,17 +55,26 @@ import {
   renderPageToTiles,
   type CanvasTileSet,
 } from '../utils/canvasCompositor';
+import {
+  detectAdaptiveTextContourFromRgba,
+  polygonToSmoothSvgPath,
+} from '../utils/adaptiveTextContour';
 import { bgmPlayer, type BgmTrack } from '../utils/bgmPlayer';
-function buildBubbleInkOutline(
+
+function buildFlowingTextOutlinePath(
   tileSet: CanvasTileSet,
   bbox: { x0: number; y0: number; x1: number; y1: number },
-  textBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  cachedPolygon?: Array<{ x: number; y: number }>
 ): string | null {
-  const x0 = Math.max(0, Math.floor(bbox.x0) - 3);
-  const y0 = Math.max(0, Math.floor(bbox.y0) - 3);
-  const width = Math.min(tileSet.width - x0, Math.ceil(bbox.x1) - x0 + 3);
-  const height = Math.min(tileSet.totalHeight - y0, Math.ceil(bbox.y1) - y0 + 3);
-  if (width < 4 || height < 4 || width * height > 180000) return null;
+  if (cachedPolygon && cachedPolygon.length >= 3) {
+    return polygonToSmoothSvgPath(cachedPolygon, 9);
+  }
+  const pad = 10;
+  const x0 = Math.max(0, Math.floor(bbox.x0) - pad);
+  const y0 = Math.max(0, Math.floor(bbox.y0) - pad);
+  const width = Math.min(tileSet.width - x0, Math.ceil(bbox.x1) - x0 + pad);
+  const height = Math.min(tileSet.totalHeight - y0, Math.ceil(bbox.y1) - y0 + pad);
+  if (width < 12 || height < 10 || width * height > 1200000) return null;
 
   const crop = document.createElement('canvas');
   crop.width = width;
@@ -80,66 +88,10 @@ function buildBubbleInkOutline(
   } catch {
     return null;
   }
-  const allowed = new Uint8Array(width * height);
-  const sourceBoxes = textBoxes.length > 0 ? textBoxes : [bbox];
-  for (const box of sourceBoxes) {
-    const left = Math.max(0, Math.floor(box.x0) - 3 - x0);
-    const top = Math.max(0, Math.floor(box.y0) - 3 - y0);
-    const right = Math.min(width, Math.ceil(box.x1) + 3 - x0);
-    const bottom = Math.min(height, Math.ceil(box.y1) + 3 - y0);
-    for (let y = top; y < bottom; y++) {
-      allowed.fill(1, y * width + left, y * width + right);
-    }
-  }
-  const ink = new Uint8Array(width * height);
-  let inkCount = 0;
-  for (let i = 0; i < ink.length; i++) {
-    if (!allowed[i]) continue;
-    const p = i * 4;
-    const lum = pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114;
-    if (lum < 150) {
-      ink[i] = 1;
-      inkCount++;
-    }
-  }
-  if (inkCount < 8 || inkCount > width * height * 0.58) return null;
-
-  const segments: string[] = [];
-  const hasInk = (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1;
-  const appendHorizontalRuns = (y: number, neighborY: number, edgeY: number) => {
-    let x = 0;
-    while (x < width) {
-      if (!hasInk(x, y) || hasInk(x, neighborY)) {
-        x++;
-        continue;
-      }
-      const start = x;
-      while (x < width && hasInk(x, y) && !hasInk(x, neighborY)) x++;
-      segments.push(`M${x0 + start} ${y0 + edgeY}h${x - start}`);
-    }
-  };
-  const appendVerticalRuns = (x: number, neighborX: number, edgeX: number) => {
-    let y = 0;
-    while (y < height) {
-      if (!hasInk(x, y) || hasInk(neighborX, y)) {
-        y++;
-        continue;
-      }
-      const start = y;
-      while (y < height && hasInk(x, y) && !hasInk(neighborX, y)) y++;
-      segments.push(`M${x0 + edgeX} ${y0 + start}v${y - start}`);
-    }
-  };
-  for (let y = 0; y < height; y++) {
-    appendHorizontalRuns(y, y - 1, y);
-    appendHorizontalRuns(y, y + 1, y + 1);
-  }
-  for (let x = 0; x < width; x++) {
-    appendVerticalRuns(x, x - 1, x);
-    appendVerticalRuns(x, x + 1, x + 1);
-  }
-  return segments.length > 0 && segments.length < 220000 ? segments.join('') : null;
+  const contour = detectAdaptiveTextContourFromRgba(pixels, width, height);
+  if (!contour || contour.polygon.length < 3) return null;
+  const docPoly = contour.polygon.map((p) => ({ x: x0 + p.x, y: y0 + p.y }));
+  return polygonToSmoothSvgPath(docPoly, Math.max(7, Math.round(contour.padY * 1.15)));
 }
 
 import {
@@ -153,7 +105,6 @@ import {
 } from '../utils/mediaExporter';
 import {
   expandBboxToEnclosingFrame,
-  expandBboxToInnerFrame,
   findQuietGutterY,
   runComicOcr,
   runOcrOnSingleCropWithMeta,
@@ -519,6 +470,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     x1: number;
     y1: number;
   } | null>(null);
+  const [addDraftContour, setAddDraftContour] = useState<
+    Array<{ x: number; y: number }> | undefined
+  >(undefined);
   const [frameTemplateDraft, setFrameTemplateDraft] = useState<{
     bbox: { x0: number; y0: number; x1: number; y1: number };
     fingerprint: FrameVisualFingerprint;
@@ -1225,7 +1179,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               lang,
               direction: dir,
               mode: settingsRef.current.pipelineMode,
-              selectionMode: settingsRef.current.ocrSelectionMode ?? 'combined',
+              selectionMode: 'combined',
               regionY: { y0, y1 },
               userWords: getUserLearnedWordSet(activeDbForOcr),
               frameTemplates: activeDbForOcr.frameTemplates,
@@ -2340,10 +2294,11 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setSingleCropOcrBusy(true);
     setTrainingStatus('Распознавание текста в выбранной рамке...');
     try {
-      const ocrBbox = expandBboxToInnerFrame(ts, bbox, 4).bbox;
+      // Pass the user's drawn bbox directly — the adaptive contour engine automatically ignores
+      // overlapped bubble borders/spikes, handles colored/dark fills, and hugs every line with margin.
       const ocr = await runOcrOnSingleCropWithMeta(
         ts,
-        ocrBbox,
+        bbox,
         ocrLangRef.current,
         getUserLearnedWordSet(),
         { expandPx: 0 }
@@ -2351,8 +2306,22 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       const corrected = applyCorrectionsToText(ocr.text, { fontStyle: ocr.fontStyle });
       if (target === 'edit') {
         setEditDraftText(corrected.text);
+        if (ocr.contourPolygon && ocr.contourPolygon.length >= 3 && editingBlockId !== null) {
+          const prevRes = ocrResultRef.current;
+          if (prevRes) {
+            const nextBlocks = prevRes.groupedBlocks.map((b) =>
+              b.id === editingBlockId ? { ...b, contourPolygon: ocr.contourPolygon } : b
+            );
+            const nextResult: OcrRunResult = { ...prevRes, groupedBlocks: nextBlocks };
+            ocrResultRef.current = nextResult;
+            setOcrResult(nextResult);
+          }
+        }
       } else {
         setAddDraftText(corrected.text);
+        setAddDraftContour(
+          ocr.contourPolygon && ocr.contourPolygon.length >= 3 ? ocr.contourPolygon : undefined
+        );
       }
       setTrainingStatus(
         corrected.text
@@ -2461,10 +2430,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setTrainingStatus('Распознавание образца текста (без добавления озвучки)...');
     try {
       const userWords = getUserLearnedWordSet();
-      const ocrBbox = expandBboxToInnerFrame(ts, bbox, 4).bbox;
       const ocr = await runOcrOnSingleCropWithMeta(
         ts,
-        ocrBbox,
+        bbox,
         ocrLangRef.current,
         userWords,
         { expandPx: 0 }
@@ -2563,7 +2531,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       const prev = ocrResultRef.current;
       if (!prev) return;
       const nextBlocks = prev.groupedBlocks.map((b) =>
-        b.id === drag.blockId ? { ...b, bbox: { ...drag.currentBbox } } : b
+        b.id === drag.blockId
+          ? { ...b, bbox: { ...drag.currentBbox }, contourPolygon: undefined }
+          : b
       );
       const nextResult: OcrRunResult = { ...prev, groupedBlocks: nextBlocks };
       persistOcrResultNow(nextResult);
@@ -2889,6 +2859,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setFrameTemplateDraft(null);
     setTextTrainerDraft(null);
     setAddDraftBbox(bbox);
+    setAddDraftContour(undefined);
     setAddDraftText('');
     setAddDraftGender('male');
     setAddDraftPosition(String(count + 1));
@@ -2929,6 +2900,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       aiConfidence: 100,
       confidence: 100,
       bbox: addDraftBbox ?? undefined,
+      ...(addDraftContour && addDraftContour.length >= 3 ? { contourPolygon: addDraftContour } : {}),
     };
 
     const nextList = [...prev.groupedBlocks];
@@ -2959,6 +2931,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     setAddFormOpen(false);
     setAddDraftText('');
     setAddDraftBbox(null);
+    setAddDraftContour(undefined);
     setSelectedBlockId(insertedId);
     setResynthesizingId(insertedId);
     setTrainingStatus(`Синтез добавленной реплики #${insertedId}...`);
@@ -3156,20 +3129,23 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     zoomMode === 'zoom'
       ? Math.round(baseDisplayWidth * (zoomPercent / 100))
       : Math.max(220, Math.round(canvasDims.w * fitScale));
-  const activeBubbleInkOutline = useMemo(() => {
-    const activeId = speakingBlockId ?? selectedBlockId;
-    const block = ocrResult?.groupedBlocks.find((item) => item.id === activeId);
-    if (
-      !block?.bbox ||
-      settings.ocrSelectionMode === 'all_rectangles' ||
-      (block.frameKind !== 'speech' && block.frameKind !== 'spiky') ||
-      !tileSetRef.current
-    ) return null;
-    const textBoxes = (ocrResult?.lines ?? [])
-      .filter((line) => line.bubbleGroup === activeId)
-      .map((line) => line.bbox);
-    return buildBubbleInkOutline(tileSetRef.current, block.bbox, textBoxes);
-  }, [ocrResult, speakingBlockId, selectedBlockId, settings.ocrSelectionMode, canvasDims.w, canvasDims.h]);
+  const blockContourPaths = useMemo(() => {
+    const map = new Map<number, string>();
+    const ts = tileSetRef.current;
+    if (!ts || !ocrResult?.groupedBlocks) return map;
+    for (const block of ocrResult.groupedBlocks) {
+      if (!block.bbox) continue;
+      const path = buildFlowingTextOutlinePath(ts, block.bbox, block.contourPolygon);
+      if (path) map.set(block.id, path);
+    }
+    return map;
+  }, [ocrResult, canvasDims.w, canvasDims.h]);
+
+  const addDraftContourPath = useMemo(() => {
+    const ts = tileSetRef.current;
+    if (!ts || !addDraftBbox) return null;
+    return buildFlowingTextOutlinePath(ts, addDraftBbox, addDraftContour);
+  }, [addDraftBbox, addDraftContour, canvasDims.w, canvasDims.h]);
 
   const displayScale = displayWidth / Math.max(1, canvasDims.w);
   displayScaleRef.current = displayScale;
@@ -3616,41 +3592,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             </>
           )}
         </button>
-
-        {!isTrainingMode && (
-          <div className="space-y-1 rounded-lg border border-[#243044] bg-[#111827] p-2 text-[11px] text-[#CBD5E1]">
-            <div className="mb-1 font-semibold text-white">Режим распознавания ИИ</div>
-            {([
-              ['bubbles', 'Только облачка'],
-              ['rectangles', 'Только прямоугольники (вне облачков)'],
-              ['combined', 'Облачка + прямоугольники (обычный режим)'],
-              ['all_rectangles', 'Все окна — только прямоугольное выделение (резервный режим)'],
-            ] as [OcrSelectionMode, string][]).map(([value, label]) => (
-              <label key={value} className="flex cursor-pointer items-start gap-2 py-0.5">
-                <input
-                  type="radio"
-                  name="ocr-selection-mode"
-                  value={value}
-                  checked={(settings.ocrSelectionMode ?? 'combined') === value}
-                  disabled={isScanning || !activePage}
-                  onChange={() => {
-                    if (isScanning || settings.ocrSelectionMode === value) return;
-                    invalidateActivePageScanCache();
-                    ocrResultRef.current = null;
-                    setOcrResult(null);
-                    setSelectedBlockId(null);
-                    readBlockKeysRef.current.clear();
-                    setReadMemoryCount(0);
-                    setScanStatus('Режим распознавания изменён — запустите новое сканирование');
-                    onUpdateSettings({ ...settings, ocrSelectionMode: value });
-                  }}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2563EB]"
-                />
-                <span>{label}</span>
-              </label>
-            ))}
-          </div>
-        )}
 
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -4959,14 +4900,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                           : block.gender === 'neutral'
                             ? 'rgba(245, 158, 11, 0.72)'
                             : 'rgba(59, 130, 246, 0.72)';
-                      const isSpeechBubble =
-                        block.frameKind === 'speech' || block.frameKind === 'spiky';
-                      const inkOutline =
-                        isSpeechBubble &&
-                        isActive &&
-                        block.id === (speakingBlockId ?? selectedBlockId)
-                          ? activeBubbleInkOutline
-                          : null;
+                      const inkOutline = blockContourPaths.get(block.id) ?? null;
                       const bx = Math.max(0, block.bbox.x0 - 4);
                       const by = Math.max(0, block.bbox.y0 - 4);
                       if (inkOutline) {
@@ -4974,12 +4908,15 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                           <g key={block.id}>
                             <path
                               d={inkOutline}
-                              fill="none"
-                              stroke="#2563EB"
-                              strokeWidth={2.4}
+                              fill={isActive ? 'rgba(37, 99, 235, 0.16)' : 'rgba(37, 99, 235, 0.06)'}
+                              stroke={strokeColor}
+                              strokeWidth={isActive ? 2.6 : 1.5}
                               strokeLinejoin="round"
                               strokeLinecap="round"
-                              opacity={0.98}
+                              strokeDasharray={
+                                !isActive && block.gender === 'neutral' ? '6 3' : undefined
+                              }
+                              opacity={isActive ? 0.98 : 0.85}
                             />
                           </g>
                         );
@@ -5001,6 +4938,74 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                         />
                       );
                     })}
+                  </svg>
+                )}
+
+              {/* Training Mode SVG Flowing Text Contours Layer (shows smooth line-hugging contours for ALL blocks + live add draft) */}
+              {isTrainingMode &&
+                canvasDims.w > 0 &&
+                canvasDims.h > 0 && (
+                  <svg
+                    viewBox={`0 0 ${canvasDims.w} ${canvasDims.h}`}
+                    preserveAspectRatio="none"
+                    className="pointer-events-none absolute inset-0 z-[9] h-full w-full"
+                  >
+                    {ocrResult?.groupedBlocks.map((block) => {
+                      const pathD = blockContourPaths.get(block.id);
+                      if (!pathD) return null;
+                      const isMergePicked =
+                        trainingToolMode === 'merge' && mergeSelectedIds.includes(block.id);
+                      const isActive =
+                        isMergePicked ||
+                        speakingBlockId === block.id ||
+                        selectedBlockId === block.id ||
+                        editingBlockId === block.id ||
+                        draggedFramePreview?.blockId === block.id;
+                      const strokeCol = isMergePicked
+                        ? '#10B981'
+                        : isActive
+                          ? '#2563EB'
+                          : block.gender === 'female'
+                            ? 'rgba(236, 72, 153, 0.88)'
+                            : block.gender === 'neutral'
+                              ? 'rgba(245, 158, 11, 0.88)'
+                              : 'rgba(59, 130, 246, 0.88)';
+                      const fillCol = isMergePicked
+                        ? 'rgba(16, 185, 129, 0.16)'
+                        : isActive
+                          ? 'rgba(37, 99, 235, 0.16)'
+                          : block.gender === 'female'
+                            ? 'rgba(236, 72, 153, 0.08)'
+                            : block.gender === 'neutral'
+                              ? 'rgba(245, 158, 11, 0.08)'
+                              : 'rgba(59, 130, 246, 0.09)';
+                      return (
+                        <path
+                          key={`tr-contour-${block.id}`}
+                          d={pathD}
+                          fill={fillCol}
+                          stroke={strokeCol}
+                          strokeWidth={isActive ? 2.6 : 1.9}
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                          strokeDasharray={
+                            !isActive && block.gender === 'neutral' ? '6 3' : undefined
+                          }
+                          opacity={isActive ? 0.98 : 0.9}
+                        />
+                      );
+                    })}
+                    {addDraftContourPath && (
+                      <path
+                        d={addDraftContourPath}
+                        fill="rgba(37, 99, 235, 0.16)"
+                        stroke="#2563EB"
+                        strokeWidth={2.6}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        opacity={0.98}
+                      />
+                    )}
                   </svg>
                 )}
 
@@ -5124,6 +5129,9 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                         { key: 'w', className: '-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize' },
                       ];
 
+                      const hasFlowingContour =
+                        draggedFramePreview?.blockId !== block.id && blockContourPaths.has(block.id);
+
                       return (
                         <div
                           key={block.id}
@@ -5137,13 +5145,22 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                             top,
                             width,
                             height,
-                            borderColor: borderCol,
-                            borderStyle: !isActive && block.gender === 'neutral' ? 'dashed' : 'solid',
-                            backgroundColor: isActive
-                              ? 'rgba(37, 99, 235, 0.18)'
-                              : 'rgba(15, 23, 42, 0.08)',
+                            borderColor: hasFlowingContour ? 'transparent' : borderCol,
+                            borderStyle:
+                              hasFlowingContour || (!isActive && block.gender === 'neutral')
+                                ? 'dashed'
+                                : 'solid',
+                            backgroundColor: hasFlowingContour
+                              ? 'transparent'
+                              : isActive
+                                ? 'rgba(37, 99, 235, 0.18)'
+                                : 'rgba(15, 23, 42, 0.08)',
                           }}
                           className={`group/frame absolute rounded-[5px] border-2 ${
+                            hasFlowingContour
+                              ? 'hover:border-[#2563EB]/45'
+                              : ''
+                          } ${
                             trainingToolMode === 'none' && !snippingActive
                               ? 'pointer-events-auto cursor-move'
                               : 'pointer-events-none'

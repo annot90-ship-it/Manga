@@ -1149,10 +1149,23 @@ export function recordTextCorrection(params: {
   const cleanTo = params.to.replace(/\s+/g, ' ').trim();
   if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return db;
 
+  const sanitizedTo = collapseOcrRepetitionLoops(cleanTo).text;
+  if (!sanitizedTo || cleanFrom.toLowerCase() === sanitizedTo.toLowerCase()) return db;
+
   const upsertRule = (fromVal: string, toVal: string, gender?: SpeakerGender) => {
     const normFrom = fromVal.replace(/\s+/g, ' ').trim();
-    const normTo = toVal.replace(/\s+/g, ' ').trim();
+    const normTo = collapseOcrRepetitionLoops(toVal.replace(/\s+/g, ' ').trim()).text;
     if (!normFrom || !normTo || normFrom.toLowerCase() === normTo.toLowerCase()) return;
+    // Guard against accidentally learning a single-word self-duplicating rule (e.g. "слово" -> "слово слово")
+    const fromTokens = normFrom.toLowerCase().split(/\s+/).filter(Boolean);
+    const toTokens = normTo.toLowerCase().split(/\s+/).filter(Boolean);
+    if (
+      fromTokens.length === 1 &&
+      toTokens.length > 2 &&
+      toTokens.includes(fromTokens[0])
+    ) {
+      return;
+    }
     const key = normFrom.toLowerCase();
     const idx = db.textRules.findIndex((r) => r.from.replace(/\s+/g, ' ').trim().toLowerCase() === key);
     const rule: TextCorrectionRule = {
@@ -1170,8 +1183,8 @@ export function recordTextCorrection(params: {
     else db.textRules.unshift(rule);
   };
 
-  upsertRule(cleanFrom, cleanTo, params.gender);
-  for (const d of extractWordDiffs(cleanFrom, cleanTo)) {
+  upsertRule(cleanFrom, sanitizedTo, params.gender);
+  for (const d of extractWordDiffs(cleanFrom, sanitizedTo)) {
     upsertRule(d.fromWord, d.toWord);
   }
 
@@ -1641,49 +1654,121 @@ export function applyCorrectionsToText(
   let genderOverride: SpeakerGender | undefined;
   let applied = unwrapped !== rawText;
 
-  // 1. Apply explicit user text correction rules first (highest priority, flexible whitespace)
-  const sorted = [...db.textRules].sort((a, b) => b.from.length - a.from.length);
-  for (const rule of sorted) {
-    const cleanFrom = rule.from.replace(/\s+/g, ' ').trim();
-    if (!cleanFrom) continue;
-    const flexPattern = cleanFrom
-      .split(' ')
-      .map((part) => escapeRegex(part))
-      .join('\\s+');
-    const startsWithWord = /^[\p{L}\p{N}]/u.test(cleanFrom);
-    const endsWithWord = /[\p{L}\p{N}]$/u.test(cleanFrom);
-    const prefix = startsWithWord ? '(?<![\\p{L}\\p{N}])' : '';
-    const suffix = endsWithWord ? '(?![\\p{L}\\p{N}])' : '';
-    const re = new RegExp(`${prefix}${flexPattern}${suffix}`, 'giu');
-    if (re.test(next)) {
-      next = next.replace(re, (match) => {
-        if (match === match.toUpperCase() && match !== match.toLowerCase()) {
-          return rule.to.toUpperCase();
-        }
-        if (match[0] === match[0].toUpperCase() && match[0] !== match[0].toLowerCase()) {
-          const rest =
-            rule.to === rule.to.toUpperCase() && rule.to !== rule.to.toLowerCase()
-              ? rule.to.slice(1).toLowerCase()
-              : rule.to.slice(1);
-          return rule.to.charAt(0).toUpperCase() + rest;
-        }
-        if (
-          match === match.toLowerCase() &&
-          match !== match.toUpperCase() &&
-          rule.to === rule.to.toUpperCase() &&
-          rule.to !== rule.to.toLowerCase()
-        ) {
-          return rule.to.toLowerCase();
-        }
-        return rule.to;
-      });
-      applied = true;
-      if (
-        rule.gender &&
-        cleanFrom.toLowerCase() === rawText.replace(/\s+/g, ' ').trim().toLowerCase()
-      ) {
-        genderOverride = rule.gender;
+  // 1. Apply explicit user text correction rules in a SINGLE non-cascading pass
+  //    (longest rule first, already-replaced spans are NEVER re-matched by other rules,
+  //     eliminating chained/infinite word expansions like "слово -> слово слово слово").
+  const validRules = [...db.textRules]
+    .map((rule) => ({
+      rule,
+      cleanFrom: rule.from.replace(/\s+/g, ' ').trim(),
+      cleanTo: collapseOcrRepetitionLoops(rule.to.replace(/\s+/g, ' ').trim()).text,
+    }))
+    .filter((entry) => {
+      if (!entry.cleanFrom || !entry.cleanTo) return false;
+      if (entry.cleanFrom.toLowerCase() === entry.cleanTo.toLowerCase()) return false;
+      // Ignore corrupted single-word self-expanding rules that inject extra copies of the same word
+      const fToks = entry.cleanFrom.toLowerCase().split(/\s+/).filter(Boolean);
+      const tToks = entry.cleanTo.toLowerCase().split(/\s+/).filter(Boolean);
+      if (fToks.length === 1 && tToks.length > 2 && tToks.includes(fToks[0])) return false;
+      return true;
+    })
+    .sort((a, b) => b.cleanFrom.length - a.cleanFrom.length);
+
+  if (validRules.length > 0) {
+    const ruleFromSet = new Set(validRules.map((e) => e.cleanFrom.toLowerCase()));
+    const shieldSet = new Set<string>();
+    for (const entry of validRules) {
+      const normTo = entry.cleanTo.toLowerCase();
+      if (normTo.includes(' ') && !ruleFromSet.has(normTo)) {
+        shieldSet.add(entry.cleanTo);
       }
+    }
+
+    type MatchCandidate = {
+      pattern: string;
+      isShield: boolean;
+      entry?: (typeof validRules)[number];
+    };
+    const candidates: MatchCandidate[] = [
+      ...validRules.map((entry) => ({ pattern: entry.cleanFrom, isShield: false, entry })),
+      ...[...shieldSet].map((phrase) => ({ pattern: phrase, isShield: true })),
+    ].sort((a, b) => b.pattern.length - a.pattern.length);
+
+    const matchRule = (
+      matchText: string
+    ): { isShield: true } | { isShield: false; to: string; gender?: SpeakerGender; exactFrom: boolean } | null => {
+      const normMatch = matchText.replace(/\s+/g, ' ').trim().toLowerCase();
+      for (const c of candidates) {
+        if (c.pattern.toLowerCase() === normMatch) {
+          if (c.isShield || !c.entry) return { isShield: true };
+          return {
+            isShield: false,
+            to: c.entry.cleanTo,
+            gender: c.entry.rule.gender,
+            exactFrom: c.entry.cleanFrom.toLowerCase() === unwrapped.toLowerCase(),
+          };
+        }
+      }
+      return null;
+    };
+
+    const altParts = candidates.map((c) => {
+      const flexPattern = c.pattern
+        .split(' ')
+        .map((part) => escapeRegex(part))
+        .join('\\s+');
+      const startsWithWord = /^[\p{L}\p{N}]/u.test(c.pattern);
+      const endsWithWord = /[\p{L}\p{N}]$/u.test(c.pattern);
+      const prefix = startsWithWord ? '(?<![\\p{L}\\p{N}])' : '';
+      const suffix = endsWithWord ? '(?![\\p{L}\\p{N}])' : '';
+      return `${prefix}${flexPattern}${suffix}`;
+    });
+
+    const combinedRe = new RegExp(`(?:${altParts.join('|')})`, 'giu');
+    const replaced = next.replace(combinedRe, (match, offset: number, full: string) => {
+      const found = matchRule(match);
+      if (!found || found.isShield) return match;
+
+      // Preserve case style from the OCR match
+      let out = found.to;
+      if (match === match.toUpperCase() && match !== match.toLowerCase()) {
+        out = found.to.toUpperCase();
+      } else if (match[0] === match[0].toUpperCase() && match[0] !== match[0].toLowerCase()) {
+        const rest =
+          found.to === found.to.toUpperCase() && found.to !== found.to.toLowerCase()
+            ? found.to.slice(1).toLowerCase()
+            : found.to.slice(1);
+        out = found.to.charAt(0).toUpperCase() + rest;
+      } else if (
+        match === match.toLowerCase() &&
+        match !== match.toUpperCase() &&
+        found.to === found.to.toUpperCase() &&
+        found.to !== found.to.toLowerCase()
+      ) {
+        out = found.to.toLowerCase();
+      }
+
+      // Guard: if rule.to expands a short fragment into a multi-word phrase that already
+      // exists right before or after the match, avoid duplicating those words.
+      const beforeTail = full.slice(Math.max(0, offset - out.length - 4), offset).trimEnd().toLowerCase();
+      const afterHead = full.slice(offset + match.length, offset + match.length + out.length + 4).trimStart().toLowerCase();
+      const normOut = out.toLowerCase();
+      if (
+        normOut.includes(' ') &&
+        (beforeTail.endsWith(normOut) || afterHead.startsWith(normOut))
+      ) {
+        return match;
+      }
+
+      if (found.gender && found.exactFrom) {
+        genderOverride = found.gender;
+      }
+      return out;
+    });
+
+    if (replaced !== next) {
+      next = replaced;
+      applied = true;
     }
   }
 
