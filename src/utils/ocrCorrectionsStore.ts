@@ -14,6 +14,7 @@ export type FrameTemplateRole = 'auto_character' | 'neutral';
 
 export type FrameShape =
   | 'oval'
+  | 'tailed'
   | 'round_circle'
   | 'spiky'
   | 'jagged_burst'
@@ -44,6 +45,7 @@ export type FrameCatalogGroup = 'character' | 'narrator' | 'system_chat';
 
 export const FRAME_SHAPE_GROUPS: Record<FrameShape, FrameCatalogGroup> = {
   oval: 'character',
+  tailed: 'character',
   round_circle: 'character',
   spiky: 'character',
   jagged_burst: 'character',
@@ -73,6 +75,7 @@ export const FRAME_SHAPE_GROUPS: Record<FrameShape, FrameCatalogGroup> = {
 
 export const FRAME_SHAPE_LABELS: Record<FrameShape, string> = {
   oval: 'Овальное облако',
+  tailed: 'Облачко с указателем на персонажа',
   round_circle: 'Круглое компактное облако',
   spiky: 'Угловатое шипастое (крик)',
   jagged_burst: 'Рваный чёрный ореол (всплеск)',
