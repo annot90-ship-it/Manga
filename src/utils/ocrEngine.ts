@@ -5426,6 +5426,7 @@ export async function runComicOcr(params: {
                     cy >= roiDocBox.y0 - 8 && cy <= roiDocBox.y1 + 8;
                 });
                 const textAnchor = roiMatchingLines.length > 0 ? {
+                  ...rawRoi,
                   x0: Math.min(...roiMatchingLines.map((line) => line.bbox.x0 * scale)),
                   y0: Math.min(...roiMatchingLines.map((line) => (line.bbox.y0 - offsetY) * scale)),
                   x1: Math.max(...roiMatchingLines.map((line) => line.bbox.x1 * scale)),
