@@ -1,0 +1,1078 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  FolderSearch,
+  Gauge,
+  Layers3,
+  Mic,
+  ScanLine,
+  ScanText,
+  Save,
+  Settings2,
+  SlidersHorizontal,
+  Square,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
+import type { AppSettings, ComicSeries, OcrGroupedBlock } from '../types/manga';
+import {
+  drawTileSetRegion,
+  renderPageToTiles,
+  type CanvasTileSet,
+} from '../utils/canvasCompositor';
+import {
+  applyFrameGeometryMargins,
+  extractFrameFingerprintFromCanvas,
+  FRAME_SHAPE_LABELS,
+  getUserLearnedWordSet,
+  loadCorrectionsDb,
+  matchStrictBehaviorTemplate,
+  recordFrameTemplate,
+  recordTextCorrection,
+  removeFrameTemplate,
+  type FrameGeometryMarginsPx,
+  type FrameShape,
+  type FrameTemplateRole,
+} from '../utils/ocrCorrectionsStore';
+import {
+  expandBboxToEnclosingFrame,
+  runComicOcr,
+  runOcrOnSingleCropWithMeta,
+} from '../utils/ocrEngine';
+
+interface BubbleTrainingWorkspaceProps {
+  seriesList: ComicSeries[];
+  selectedSeriesId: string;
+  settings: AppSettings;
+  onUpdateSettings: (next: AppSettings) => void;
+  onOpenClassicTraining: () => void;
+}
+
+type WorkspaceSection =
+  | 'clouds'
+  | 'frames'
+  | 'ocr'
+  | 'dictionaries'
+  | 'voice'
+  | 'hotkeys'
+  | 'extras';
+
+type DetectedGeometry = 'speech' | 'spiky' | 'rect_box' | null;
+
+interface ScannedWindow {
+  id: string;
+  pageId: string;
+  pageIndex: number;
+  pageTitle: string;
+  text: string;
+  gender: OcrGroupedBlock['gender'];
+  frameKind?: OcrGroupedBlock['frameKind'];
+  detectedGeometry: DetectedGeometry;
+  suggestedShape: FrameShape;
+  textBbox: { x0: number; y0: number; x1: number; y1: number };
+  frameBbox: { x0: number; y0: number; x1: number; y1: number };
+  previewBbox: { x0: number; y0: number; x1: number; y1: number };
+  previewDataUrl: string;
+  sourceWidth: number;
+  sourceHeight: number;
+}
+
+const DEFAULT_MARGINS: FrameGeometryMarginsPx = {
+  left: 12,
+  right: 18,
+  top: 10,
+  bottom: 10,
+};
+
+const WINDOW_TYPES: {
+  id: string;
+  label: string;
+  shape: FrameShape;
+  role: FrameTemplateRole;
+  geometry: DetectedGeometry;
+  description: string;
+  lines: string[];
+}[] = [
+  {
+    id: 'system',
+    label: 'Системное окно',
+    shape: 'system',
+    role: 'neutral',
+    geometry: 'rect_box',
+    description: 'Задания, характеристики, уведомления и системные сообщения.',
+    lines: ['СИСТЕМА ОБНАРУЖИЛА', 'НОВОЕ ЗАДАНИЕ', 'НАГРАДА ДОСТУПНА', 'ПРОВЕРЬТЕ СВОЙ СТАТУС', 'ПРОДОЛЖИТЬ'],
+  },
+  {
+    id: 'narration',
+    label: 'Прямоугольная рамка',
+    shape: 'rect',
+    role: 'neutral',
+    geometry: 'rect_box',
+    description: 'Текст рассказчика и описание событий.',
+    lines: ['В ТОТ ДЕНЬ', 'ГОРОД ПОГРУЗИЛСЯ В ТИШИНУ', 'НИКТО НЕ ЗНАЛ', 'ЧТО ПРОИЗОЙДЁТ ДАЛЬШЕ', 'НО ВРЕМЯ УЖЕ ШЛО'],
+  },
+  {
+    id: 'oval',
+    label: 'Обычное облачко',
+    shape: 'oval',
+    role: 'auto_character',
+    geometry: 'speech',
+    description: 'Обычная реплика персонажа.',
+    lines: ['Ты видел это?', 'Я думал, что', 'мы уже закончили', 'с этим заданием.', 'Похоже, ошибался.'],
+  },
+  {
+    id: 'spiky',
+    label: 'Шипастое облачко',
+    shape: 'spiky',
+    role: 'auto_character',
+    geometry: 'spiky',
+    description: 'Крик или резкая эмоциональная реплика.',
+    lines: ['СТОЙ!', 'НЕ ПОДХОДИ', 'К ЭТОМУ МЕСТУ', 'ТЫ НЕ ПОНИМАЕШЬ', 'НАС СЛИШКОМ МАЛО'],
+  },
+  {
+    id: 'hedgehog',
+    label: 'Облачко-ёжик',
+    shape: 'jagged_burst',
+    role: 'auto_character',
+    geometry: 'spiky',
+    description: 'Частые мелкие выступы по всему контуру.',
+    lines: ['ЭТО', 'НЕВОЗМОЖНО', 'Я НЕ МОГУ', 'ПОВЕРИТЬ', 'ЧТО ЭТО СРАБОТАЛО'],
+  },
+  {
+    id: 'tail',
+    label: 'Облачко с указателем',
+    shape: 'oval',
+    role: 'auto_character',
+    geometry: 'speech',
+    description: 'Реплика с хвостиком, направленным к персонажу.',
+    lines: ['Послушай меня,', 'я хочу объяснить', 'что произошло', 'на самом деле.', 'Не перебивай.'],
+  },
+];
+
+const SECTIONS: { id: WorkspaceSection; label: string; icon: React.ReactNode }[] = [
+  { id: 'clouds', label: 'Облачка', icon: <ScanLine className="h-3.5 w-3.5" /> },
+  { id: 'frames', label: 'Рамки', icon: <Square className="h-3.5 w-3.5" /> },
+  { id: 'ocr', label: 'OCR', icon: <ScanText className="h-3.5 w-3.5" /> },
+  { id: 'dictionaries', label: 'Словари', icon: <BookOpen className="h-3.5 w-3.5" /> },
+  { id: 'voice', label: 'Озвучка', icon: <Volume2 className="h-3.5 w-3.5" /> },
+  { id: 'hotkeys', label: 'Горячие клавиши', icon: <CircleHelp className="h-3.5 w-3.5" /> },
+  { id: 'extras', label: 'Дополнения', icon: <Settings2 className="h-3.5 w-3.5" /> },
+];
+
+function clampBox(
+  box: { x0: number; y0: number; x1: number; y1: number },
+  width: number,
+  height: number
+) {
+  const x0 = Math.max(0, Math.min(width - 8, Math.floor(box.x0)));
+  const y0 = Math.max(0, Math.min(height - 8, Math.floor(box.y0)));
+  const x1 = Math.max(x0 + 8, Math.min(width, Math.ceil(box.x1)));
+  const y1 = Math.max(y0 + 8, Math.min(height, Math.ceil(box.y1)));
+  return { x0, y0, x1, y1 };
+}
+
+function paddedBox(
+  box: { x0: number; y0: number; x1: number; y1: number },
+  width: number,
+  height: number,
+  padX = 64,
+  padY = 48
+) {
+  return clampBox(
+    {
+      x0: box.x0 - padX,
+      y0: box.y0 - padY,
+      x1: box.x1 + padX,
+      y1: box.y1 + padY,
+    },
+    width,
+    height
+  );
+}
+
+function makeCropCanvas(
+  source: CanvasTileSet,
+  box: { x0: number; y0: number; x1: number; y1: number },
+  maxSide = 560
+): HTMLCanvasElement {
+  const region = clampBox(box, source.width, source.totalHeight);
+  const sourceWidth = Math.max(8, region.x1 - region.x0);
+  const sourceHeight = Math.max(8, region.y1 - region.y0);
+  const scale = Math.min(1, maxSide / sourceWidth, maxSide / sourceHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(8, Math.round(sourceWidth * scale));
+  canvas.height = Math.max(8, Math.round(sourceHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    drawTileSetRegion(
+      source,
+      region.x0,
+      region.y0,
+      sourceWidth,
+      sourceHeight,
+      ctx,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+  }
+  return canvas;
+}
+
+function getOverlapRatio(
+  a: ScannedWindow['frameBbox'],
+  b: ScannedWindow['frameBbox']
+): number {
+  const iw = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+  const ih = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const intersection = iw * ih;
+  if (intersection <= 0) return 0;
+  const areaA = Math.max(1, (a.x1 - a.x0) * (a.y1 - a.y0));
+  const areaB = Math.max(1, (b.x1 - b.x0) * (b.y1 - b.y0));
+  return intersection / Math.min(areaA, areaB);
+}
+
+function guessShape(block: OcrGroupedBlock, geometry: DetectedGeometry): FrameShape {
+  if (geometry === 'spiky' || block.frameKind === 'spiky') return 'spiky';
+  if (
+    geometry === 'rect_box' ||
+    block.frameKind === 'rect_box' ||
+    block.frameKind === 'dark_box' ||
+    block.frameKind === 'title_banner' ||
+    block.frameKind === 'floating_caption'
+  ) return 'rect';
+  return 'oval';
+}
+
+function geometryForShape(shape: FrameShape): DetectedGeometry {
+  if (
+    ['rect', 'dark_box', 'angular_box', 'scroll_panel', 'floating_black', 'floating_color', 'chapter_title', 'caption', 'chat_blue', 'phone_message', 'radio_box', 'system', 'system_quest', 'system_alert', 'system_reward'].includes(shape)
+  ) return 'rect_box';
+  if (shape === 'spiky' || shape === 'jagged_burst') return 'spiky';
+  return 'speech';
+}
+
+function roleForShape(shape: FrameShape): FrameTemplateRole {
+  return geometryForShape(shape) === 'rect_box' ? 'neutral' : 'auto_character';
+}
+
+function DemoWindowCard({
+  item,
+}: {
+  item: (typeof WINDOW_TYPES)[number];
+}) {
+  return (
+    <div className="rounded-xl border border-[#243044] bg-[#111722] p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-white">{item.label}</span>
+        <span className="rounded-md bg-[#1E293B] px-2 py-0.5 text-[9px] text-[#94A3B8]">5 строк</span>
+      </div>
+      <div className="flex min-h-[178px] items-center justify-center rounded-lg bg-[#0B0F17] p-3">
+        <div
+          className={
+            item.id === 'system' || item.id === 'narration'
+              ? 'w-[88%] rounded-md border-2 border-[#B38A4A] bg-[#F5E8C9] px-3 py-3 shadow-lg'
+              : item.id === 'spiky'
+                ? 'w-[88%] border-2 border-white bg-[#F8FAFC] px-4 py-3 text-[#111827] [clip-path:polygon(7%_5%,18%_0%,27%_7%,39%_0%,51%_6%,64%_0%,77%_7%,94%_3%,91%_19%,100%_31%,93%_46%,100%_60%,91%_76%,95%_93%,77%_91%,63%_100%,50%_92%,35%_100%,21%_92%,5%_96%,9%_78%,0%_63%,8%_47%,0%_30%,9%_18%)]'
+                : item.id === 'hedgehog'
+                  ? 'w-[88%] rounded-[42%] border-2 border-white bg-[#F8FAFC] px-4 py-3 text-[#111827] [clip-path:polygon(50%_0%,56%_7%,64%_1%,69%_10%,78%_5%,81%_15%,91%_13%,91%_24%,100%_31%,94%_40%,100%_50%,94%_60%,100%_69%,90%_77%,93%_87%,81%_86%,76%_97%,66%_91%,58%_100%,50%_93%,42%_100%,34%_91%,24%_97%,19%_86%,7%_87%,10%_77%,0%_69%,6%_60%,0%_50%,6%_40%,0%_31%,9%_24%,9%_13%,19%_15%,22%_5%,31%_10%,36%_1%,44%_7%)]'
+                  : item.id === 'tail'
+                    ? 'relative w-[84%] rounded-[42%] border-2 border-white bg-[#F8FAFC] px-4 py-3 text-[#111827] after:absolute after:-bottom-3 after:left-[68%] after:h-5 after:w-5 after:rotate-45 after:border-b-2 after:border-r-2 after:border-white after:bg-[#F8FAFC]'
+                    : 'w-[88%] rounded-[46%] border-2 border-white bg-[#F8FAFC] px-4 py-3 text-[#111827]'
+          }
+        >
+          {item.lines.map((line, index) => (
+            <div
+              key={item.id + '-' + index}
+              className="mx-auto my-1 h-[7px] overflow-hidden rounded bg-[#263244]/80 text-[8px] leading-[7px] text-transparent"
+              style={{ width: [88, 67, 96, 76, 56][index] + '%' }}
+              aria-label={line}
+              title={line}
+            >
+              {line}
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="mt-2 min-h-[34px] text-[10px] leading-relaxed text-[#94A3B8]">{item.description}</p>
+    </div>
+  );
+}
+
+export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = ({
+  seriesList,
+  selectedSeriesId,
+  settings,
+  onUpdateSettings,
+  onOpenClassicTraining,
+}) => {
+  const activeSeries =
+    seriesList.find((series) => series.id === selectedSeriesId) || seriesList[0] || null;
+  const [section, setSection] = useState<WorkspaceSection>('clouds');
+  const [windows, setWindows] = useState<ScannedWindow[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [scanStatus, setScanStatus] = useState('Найдите текстовые окна во всей выбранной манге.');
+  const [isRecognizing, setIsRecognizing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [recognitionStatus, setRecognitionStatus] = useState('');
+  const [geometryMargins, setGeometryMargins] = useState<FrameGeometryMarginsPx>(DEFAULT_MARGINS);
+  const [selectedShape, setSelectedShape] = useState<FrameShape>('oval');
+  const [templateLabel, setTemplateLabel] = useState('Обычное облачко');
+  const [initialRecognizedText, setInitialRecognizedText] = useState('');
+  const [recognizedText, setRecognizedText] = useState('');
+  const [correctedText, setCorrectedText] = useState('');
+  const [contourPolygon, setContourPolygon] = useState<Array<{ x: number; y: number }> | undefined>();
+  const [correctionsDb, setCorrectionsDb] = useState(() => loadCorrectionsDb());
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const selectedSourceRef = useRef<{ pageId: string; source: CanvasTileSet } | null>(null);
+
+  const selectedWindow = windows.find((window) => window.id === selectedId) || null;
+  const learnedTemplates = useMemo(
+    () => correctionsDb.frameTemplates.filter((template) => !template.isBuiltin),
+    [correctionsDb.frameTemplates]
+  );
+  const learnedWordsCount = useMemo(
+    () => getUserLearnedWordSet(correctionsDb).size,
+    [correctionsDb]
+  );
+
+  useEffect(() => {
+    return () => scanAbortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    scanAbortRef.current?.abort();
+    selectedSourceRef.current = null;
+    setWindows([]);
+    setSelectedId(null);
+    setScanProgress(0);
+    setScanStatus('Выбрана другая манга. Запустите сканер заново.');
+  }, [activeSeries?.id]);
+
+  useEffect(() => {
+    if (!selectedWindow) return;
+    setGeometryMargins(DEFAULT_MARGINS);
+    setSelectedShape(selectedWindow.suggestedShape);
+    setTemplateLabel(
+      WINDOW_TYPES.find((item) => item.shape === selectedWindow.suggestedShape)?.label ||
+      FRAME_SHAPE_LABELS[selectedWindow.suggestedShape]
+    );
+    setInitialRecognizedText(selectedWindow.text);
+    setRecognizedText(selectedWindow.text);
+    setCorrectedText(selectedWindow.text);
+    setContourPolygon(undefined);
+    setRecognitionStatus('Нажмите «Распознать текст», чтобы проверить выбранное окно отдельно.');
+  }, [selectedWindow?.id]);
+
+  useEffect(() => {
+    setCorrectionsDb(loadCorrectionsDb());
+  }, [section]);
+
+  const getPageSource = async (window: ScannedWindow): Promise<CanvasTileSet> => {
+    const cached = selectedSourceRef.current;
+    if (cached?.pageId === window.pageId) return cached.source;
+    const page = activeSeries?.pages[window.pageIndex];
+    if (!page) throw new Error('Исходная страница больше не доступна.');
+    const source = await renderPageToTiles(page, 'rus', settings.contrastMode);
+    selectedSourceRef.current = { pageId: window.pageId, source };
+    return source;
+  };
+
+  const startWindowScan = async () => {
+    if (!activeSeries || activeSeries.pages.length === 0 || isScanning) return;
+    const controller = new AbortController();
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = controller;
+    setIsScanning(true);
+    setScanProgress(0);
+    setWindows([]);
+    setSelectedId(null);
+    setRecognitionStatus('');
+    setScanStatus('Подготовка сканера…');
+    selectedSourceRef.current = null;
+    const found: ScannedWindow[] = [];
+    const db = loadCorrectionsDb();
+    try {
+      for (let pageIndex = 0; pageIndex < activeSeries.pages.length; pageIndex++) {
+        if (controller.signal.aborted) throw new DOMException('Сканирование остановлено', 'AbortError');
+        const page = activeSeries.pages[pageIndex];
+        setScanStatus('Страница ' + (pageIndex + 1) + ' из ' + activeSeries.pages.length + ': подготовка изображения…');
+        const source = await renderPageToTiles(page, 'rus', settings.contrastMode);
+        const result = await runComicOcr({
+          canvas: source,
+          page,
+          lang: 'rus',
+          direction: activeSeries.direction,
+          mode: settings.pipelineMode,
+          selectionMode: settings.ocrSelectionMode,
+          frameTemplates: db.frameTemplates,
+          userWords: getUserLearnedWordSet(db),
+          signal: controller.signal,
+          onProgress: (status, progress) => {
+            setScanStatus('Страница ' + (pageIndex + 1) + ' из ' + activeSeries.pages.length + ': ' + status);
+            setScanProgress(Math.round(((pageIndex + Math.max(0, Math.min(100, progress)) / 100) / activeSeries.pages.length) * 100));
+          },
+        });
+
+        for (const block of result.groupedBlocks) {
+          if (!block.bbox || !block.text.trim()) continue;
+          const expanded = expandBboxToEnclosingFrame(source, block.bbox);
+          const frameBbox = clampBox(expanded.bbox, source.width, source.totalHeight);
+          const previewBbox = paddedBox(frameBbox, source.width, source.totalHeight);
+          const previewCanvas = makeCropCanvas(source, previewBbox, 500);
+          const detectedGeometry = expanded.detectedShape;
+          const candidate: ScannedWindow = {
+            id: page.id + '-' + block.id + '-' + found.length,
+            pageId: page.id,
+            pageIndex,
+            pageTitle: page.title,
+            text: block.text,
+            gender: block.gender,
+            frameKind: block.frameKind,
+            detectedGeometry,
+            suggestedShape: guessShape(block, detectedGeometry),
+            textBbox: clampBox(block.bbox, source.width, source.totalHeight),
+            frameBbox,
+            previewBbox,
+            previewDataUrl: previewCanvas.toDataURL('image/webp', 0.72),
+            sourceWidth: source.width,
+            sourceHeight: source.totalHeight,
+          };
+          const duplicateAt = found.findIndex(
+            (item) => item.pageId === candidate.pageId && getOverlapRatio(item.frameBbox, candidate.frameBbox) > 0.72
+          );
+          if (duplicateAt >= 0) {
+            if (candidate.text.length > found[duplicateAt].text.length) found[duplicateAt] = candidate;
+          } else {
+            found.push(candidate);
+          }
+        }
+        setWindows([...found]);
+        setScanProgress(Math.round(((pageIndex + 1) / activeSeries.pages.length) * 100));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      }
+      setScanStatus('Сканирование завершено. Найдено окон с текстом: ' + found.length + '.');
+      if (found.length > 0) setSelectedId(found[0].id);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setScanStatus('Сканирование остановлено. Уже найденные окна сохранены в списке.');
+      } else {
+        setScanStatus(error instanceof Error ? error.message : 'Ошибка сканирования манги.');
+      }
+    } finally {
+      if (scanAbortRef.current === controller) scanAbortRef.current = null;
+      setIsScanning(false);
+    }
+  };
+
+  const stopWindowScan = () => scanAbortRef.current?.abort();
+
+  const currentAdjustedBox = selectedWindow
+    ? applyFrameGeometryMargins(
+        selectedWindow.textBbox,
+        geometryMargins,
+        selectedWindow.sourceWidth,
+        selectedWindow.sourceHeight
+      )
+    : null;
+
+  const recognizeSelectedWindow = async () => {
+    if (!selectedWindow || isRecognizing) return;
+    setIsRecognizing(true);
+    setRecognitionStatus('Распознавание выбранного окна…');
+    setContourPolygon(undefined);
+    try {
+      const source = await getPageSource(selectedWindow);
+      const bbox = applyFrameGeometryMargins(
+        selectedWindow.textBbox,
+        geometryMargins,
+        source.width,
+        source.totalHeight
+      );
+      const result = await runOcrOnSingleCropWithMeta(
+        source,
+        bbox,
+        'rus',
+        getUserLearnedWordSet(),
+        { expandPx: 0 }
+      );
+      setInitialRecognizedText(result.text);
+      setRecognizedText(result.text);
+      setCorrectedText(result.text);
+      setContourPolygon(result.contourPolygon);
+      setRecognitionStatus(
+        result.text.trim()
+          ? 'Текст распознан. При необходимости измените отступы и повторите распознавание.'
+          : 'Текст не найден в выбранной области. Увеличьте отступы или сдвиньте границы.'
+      );
+    } catch (error) {
+      setRecognitionStatus(error instanceof Error ? error.message : 'Не удалось распознать выбранное окно.');
+    } finally {
+      setIsRecognizing(false);
+    }
+  };
+
+  const saveWindowRule = async () => {
+    if (!selectedWindow || isSaving) return;
+    setIsSaving(true);
+    setRecognitionStatus('Сохранение геометрического правила…');
+    try {
+      const source = await getPageSource(selectedWindow);
+      const frameCanvas = makeCropCanvas(source, selectedWindow.frameBbox, 480);
+      const fingerprint = extractFrameFingerprintFromCanvas(frameCanvas);
+      const geometry = geometryForShape(selectedShape);
+      const existing = matchStrictBehaviorTemplate(
+        fingerprint,
+        loadCorrectionsDb().frameTemplates,
+        geometry
+      );
+      recordFrameTemplate({
+        id: existing?.id,
+        label: templateLabel.trim() || FRAME_SHAPE_LABELS[selectedShape],
+        role: roleForShape(selectedShape),
+        shape: selectedShape,
+        description: 'Геометрия выделения сохранена в сканере окон. Положительные отступы расширяют захват, отрицательные сужают его.',
+        previewDataUrl: frameCanvas.toDataURL('image/webp', 0.72),
+        geometryMarginsPx: geometryMargins,
+        fingerprint,
+      });
+      const before = (initialRecognizedText || selectedWindow.text).replace(/\s+/g, ' ').trim();
+      const after = correctedText.replace(/\s+/g, ' ').trim();
+      if (before && after && before !== after) {
+        recordTextCorrection({
+          from: before,
+          to: after,
+          gender: selectedWindow.gender,
+          note: 'Исправление добавлено из сканера окон.',
+        });
+      }
+      setCorrectionsDb(loadCorrectionsDb());
+      setRecognitionStatus(
+        (existing ? 'Правило похожего окна обновлено.' : 'Новое правило окна сохранено.') +
+        (before && after && before !== after ? ' Исправление текста также добавлено в обучение.' : '')
+      );
+    } catch (error) {
+      setRecognitionStatus(error instanceof Error ? error.message : 'Не удалось сохранить правило окна.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const transferTextCorrection = () => {
+    const before = (initialRecognizedText || selectedWindow?.text || '').replace(/\s+/g, ' ').trim();
+    const after = correctedText.replace(/\s+/g, ' ').trim();
+    if (!before || !after || before === after) {
+      setRecognitionStatus('Сначала исправьте распознанный текст в поле справа — затем сохраните его как правило обучения.');
+      return;
+    }
+    recordTextCorrection({
+      from: before,
+      to: after,
+      gender: selectedWindow?.gender,
+      note: 'Исправление добавлено из сканера окон.',
+    });
+    setCorrectionsDb(loadCorrectionsDb());
+    setRecognitionStatus('Исправленный вариант перенесён в обучение текста и словарь OCR.');
+  };
+
+  const updateMargin = (side: keyof FrameGeometryMarginsPx, value: number) => {
+    setGeometryMargins((current) => ({ ...current, [side]: value }));
+    setContourPolygon(undefined);
+  };
+
+  const renderCloudScanner = () => (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#243044] bg-[#111722] p-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <FolderSearch className="h-4 w-4 text-[#60A5FA]" />
+            Сканер окон манги
+          </div>
+          <p className="mt-1 text-[10px] text-[#94A3B8]">
+            {activeSeries ? activeSeries.title + ' · страниц: ' + activeSeries.pages.length : 'Сначала выберите мангу в библиотеке.'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {isScanning ? (
+            <button
+              type="button"
+              onClick={stopWindowScan}
+              className="flex items-center gap-1.5 rounded-lg border border-[#7F1D1D] bg-[#7F1D1D]/30 px-3 py-2 text-xs font-semibold text-[#FCA5A5] hover:bg-[#7F1D1D]/50"
+            >
+              <X className="h-3.5 w-3.5" /> Остановить
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!activeSeries || activeSeries.pages.length === 0}
+              onClick={() => void startWindowScan()}
+              className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
+            >
+              <ScanLine className="h-3.5 w-3.5" /> Запустить сканер
+            </button>
+          )}
+          <span className="rounded-md border border-[#243044] bg-[#0B0F17] px-2 py-1.5 font-mono-tabular text-[10px] text-[#CBD5E1]">
+            {windows.length} окон
+          </span>
+        </div>
+      </div>
+
+      {(isScanning || scanStatus) && (
+        <div className="shrink-0 rounded-lg border border-[#243044] bg-[#0F1623] px-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
+            <span className="truncate">{scanStatus}</span>
+            <span className="font-mono-tabular">{scanProgress}%</span>
+          </div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#243044]">
+            <div className="h-full rounded-full bg-[#3B82F6] transition-[width]" style={{ width: scanProgress + '%' }} />
+          </div>
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        {windows.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#334155] bg-[#0F1623] p-4">
+            <div className="mb-3 text-sm font-semibold text-white">Примеры шести типов окон</div>
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              {WINDOW_TYPES.map((item) => <DemoWindowCard key={item.id} item={item} />)}
+            </div>
+            <p className="mt-3 text-[10px] leading-relaxed text-[#64748B]">
+              После запуска сканера демонстрационные образцы сменятся найденными окнами выбранной манги. Сканер сохраняет только области, которые обнаружил OCR; полностью пропущенные движком окна останутся вне списка.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            {windows.map((item, index) => (
+              <button
+                type="button"
+                key={item.id}
+                onClick={() => setSelectedId(item.id)}
+                className={
+                  'group min-w-0 rounded-xl border p-2.5 text-left transition-colors ' +
+                  (selectedId === item.id
+                    ? 'border-[#3B82F6] bg-[#152238] shadow-lg shadow-blue-950/20'
+                    : 'border-[#243044] bg-[#111722] hover:border-[#475569] hover:bg-[#151E2B]')
+                }
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="font-mono-tabular text-[10px] text-[#64748B]">Окно #{index + 1}</span>
+                  <span className="max-w-[65%] truncate rounded-md bg-[#1E293B] px-2 py-0.5 text-[9px] text-[#CBD5E1]">
+                    {FRAME_SHAPE_LABELS[item.suggestedShape]}
+                  </span>
+                </div>
+                <div className="flex h-[205px] items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2">
+                  <img src={item.previewDataUrl} alt="Найденное окно манги" className="max-h-full max-w-full object-contain" />
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="truncate text-[10px] text-[#94A3B8]">
+                    {item.pageTitle || 'Страница ' + (item.pageIndex + 1)}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-[#60A5FA]">
+                    {selectedId === item.id ? 'Выбрано' : 'Настроить'} <ChevronRight className="inline h-3 w-3" />
+                  </span>
+                </div>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#E2E8F0]">{item.text}</p>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderRightEditor = () => {
+    if (!selectedWindow) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-[#334155] bg-[#0F1623] p-4 text-center">
+          <Layers3 className="h-8 w-8 text-[#475569]" />
+          <div className="mt-3 text-sm font-semibold text-white">Окно не выбрано</div>
+          <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Просканируйте мангу и выберите одно из найденных окон. Здесь появятся распознавание, геометрия и сохранение правил.</p>
+        </div>
+      );
+    }
+    const previewWidth = selectedWindow.previewBbox.x1 - selectedWindow.previewBbox.x0;
+    const previewHeight = selectedWindow.previewBbox.y1 - selectedWindow.previewBbox.y0;
+    const overlay = currentAdjustedBox
+      ? {
+          left: ((currentAdjustedBox.x0 - selectedWindow.previewBbox.x0) / previewWidth) * 100,
+          top: ((currentAdjustedBox.y0 - selectedWindow.previewBbox.y0) / previewHeight) * 100,
+          width: ((currentAdjustedBox.x1 - currentAdjustedBox.x0) / previewWidth) * 100,
+          height: ((currentAdjustedBox.y1 - currentAdjustedBox.y0) / previewHeight) * 100,
+        }
+      : null;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-white">Выбранное окно</div>
+            <span className="font-mono-tabular text-[9px] text-[#64748B]">Стр. {selectedWindow.pageIndex + 1}</span>
+          </div>
+          <div className="relative flex min-h-[170px] items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2">
+            <img src={selectedWindow.previewDataUrl} alt="Область выбранного окна" className="block max-h-[310px] w-full object-contain" />
+            {overlay && (
+              <div
+                className="pointer-events-none absolute border-2 border-[#22C55E] bg-[#22C55E]/10"
+                style={{
+                  left: overlay.left + '%',
+                  top: overlay.top + '%',
+                  width: overlay.width + '%',
+                  height: overlay.height + '%',
+                }}
+              />
+            )}
+            {contourPolygon && contourPolygon.length > 2 && (
+              <svg
+                viewBox={
+                  selectedWindow.previewBbox.x0 + ' ' +
+                  selectedWindow.previewBbox.y0 + ' ' +
+                  previewWidth + ' ' + previewHeight
+                }
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                <polygon
+                  points={contourPolygon.map((point) => point.x + ',' + point.y).join(' ')}
+                  fill="rgba(34,197,94,0.08)"
+                  stroke="#22C55E"
+                  strokeWidth="2"
+                />
+              </svg>
+            )}
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="text-[10px] text-[#94A3B8]">
+              Тип окна
+              <select
+                value={selectedShape}
+                onChange={(event) => {
+                  const shape = event.target.value as FrameShape;
+                  setSelectedShape(shape);
+                  setTemplateLabel(FRAME_SHAPE_LABELS[shape]);
+                }}
+                className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 text-[10px] text-white outline-none"
+              >
+                {WINDOW_TYPES.map((item) => (
+                  <option key={item.id} value={item.shape}>{item.label}</option>
+                ))}
+                <option value="dark_box">Тёмная плашка рассказчика</option>
+                <option value="angular_box">Угловая рамка</option>
+                <option value="thought">Облачко мыслей</option>
+                <option value="whisper">Шёпот / пунктир</option>
+              </select>
+            </label>
+            <label className="text-[10px] text-[#94A3B8]">
+              Название правила
+              <input
+                value={templateLabel}
+                onChange={(event) => setTemplateLabel(event.target.value)}
+                className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-1.5 text-[10px] text-white outline-none focus:border-[#3B82F6]"
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            disabled={isRecognizing}
+            onClick={() => void recognizeSelectedWindow()}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-45"
+          >
+            <ScanText className="h-3.5 w-3.5" />
+            {isRecognizing ? 'Распознавание…' : 'Распознать текст'}
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-white">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#60A5FA]" />
+            Параметры выделения
+          </div>
+          <p className="mb-3 text-[9px] leading-relaxed text-[#94A3B8]">
+            Значения в пикселях относительно найденной текстовой области. Плюс расширяет захват, минус сужает. Каждую сторону можно двигать отдельно, в том числе за контур окна.
+          </p>
+          {([
+            ['left', 'Влево / левая сторона'],
+            ['right', 'Вправо / правая сторона'],
+            ['top', 'Вверх / верхняя сторона'],
+            ['bottom', 'Вниз / нижняя сторона'],
+          ] as [keyof FrameGeometryMarginsPx, string][]).map(([side, label]) => (
+            <label key={side} className="mb-3 block">
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[#CBD5E1]">
+                <span>{label}</span>
+                <span className="font-mono-tabular font-semibold text-white">{geometryMargins[side]} px</span>
+              </div>
+              <input
+                type="range"
+                min="-80"
+                max="160"
+                step="1"
+                value={geometryMargins[side]}
+                onChange={(event) => updateMargin(side, Number(event.target.value))}
+                className="w-full accent-[#3B82F6]"
+              />
+            </label>
+          ))}
+          <div className="flex items-center justify-between gap-2 text-[9px] text-[#64748B]">
+            <span>Сужение −80 px</span>
+            <span>Расширение +160 px</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setGeometryMargins(DEFAULT_MARGINS);
+              setContourPolygon(undefined);
+            }}
+            className="mt-2 rounded-md border border-[#334155] px-2 py-1 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"
+          >
+            Сбросить отступы
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
+          <div className="mb-2 text-xs font-semibold text-white">Распознанный текст</div>
+          <textarea
+            value={correctedText}
+            onChange={(event) => setCorrectedText(event.target.value)}
+            rows={5}
+            placeholder="Здесь появится текст после распознавания…"
+            className="w-full resize-y rounded-lg border border-[#334155] bg-[#161E2E] px-2.5 py-2 text-xs leading-relaxed text-white outline-none focus:border-[#3B82F6]"
+          />
+          <div className="mt-2 flex flex-col gap-2">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => void saveWindowRule()}
+              className="flex items-center justify-center gap-2 rounded-lg bg-[#15803D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-45"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {isSaving ? 'Сохранение…' : 'Сохранить изменения'}
+            </button>
+            <button
+              type="button"
+              onClick={transferTextCorrection}
+              className="flex items-center justify-center gap-2 rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-[10px] font-semibold text-[#CBD5E1] hover:border-[#3B82F6] hover:text-white"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Перенести в обучение текста
+            </button>
+          </div>
+          {recognitionStatus && (
+            <p className="mt-2 text-[10px] leading-relaxed text-[#93C5FD]">{recognitionStatus}</p>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#080C12]">
+      <div className="shrink-0 border-b border-[#243044] bg-[#0B101A] px-3 py-3 lg:px-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-bold text-white">Обучение распознаванию облачков</div>
+            <div className="mt-0.5 text-[10px] text-[#94A3B8]">
+              Настройка геометрии выделения и правил OCR для похожих окон.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenClassicTraining}
+            className="rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-[10px] font-semibold text-[#CBD5E1] hover:border-[#3B82F6] hover:text-white"
+          >
+            Открыть обычное обучение текста
+          </button>
+        </div>
+        <div className="flex gap-1 overflow-x-auto pb-0.5">
+          {SECTIONS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSection(item.id)}
+              className={
+                'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-semibold transition-colors ' +
+                (section === item.id
+                  ? 'bg-[#2563EB] text-white'
+                  : 'border border-[#243044] bg-[#111722] text-[#94A3B8] hover:text-white')
+              }
+            >
+              {item.icon}{item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {section === 'clouds' && (
+        <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3 lg:p-4">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {renderCloudScanner()}
+          </div>
+          <aside className="flex w-[340px] shrink-0 flex-col overflow-hidden border-l border-[#1E293B] pl-3">
+            {renderRightEditor()}
+          </aside>
+        </div>
+      )}
+
+      {section === 'frames' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="mb-3 rounded-xl border border-[#243044] bg-[#111722] p-3">
+            <h2 className="text-sm font-semibold text-white">Сохранённые правила рамок</h2>
+            <p className="mt-1 text-[10px] text-[#94A3B8]">Правило сопоставляется по форме и визуальным признакам окна. Точное совпадение ширины и высоты не требуется.</p>
+          </div>
+          {learnedTemplates.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#334155] p-6 text-center text-xs text-[#94A3B8]">Пока нет пользовательских правил. Просканируйте мангу, настройте окно и нажмите «Сохранить изменения».</div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+              {learnedTemplates.map((template) => (
+                <div key={template.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-[#243044] bg-[#111722] p-3">
+                  {template.previewDataUrl ? (
+                    <img src={template.previewDataUrl} alt="" className="h-16 w-20 shrink-0 rounded-md bg-[#080C12] object-contain" />
+                  ) : <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-md bg-[#080C12]"><Square className="h-5 w-5 text-[#64748B]" /></div>}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-white">{template.label}</div>
+                    <div className="mt-1 text-[9px] text-[#94A3B8]">{template.shape ? FRAME_SHAPE_LABELS[template.shape] : 'Тип не указан'}</div>
+                    <div className="mt-1 font-mono-tabular text-[9px] text-[#60A5FA]">
+                      {template.geometryMarginsPx
+                        ? 'Л ' + template.geometryMarginsPx.left + ' · П ' + template.geometryMarginsPx.right + ' · В ' + template.geometryMarginsPx.top + ' · Н ' + template.geometryMarginsPx.bottom + ' px'
+                        : 'Сторонние отступы не заданы'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('Удалить правило «' + template.label + '»?')) {
+                        removeFrameTemplate(template.id);
+                        setCorrectionsDb(loadCorrectionsDb());
+                      }
+                    }}
+                    title="Удалить правило"
+                    className="rounded-md p-2 text-[#64748B] hover:bg-[#7F1D1D]/20 hover:text-[#FCA5A5]"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {section === 'ocr' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="max-w-3xl space-y-3">
+            <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
+              <h2 className="text-sm font-semibold text-white">Параметры OCR</h2>
+              <p className="mt-1 text-[10px] text-[#94A3B8]">Эти значения используются и сканером окон, и обычным распознаванием страниц.</p>
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="text-[10px] text-[#94A3B8]">
+                  Режим поиска окон
+                  <select
+                    value={settings.ocrSelectionMode}
+                    onChange={(event) => onUpdateSettings({ ...settings, ocrSelectionMode: event.target.value as AppSettings['ocrSelectionMode'] })}
+                    className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"
+                  >
+                    <option value="combined">Облачка и рамки</option>
+                    <option value="bubbles">Только облачка</option>
+                    <option value="rectangles">Только прямоугольные окна</option>
+                  </select>
+                </label>
+                <label className="text-[10px] text-[#94A3B8]">
+                  Точность обработки изображения
+                  <select
+                    value={settings.contrastMode}
+                    onChange={(event) => onUpdateSettings({ ...settings, contrastMode: event.target.value as AppSettings['contrastMode'] })}
+                    className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"
+                  >
+                    <option value="normal">Обычная</option>
+                    <option value="adaptive">Адаптивный контраст</option>
+                    <option value="legacy178">Порог 178</option>
+                  </select>
+                </label>
+              </div>
+              <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#0B0F17] p-3 text-[10px] leading-relaxed text-[#94A3B8]">
+                <Gauge className="h-4 w-4 shrink-0 text-[#60A5FA]" />
+                Правила геометрии применяются к окнам, которые совпали с сохранённым типом и визуальным шаблоном. Остальные области проходят прежние фильтры.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {section === 'dictionaries' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <h2 className="text-sm font-semibold text-white">Словари и исправления OCR</h2>
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="rounded-lg bg-[#0B0F17] p-3"><div className="text-[9px] text-[#94A3B8]">Правила исправления</div><div className="mt-1 font-mono-tabular text-xl font-bold text-white">{correctionsDb.textRules.length}</div></div>
+              <div className="rounded-lg bg-[#0B0F17] p-3"><div className="text-[9px] text-[#94A3B8]">Выученные слова</div><div className="mt-1 font-mono-tabular text-xl font-bold text-white">{learnedWordsCount}</div></div>
+              <div className="rounded-lg bg-[#0B0F17] p-3"><div className="text-[9px] text-[#94A3B8]">Пропущенные облака</div><div className="mt-1 font-mono-tabular text-xl font-bold text-white">{correctionsDb.missedBubbles.length}</div></div>
+            </div>
+            <p className="mt-3 text-[10px] leading-relaxed text-[#94A3B8]">Исправление текста из правой панели сканера добавляется в общие правила OCR. Для подробной ручной коррекции откройте существующий режим обучения.</p>
+            <button type="button" onClick={onOpenClassicTraining} className="mt-3 rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-xs font-semibold text-white hover:border-[#3B82F6]">Перейти к словарям и обучению текста</button>
+          </div>
+        </div>
+      )}
+
+      {section === 'voice' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <h2 className="text-sm font-semibold text-white">Параметры озвучки</h2>
+            <label className="mt-4 block text-[10px] text-[#CBD5E1]">
+              Скорость речи: <span className="font-mono-tabular text-white">{settings.speechRate.toFixed(2)}×</span>
+              <input type="range" min="0.75" max="1.4" step="0.05" value={settings.speechRate} onChange={(event) => onUpdateSettings({ ...settings, speechRate: Number(event.target.value) })} className="mt-2 w-full accent-[#3B82F6]" />
+            </label>
+            <label className="mt-4 block text-[10px] text-[#CBD5E1]">
+              Предпочитаемый голос
+              <select value={settings.voiceMode} onChange={(event) => onUpdateSettings({ ...settings, voiceMode: event.target.value as AppSettings['voiceMode'] })} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white">
+                <option value="auto">Автоматически по персонажу</option>
+                <option value="female">Женский</option>
+                <option value="male">Мужской</option>
+              </select>
+            </label>
+            <label className="mt-4 flex items-center gap-2 text-xs text-[#CBD5E1]">
+              <input type="checkbox" checked={settings.expressiveMode} onChange={(event) => onUpdateSettings({ ...settings, expressiveMode: event.target.checked })} className="accent-[#2563EB]" />
+              Выразительная озвучка
+            </label>
+            <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#0B0F17] p-3 text-[10px] text-[#94A3B8]">
+              <Mic className="h-4 w-4 text-[#60A5FA]" /> Используется установленный офлайн-движок озвучки. Эта вкладка меняет параметры существующей читалки.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {section === 'hotkeys' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <h2 className="text-sm font-semibold text-white">Горячие клавиши и управление</h2>
+            <div className="mt-3 space-y-2 text-xs text-[#CBD5E1]">
+              <div className="flex items-center justify-between rounded-lg bg-[#0B0F17] p-3"><span>Запуск выбранной реплики из очереди</span><kbd className="rounded border border-[#334155] px-2 py-1 text-[10px]">Enter / Space</kbd></div>
+              <div className="flex items-center justify-between rounded-lg bg-[#0B0F17] p-3"><span>Изменение масштаба страницы</span><kbd className="rounded border border-[#334155] px-2 py-1 text-[10px]">Ctrl + колесо</kbd></div>
+              <div className="rounded-lg border border-[#334155] bg-[#0B0F17] p-3 text-[10px] leading-relaxed text-[#94A3B8]">Это существующие действия интерфейса. Здесь они показаны как справка; текущие клавиши программы не переназначаются.</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {section === 'extras' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <h2 className="text-sm font-semibold text-white">Дополнительные параметры читалки</h2>
+            <div className="mt-4 space-y-3 text-xs text-[#CBD5E1]">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={settings.autoScrollEnabled} onChange={(event) => onUpdateSettings({ ...settings, autoScrollEnabled: event.target.checked })} className="accent-[#2563EB]" /> Автоматическая прокрутка во время чтения</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={settings.showSubtitles} onChange={(event) => onUpdateSettings({ ...settings, showSubtitles: event.target.checked })} className="accent-[#2563EB]" /> Показывать субтитры</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={settings.highlightCurrentLine} onChange={(event) => onUpdateSettings({ ...settings, highlightCurrentLine: event.target.checked })} className="accent-[#2563EB]" /> Подсвечивать текущую реплику на странице</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={settings.autoSaveCapturedImages} onChange={(event) => onUpdateSettings({ ...settings, autoSaveCapturedImages: event.target.checked })} className="accent-[#2563EB]" /> Сохранять захваченные изображения автоматически</label>
+            </div>
+            <div className="mt-4 text-[10px] leading-relaxed text-[#94A3B8]">Подсветка текущей реплики отключается здесь. Когда она выключена, автопереход между репликами не окрашивает окно в синий цвет.</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
