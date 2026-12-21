@@ -8,7 +8,7 @@ export function countCyrillicAndDigits(text: string): number {
 /** Guard for long Russian display headings that include digits (for example, 5700). */
 export function isConfidentNumericDisplayTitle(text: string, confidence: number): boolean {
   const cyrillicCount = (text.match(/[а-яё]/giu) ?? []).length;
-  return countCyrillicAndDigits(text) >= 14 && cyrillicCount >= 10 && /\\d/.test(text) && confidence >= 68;
+  return countCyrillicAndDigits(text) >= 14 && cyrillicCount >= 10 && /\d/.test(text) && confidence >= 68;
 }
 
 /** Detect distributed neutral-dark glyphs with adjacent light pixels, not isolated art strokes. */
