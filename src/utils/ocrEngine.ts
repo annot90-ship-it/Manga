@@ -4568,7 +4568,7 @@ export async function runComicOcr(params: {
                     line.bbox.x1,
                     line.bbox.y1
                   );
-                  if (isArtNoise && (line.confidence < 88 || cyrCount < 14)) {
+                  if (isArtNoise && !isNumericDisplayTitle && (line.confidence < 88 || cyrCount < 14)) {
                     continue;
                   }
                   if (onIllustration && !isNumericDisplayTitle && (line.confidence < 76 || cyrCount < 6)) {
@@ -5228,20 +5228,8 @@ export async function runComicOcr(params: {
                 return { roi, ring, isNeutralPanel, isColorPanel };
               })
               .filter(({ roi, ring, isNeutralPanel, isColorPanel }) => {
-                // Confirmed enclosing bubble/box rings (white speech/spiky/rect, neutral gray panel, color panel)
-                // must NOT be rejected by artwork-noise checks triggered by colorful/dark backgrounds inside ROI padding.
-                if (!ring && !isNeutralPanel && !isColorPanel && isLikelyIllustrationRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
-                  return false;
-                }
-                if (!ring && !isNeutralPanel && !isColorPanel && isArtworkNoiseRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
-                  return false;
-                }
-                if (!ring && !isNeutralPanel && !isColorPanel && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
-                  return false;
-                }
-                // Pass 1.5 may recognize only the outer lines of a multi-line bubble.
-                // Keep Pass 2 enabled for overlapping ROIs so it can recover missed middle lines;
-                // duplicate OCR lines are merged downstream by mergeDualPassBoxes.
+                // A high-confidence digit-containing display title already found in Pass 1
+                // must not be removed by the broader artwork classifier on its Pass 2 ROI.
                 const roiDocBox = {
                   x0: Math.round(roi.x0 / scale),
                   y0: offsetY + Math.round(roi.y0 / scale),
@@ -5259,6 +5247,22 @@ export async function runComicOcr(params: {
                     cy <= roiDocBox.y1 + 8
                   );
                 });
+                const hasNumericDisplayTitle = matchingLines.some((line) =>
+                  isConfidentNumericDisplayTitle(line.text, line.confidence)
+                );
+                // Confirmed frames and credible numeric display titles survive broad artwork rejection.
+                if (!ring && !isNeutralPanel && !isColorPanel && !hasNumericDisplayTitle && isLikelyIllustrationRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                  return false;
+                }
+                if (!ring && !isNeutralPanel && !isColorPanel && !hasNumericDisplayTitle && isArtworkNoiseRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                  return false;
+                }
+                if (!ring && !isNeutralPanel && !isColorPanel && !hasNumericDisplayTitle && isFadedLowContrastRegion(normalCanvas, roi.x0, roi.y0, roi.x1, roi.y1)) {
+                  return false;
+                }
+                // Pass 1.5 may recognize only the outer lines of a multi-line bubble.
+                // Keep Pass 2 enabled for overlapping ROIs so it can recover missed middle lines;
+                // duplicate OCR lines are merged downstream by mergeDualPassBoxes.
                 const candidateFrameKind =
                   ring ?? matchingLines.find((line) => line.frameKind)?.frameKind;
                 if (!includeOcrFrame(candidateFrameKind, selectionMode)) return false;
