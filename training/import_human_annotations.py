@@ -38,7 +38,7 @@ def main():
     source=json.loads(Path(a.input).read_text(encoding="utf-8"))
     if not isinstance(source.get("images"),list) or not isinstance(source.get("annotations"),list):
         raise SystemExit("Input must contain images[] and annotations[]")
-    root=Path(a.image_root).resolve(); images={}
+    root=Path(a.image_root).resolve(); images={}; total_embedded_bytes=0
     for im in source["images"]:
         iid=im.get("id"); name=im.get("file_name"); w=im.get("width"); h=im.get("height"); group=im.get("split_group")
         if not iid or not name or not group or not isinstance(w,int) or not isinstance(h,int) or w<=0 or h<=0:
@@ -55,6 +55,8 @@ def main():
             try: raw=base64.b64decode(match.group(2),validate=True)
             except Exception as exc: raise SystemExit(f"Invalid base64 image data: {iid}") from exc
             if not raw or len(raw)>100*1024*1024: raise SystemExit(f"Embedded image size is invalid: {iid}")
+            total_embedded_bytes+=len(raw)
+            if total_embedded_bytes>150*1024*1024: raise SystemExit("Total embedded image pack exceeds 150 MiB; split by chapter")
             mime=match.group(1)
             valid=(mime=="png" and raw.startswith(b"\x89PNG\r\n\x1a\n")) or (mime=="jpeg" and raw.startswith(b"\xff\xd8\xff")) or (mime=="webp" and raw.startswith(b"RIFF") and raw[8:12]==b"WEBP")
             if not valid: raise SystemExit(f"Embedded image signature does not match MIME type: {iid}")
