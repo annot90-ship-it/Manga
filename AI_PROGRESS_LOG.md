@@ -803,3 +803,8 @@ Latest C32 AI Tests run 195 (GitHub run 51122634170, job 157872020982) failed af
 ## 2026-12-22 — C35 / evaluation metrics CI corrections / v1.10.32
 
 CI run 51123913199 exposed three issues in Python evaluation tests: binary_mask_iou advertised array-like support but compared nested Python lists directly to float; CER fixture expected punctuation to be ignored although normalize_text only lowercases/collapses whitespace; whitespace test used literal backslash+n instead of an actual newline. Fixed IoU conversion using numpy.asarray after tensor conversion, corrected CER expectation to 1/6 (punctuation remains part of CER), and corrected the fixture newline. Earlier 33 Node agent tests passed in this run. Version 1.10.31 → 1.10.32. Production OCR/TTS and model architecture unchanged. Fresh CI required.
+
+
+## 2026-12-22 — C36 / strict CTC decoder class contract / v1.10.33
+
+Static audit found greedy_ctc_decode silently ignored class indices greater than alphabet length. Although a correctly matched MangaNet head should not emit such indices, this could hide output-head/alphabet contract mismatches during evaluation and make CER look artificially better. Decoder now raises ValueError for indices outside [0, len(alphabet)] (0 remains blank); normal repeated-label collapse and blank separation are unchanged. Added regression coverage. Version 1.10.32 → 1.10.33. AI CI 51124627913 was still running when inspected; its latest observed Node checks passed and Python dependency setup was in progress. Windows Installer 51124625571 pending. No production OCR/TTS or model architecture changes.
