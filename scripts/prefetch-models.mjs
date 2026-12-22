@@ -39,6 +39,13 @@ const FILES = [
     url: 'https://raw.githubusercontent.com/some1-in-here/silero-tts-onnx/master/silero_onnx/data/exceptions.json',
     minBytes: 637_751,
   },
+  // Manga AI starter language model (Qwen2.5-0.5B-Instruct Q4_0)
+  {
+    dest: path.join(ROOT, '.manga-ai-model', 'qwen2.5-0.5b-instruct-q4_0.gguf'),
+    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf',
+    minBytes: 400_000_000,
+    sha256: '7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed',
+  },
   // Tesseract OCR dictionaries
   {
     dest: path.join(ROOT, 'public', 'tessdata', 'rus.traineddata.gz'),
@@ -129,4 +136,4 @@ if (fs.existsSync(ortDistDir)) {
   console.log('[ok] public/ort WASM runtime assets synced.');
 }
 
-console.log('Russian Silero TTS and rus OCR models are bundled and ready.');
+console.log('Russian Silero TTS, rus OCR and Manga AI starter language model are bundled and ready.');
