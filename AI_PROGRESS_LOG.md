@@ -707,3 +707,12 @@ CI C18 для предыдущего HEAD был отменён новым push 
 - Версия приложения повышена 1.10.16 → 1.10.17.
 
 Это защита качества данных, не обучение модели. Четыре страницы «Некромант» остаются одной неразмеченной split_group; подтверждённых multi-group annotations, checkpoint/ONNX и held-out evaluation нет. Production OCR/TTS не менялись.
+
+
+## 2026-12-22 — Этап C22: отдельный held-out test pass в trainer / v1.10.18
+
+В training/train_shared_model.py checkpoint выбирался по validation loss, но тестовая группа после разбиения вообще не проходила inference: training-report фиксировал test_status=NOT_EVALUATED. Это оставляло held-out группу лишь формально выделенной.
+
+Исправление: после обучения trainer загружает лучший validation checkpoint, выполняет отдельный no-grad проход по test split, считает общий multitask loss и записывает held_out_test_loss и held_out_test_samples в checkpoint metadata и training-report.json. Test split не используется для обучения и выбора checkpoint. Статус теперь EVALUATED_LOSS_ONLY.
+
+Ограничение: loss-only оценка не заменяет CER/WER, детекционные метрики, speaker/person metrics и регрессионный набор; ONNX экспорт и application inference не реализованы/не проверены этим этапом. Реальное обучение не запускалось — нет подтверждённого датасета. Версия 1.10.17 → 1.10.18.
