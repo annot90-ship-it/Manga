@@ -8,25 +8,25 @@
   "pages": [
     {
       "id": "necromant-page-1",
-      "source_path": "Некромант/некро 1.jpg",
+      "source_path": "Некромант/некро  1.jpg",
       "app_path": "/training-sources/necromant/necromant-1.jpg",
       "annotation_status": "unannotated"
     },
     {
       "id": "necromant-page-2",
-      "source_path": "Некромант/некро 2.jpg",
+      "source_path": "Некромант/некро  2.jpg",
       "app_path": "/training-sources/necromant/necromant-2.jpg",
       "annotation_status": "unannotated"
     },
     {
       "id": "necromant-page-3",
-      "source_path": "Некромант/некро 3.jpg",
+      "source_path": "Некромант/некро  3.jpg",
       "app_path": "/training-sources/necromant/necromant-3.jpg",
       "annotation_status": "unannotated"
     },
     {
       "id": "necromant-page-4",
-      "source_path": "Некромант/некро 4.jpg",
+      "source_path": "Некромант/некро  4.jpg",
       "app_path": "/training-sources/necromant/necromant-4.jpg",
       "annotation_status": "unannotated"
     }

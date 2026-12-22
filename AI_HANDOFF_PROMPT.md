@@ -736,7 +736,7 @@ Next: CI + lint/test/Windows build; manual OCR smoke test and undo/redo; agent a
 
 Исходный HEAD: d19427d91ce2aee0dd8ed0823820bcb7585d4834, main, package version 1.10.8. После коммита C14a обновить SHA/версию по факту.
 
-Пользователь добавил четыре изображения в `Некромант/`: `некро 1.jpg`, `некро 2.jpg`, `некро 3.jpg`, `некро 4.jpg`. Они подключаются в offline app через `public/training-sources/necromant/necromant-1.jpg` ... `necromant-4.jpg` и отдельную серию «Некромант» в `src/data/demoSeries.ts`. Исходные файлы не удалять и не изменять.
+Пользователь добавил четыре изображения в `Некромант/`: `некро  1.jpg`, `некро  2.jpg`, `некро  3.jpg`, `некро  4.jpg`. Они подключаются в offline app через `public/training-sources/necromant/necromant-1.jpg` ... `necromant-4.jpg` и отдельную серию «Некромант» в `src/data/demoSeries.ts`. Исходные файлы не удалять и не изменять.
 
 В `BubbleTrainingWorkspace.tsx` уже реализован нужный базовый просмотр: 1×/2×/3×, crop полосы по вертикали, шаг 1350 на высоте окна 1800 (25% overlap), canvas сохраняет пропорции. Аннотации привязываются к полной исходной странице. Сначала проверить, что новая серия корректно открывается, затем использовать существующий viewer; не добавлять второй конкурирующий viewer.
 
