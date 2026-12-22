@@ -804,3 +804,11 @@
 - CI log on v1.10.27 revealed the normalization test contained a raw line break inside a quoted Python string, causing `SyntaxError: unterminated string literal`.
 - Replaced it with the intended escaped `\\n` inside the test input; expected normalization behavior unchanged.
 - Version 1.10.27 → 1.10.28. Production OCR/TTS and trainer logic unchanged; rerun CI required.
+
+
+## v1.10.29 — Validate checkpoint metadata before ONNX export
+
+- ONNX exporter now rejects missing checkpoint metadata, wrong region-kind label ordering, CTC alphabet mismatch, unsupported architecture name, and image_size not divisible by the encoder downsample factor 16.
+- Loads checkpoint weights with strict state-dict matching to fail fast on head/encoder shape mismatch.
+- Added contract tests for trainer metadata and CTC/kind output head sizes.
+- Version 1.10.28 → 1.10.29. No production OCR/TTS integration; real checkpoint export/parity still requires an actual trained checkpoint.
