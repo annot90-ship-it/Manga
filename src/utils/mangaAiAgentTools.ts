@@ -16,6 +16,7 @@ export interface MangaAiAgentContext {
     blocks?: Array<{ id?: number; text?: string; frameKind?: string; confidence?: number; bbox?: { x0: number; y0: number; x1: number; y1: number } }>;
   } | null;
   settings?: Record<string, unknown>;
+  visualAnnotations?: Array<{ id: string; seriesId: string; pageId: string; pageTitle?: string; kind: string; text?: string; speakerId?: string; speakerKind?: string; personId?: string }>;
 }
 export type MangaAiPendingAction =
   | { type: 'save_memory_note'; text: string }
@@ -32,6 +33,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'get_current_settings',
   'get_ocr_corrections',
   'get_training_examples',
+  'get_visual_training_annotations',
   'get_manga_overview',
   'search_manga_pages',
   'search_ocr_text',
@@ -70,6 +72,11 @@ export function executeMangaAiAgentTool(
     missedBubbles: (ocrCorrections?.missedBubbles || []).slice(-50),
     ignoredRegionsCount: (ocrCorrections?.ignoredRegions || []).length,
   } };
+  if (name === 'get_visual_training_annotations') {
+    const annotations = (context.visualAnnotations || []).filter((item) => !currentPage?.id || item.pageId === currentPage.id).slice(-100);
+    const counts = annotations.reduce<Record<string, number>>((result, item) => { result[item.kind] = (result[item.kind] || 0) + 1; return result; }, {});
+    return { result: { pageTitle: currentPage?.title || null, count: annotations.length, counts, annotations, note: 'Это пользовательская подтверждённая разметка, а не результат работы обученной visual model.' } };
+  }
   if (name === 'get_training_examples') return { result: {
     note: 'Это только метаданные подтверждённых примеров; файлы изображений и обучающие веса здесь не представлены.',
     confirmedExamples: (structuredMemory?.confirmedExamples || []).filter((item) => item.status === 'confirmed').slice(-100),

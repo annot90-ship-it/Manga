@@ -130,6 +130,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       })),
     } : null,
     readerSnapshot: readerSnapshot?.pageId === activePage?.id ? readerSnapshot : null,
+    visualAnnotations: readList<Record<string, unknown>>('manga-ai-manual-annotations-v1').filter((item): item is Record<string, unknown> & { id: string; seriesId: string; pageId: string; kind: string } => typeof item.id === 'string' && typeof item.seriesId === 'string' && typeof item.pageId === 'string' && typeof item.kind === 'string').slice(-100).map((item) => ({ id: item.id, seriesId: item.seriesId, pageId: item.pageId, pageTitle: typeof item.pageTitle === 'string' ? item.pageTitle : '', kind: item.kind, text: typeof item.text === 'string' ? item.text : '', speakerId: typeof item.speakerId === 'string' ? item.speakerId : '', speakerKind: typeof item.speakerKind === 'string' ? item.speakerKind : '', personId: typeof item.personId === 'string' ? item.personId : '' })),
     structuredMemory: {
       characters: structuredMemory.characters.slice(-100),
       dialogues: structuredMemory.dialogues.slice(-100),

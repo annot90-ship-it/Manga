@@ -23,7 +23,20 @@ const context = {
 
 test('tool registry is explicit and includes only declared tools', () => {
   assert.ok(MANGA_AI_TOOL_NAMES.includes('search_ocr_text'));
+  assert.ok(MANGA_AI_TOOL_NAMES.includes('get_visual_training_annotations'));
   assert.equal(MANGA_AI_TOOL_NAMES.includes('delete_all_data' as never), false);
+});
+
+test('visual annotation tool returns page-scoped labels including face and ignore classes', () => {
+  const visualContext = { ...context, visualAnnotations: [
+    { id: 'a1', seriesId: 'series-1', pageId: 'p1', kind: 'face', personId: 'c1' },
+    { id: 'a2', seriesId: 'series-1', pageId: 'p1', kind: 'ignore_region' },
+    { id: 'a3', seriesId: 'series-1', pageId: 'p2', kind: 'text_glyphs' },
+  ] };
+  const result = executeMangaAiAgentTool('get_visual_training_annotations', {}, visualContext, []);
+  assert.equal((result.result as { count: number }).count, 2);
+  assert.equal((result.result as { counts: Record<string, number> }).counts.face, 1);
+  assert.equal((result.result as { annotations: Array<{ personId?: string }> }).annotations[0].personId, 'c1');
 });
 
 test('current page tool returns the actual supplied page', () => {

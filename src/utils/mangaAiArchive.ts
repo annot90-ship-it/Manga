@@ -75,7 +75,7 @@ export function validateMangaAiArchivePayload(value: unknown): boolean {
   }
   if (archive.manualAnnotations !== undefined) {
     if (!Array.isArray(archive.manualAnnotations)) return false;
-    const kinds = new Set(['speech_bubble', 'spiky_bubble', 'narrator_panel', 'system_panel', 'free_text', 'face', 'unknown']);
+    const kinds = new Set(['speech_bubble', 'spiky_bubble', 'narrator_panel', 'system_panel', 'free_text', 'text_glyphs', 'face', 'ignore_region', 'unknown']);
     for (const item of archive.manualAnnotations) {
       if (!item || typeof item !== 'object') return false;
       const annotation = item as Record<string, unknown>;
