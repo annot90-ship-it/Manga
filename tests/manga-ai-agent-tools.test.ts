@@ -135,3 +135,10 @@ test('missed bubble proposals require current page and user confirmation', () =>
   const noPage = executeMangaAiAgentTool('propose_missed_bubble', { text: 'Нет страницы' }, { series: context.series }, []);
   assert.deepEqual(noPage.result, { error: 'Для записи пропущенной реплики нужны текст и выбранная страница.' });
 });
+
+
+test('current-page OCR execution is proposed and never starts without confirmation', () => {
+  const result = executeMangaAiAgentTool('propose_run_ocr', {}, context, []);
+  assert.equal(result.pendingAction?.type, 'run_ocr_page');
+  assert.equal((result.pendingAction as { pageId: string }).pageId, 'p1');
+});
