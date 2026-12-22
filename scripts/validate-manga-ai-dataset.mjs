@@ -4,7 +4,7 @@ import path from "node:path";
 const [manifestArg,rootArg="."]=process.argv.slice(2);
 if(!manifestArg){console.error("Usage: node scripts/validate-manga-ai-dataset.mjs <manifest.jsonl> [dataset-root]");process.exit(2)}
 const root=path.resolve(rootArg),errors=[],ids=new Set(),pageGroups=new Map();
-const stats={samples:0,confirmed:0,review:0,predictions:0,rejected:0,speakers:new Set(),people:new Set(),kinds:{}};
+const stats={samples:0,confirmed:0,trainableSamples:0,review:0,predictions:0,rejected:0,speakers:new Set(),people:new Set(),kinds:{},splitGroups:new Set()};
 const exists=p=>{try{return fs.statSync(p).isFile()}catch{return false}};
 for(const [i,raw] of fs.readFileSync(manifestArg,"utf8").split(/\r?\n/).entries()){
  const line=i+1;if(!raw.trim()||raw.trimStart().startsWith("#"))continue;
@@ -23,7 +23,12 @@ for(const [i,raw] of fs.readFileSync(manifestArg,"utf8").split(/\r?\n/).entries(
  if(!["confirmed","needs_review","prediction","rejected"].includes(r.transcript?.status))fail("invalid transcript.status");
  if(!["user_annotation","user_correction","imported_annotation","teacher_proposal"].includes(r.source?.kind))fail("invalid source.kind");
  if(typeof r.source?.confirmed_by_user!=="boolean")fail("source.confirmed_by_user must be boolean");
- if(r.transcript?.status==="confirmed"&&r.source?.confirmed_by_user&&r.transcript.text.trim())stats.confirmed++;
+ const userConfirmed=r.transcript?.status==="confirmed"&&r.source?.confirmed_by_user;
+ if(userConfirmed&&r.transcript.text.trim())stats.confirmed++;
+ if(userConfirmed&&(r.transcript.text.trim()||r.region?.kind==="face")){
+  stats.trainableSamples++;
+  if(r.split_group)stats.splitGroups.add(r.split_group);
+ }
  if(r.transcript?.status==="needs_review")stats.review++;
  if(r.transcript?.status==="prediction")stats.predictions++;
  if(r.transcript?.status==="rejected")stats.rejected++;
@@ -31,6 +36,13 @@ for(const [i,raw] of fs.readFileSync(manifestArg,"utf8").split(/\r?\n/).entries(
  if(r.person?.status==="confirmed"&&r.person.id)stats.people.add(r.person.id);
  const k=r.region?.kind||"invalid";stats.kinds[k]=(stats.kinds[k]||0)+1;
 }
-console.log(JSON.stringify({schema:"1.0.0",samples:stats.samples,confirmed:stats.confirmed,needs_review:stats.review,predictions:stats.predictions,rejected:stats.rejected,confirmed_speakers:stats.speakers.size,confirmed_people:stats.people.size,region_kinds:stats.kinds,pages:pageGroups.size,trainable:stats.confirmed>0},null,2));
+const independentGroups=stats.splitGroups.size;
+const trainingReady=stats.trainableSamples>0&&independentGroups>=3;
+console.log(JSON.stringify({schema:"1.0.0",samples:stats.samples,confirmed_transcripts:stats.confirmed,trainable_samples:stats.trainableSamples,needs_review:stats.review,predictions:stats.predictions,rejected:stats.rejected,confirmed_speakers:stats.speakers.size,confirmed_people:stats.people.size,region_kinds:stats.kinds,pages:pageGroups.size,independent_split_groups:independentGroups,minimum_split_groups:3,trainable:trainingReady},null,2));
 if(errors.length){console.error(errors.join("\n"));process.exit(1)}
-if(!stats.confirmed){console.error("Valid structure, but no user-confirmed transcripts: NOT TRAINING READY.");process.exitCode=3}
+if(!trainingReady){
+ console.error(stats.trainableSamples===0
+  ?"No user-confirmed training samples: NOT TRAINING READY."
+  :"Need at least 3 independent split_group values with confirmed samples: NOT TRAINING READY.");
+ process.exitCode=3;
+}
