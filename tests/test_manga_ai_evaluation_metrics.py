@@ -26,6 +26,12 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         logits = torch.nn.functional.one_hot(indices, num_classes=3).float()
         self.assertEqual(greedy_ctc_decode(logits, ["а", "б"]), "ааб")
 
+    def test_ctc_decoder_rejects_class_index_outside_alphabet(self):
+        import torch
+        logits = torch.nn.functional.one_hot(torch.tensor([3]), num_classes=4).float()
+        with self.assertRaisesRegex(ValueError, "outside blank\+alphabet range"):
+            greedy_ctc_decode(logits, ["а", "б"])
+
     def test_mask_iou_handles_overlap_and_empty_union(self):
         self.assertEqual(binary_mask_iou([[1, 0], [1, 0]], [[1, 1], [0, 0]]), 1 / 3)
         self.assertEqual(binary_mask_iou([[0, 0]], [[0, 0]]), 1.0)
