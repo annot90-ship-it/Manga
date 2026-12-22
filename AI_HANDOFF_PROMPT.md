@@ -719,3 +719,14 @@ C12 добавляет реальные действия агента с под�
 CI: run 51062547027 Ubuntu и 51062546944 Windows завершились failure без steps/logs; job logs недоступны (BlobNotFound). Неизвестная причина. Не заявлять успешную сборку или тесты.
 
 Следующий шаг C13: получить реальные логи/runner; выполнить lint/tests/Windows build; ручной OCR smoke test и проверка bubble persistence; добавить undo/restore для OCR overwrite и tool audit; затем обучить visual model на подтверждённых главах, held-out, checkpoint/ONNX, inference. Не выдавать intermediate builds, не создавать version tag.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C13 / внутренняя версия 1.10.6 (2026-12-22)
+
+Кодовый HEAD: dab98e4a6fe64533b587d1109770ebb14272ecc2, main.
+
+C12: confirmed OCR execution on active page, navigation to page found by agent, agent settings changes with confirmation. C13: Undo/Redo stack (up to 10 OCR replacements) stores previous BubbleOverlay and restores/reapplies through App state.
+
+CI: last known Ubuntu 51062805039 and Windows 51062805012 both failure without steps/logs. No verified compile/tests/runtime. Need resolve Actions job log/runner issue.
+
+Next: CI + lint/test/Windows build; manual OCR smoke test and undo/redo; agent audit log; then dataset/training/held-out/ONNX/inference. Visual network not trained. No intermediate build.
