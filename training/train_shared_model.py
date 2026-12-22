@@ -7,7 +7,7 @@ from PIL import Image,ImageDraw
 import torch
 from torch import nn
 from torch.utils.data import Dataset,DataLoader
-try:\n from evaluation_metrics import binary_mask_iou,character_error_rate,greedy_ctc_decode\nexcept ModuleNotFoundError:\n from training.evaluation_metrics import binary_mask_iou,character_error_rate,greedy_ctc_decode
+try:\n from evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode\nexcept ModuleNotFoundError:\n from training.evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode
 
 KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
@@ -101,7 +101,7 @@ def main():
     if avg<best:
      best=avg;torch.save({"state_dict":model.state_dict(),"kind_labels":KINDS,"alphabet":CHARS,"speaker_ids":sp,"person_ids":pe,"image_size":args.size,"seed":args.seed,"epoch":epoch,"validation_loss":best,"architecture":"MangaNet-shared-v1"},out/"manga-ai-checkpoint.pt")
  model.load_state_dict(torch.load(out/"manga-ai-checkpoint.pt",map_location=device,weights_only=False)["state_dict"]);model.eval()
- test_total=0;test_count=0;cer_total=0;cer_count=0;mask_iou_total=0;kind_correct=0;kind_count=0;speaker_correct=0;speaker_count=0;person_correct=0;person_count=0
+ test_total=0;test_count=0;cer_errors_total=0;cer_characters_total=0;cer_count=0;mask_iou_total=0;kind_correct=0;kind_count=0;speaker_correct=0;speaker_count=0;person_correct=0;person_count=0
  with torch.no_grad():
   for x,mask,kind,text,lens,speaker,person in loaders["test"]:
    x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
@@ -119,9 +119,9 @@ def main():
    offset=0
    for i,length in enumerate(lens.tolist()):
     target="".join(CHARS[int(index)-1] for index in text[offset:offset+length].tolist() if 0<int(index)<=len(CHARS))
-    cer_total+=character_error_rate(target,greedy_ctc_decode(y["text"][:,i,:],CHARS));cer_count+=1;offset+=length
+    errors,characters=character_error_counts(target,greedy_ctc_decode(y["text"][:,i,:],CHARS));cer_errors_total+=errors;cer_characters_total+=characters;cer_count+=1;offset+=length
  test_loss=test_total/max(1,test_count)
- metrics={"character_error_rate":cer_total/max(1,cer_count),"text_samples":cer_count,"region_mask_iou":mask_iou_total/max(1,test_count),"region_kind_accuracy":kind_correct/max(1,kind_count),"region_kind_samples":kind_count,"speaker_accuracy":speaker_correct/max(1,speaker_count) if speaker_count else None,"speaker_samples":speaker_count,"person_accuracy":person_correct/max(1,person_count) if person_count else None,"person_samples":person_count}
+ metrics={"character_error_rate":cer_errors_total/max(1,cer_characters_total),"character_errors":cer_errors_total,"reference_characters":cer_characters_total,"text_samples":cer_count,"region_mask_iou":mask_iou_total/max(1,test_count),"region_kind_accuracy":kind_correct/max(1,kind_count),"region_kind_samples":kind_count,"speaker_accuracy":speaker_correct/max(1,speaker_count) if speaker_count else None,"speaker_samples":speaker_count,"person_accuracy":person_correct/max(1,person_count) if person_count else None,"person_samples":person_count}
  checkpoint=torch.load(out/"manga-ai-checkpoint.pt",map_location=device,weights_only=False);checkpoint["held_out_test_loss"]=test_loss;checkpoint["held_out_test_samples"]=test_count;checkpoint["held_out_metrics"]=metrics;torch.save(checkpoint,out/"manga-ai-checkpoint.pt")
  (out/"training-report.json").write_text(json.dumps({"seed":args.seed,"device":device,"samples":len(rows),"splits":{k:len(v) for k,v in parts.items()},"history":history,"best_validation_loss":best,"held_out_test_loss":test_loss,"held_out_test_samples":test_count,"held_out_metrics":metrics,"test_status":"EVALUATED_WITH_TASK_METRICS"},ensure_ascii=False,indent=2),encoding="utf-8")
  print("Checkpoint saved. Held-out loss, CER, mask IoU and labeled class accuracies evaluated; ONNX export and production quality gates are still required.")
