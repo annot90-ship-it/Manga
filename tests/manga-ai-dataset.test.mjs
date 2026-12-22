@@ -9,7 +9,7 @@ test("validator rejects one page assigned to multiple split groups",()=>{
  try{
   fs.writeFileSync(path.join(dir,"page.png"),"x");
   const rows=["a","b"].map((id,i)=>({schema_version:"1.0.0",sample_id:id,page_id:"same-page",image:"page.png",split_group:i?"chapter-b":"chapter-a",region:{kind:"speech_bubble",polygon:[[0,0],[1,0],[1,1]]},transcript:{text:"текст",status:"confirmed"},source:{kind:"user_annotation",reference:"test",confirmed_by_user:true}}));
-  const file=path.join(dir,"data.jsonl");fs.writeFileSync(file,rows.map(JSON.stringify).join("\n"));
+  const file=path.join(dir,"data.jsonl");fs.writeFileSync(file,rows.map(row=>JSON.stringify(row)).join("\n"));
   const run=spawnSync(process.execPath,["scripts/validate-manga-ai-dataset.mjs",file,dir],{encoding:"utf8"});
   assert.equal(run.status,1);assert.match(run.stderr,/page_id appears in multiple split_group/);
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
