@@ -76,7 +76,14 @@ export function validateMangaAiArchivePayload(value: unknown): boolean {
       const entry = item as Record<string, unknown>;
       if (typeof entry.id !== 'string' || typeof entry.timestamp !== 'number' ||
           typeof entry.actionType !== 'string' || typeof entry.summary !== 'string' ||
-          !['confirmed', 'rejected', 'undone', 'redone'].includes(String(entry.status))) return false;\n      if (entry.undoData !== undefined) {\n        const data = entry.undoData as Record<string, unknown>;\n        if (!data || !['memory_note_add', 'character_add', 'dialogue_add', 'settings_change'].includes(String(data.kind))) return false;\n        if (!data.item && data.kind !== 'settings_change') return false;\n        if (data.kind === 'settings_change' && (!data.before || !data.after || typeof data.before !== 'object' || typeof data.after !== 'object')) return false;\n      }\n      if (entry.undoOf !== undefined && typeof entry.undoOf !== 'string') return false;
+          !['confirmed', 'rejected', 'undone', 'redone'].includes(String(entry.status))) return false;
+      if (entry.undoData !== undefined) {
+        const data = entry.undoData as Record<string, unknown>;
+        if (!data || !['memory_note_add', 'character_add', 'dialogue_add', 'settings_change'].includes(String(data.kind))) return false;
+        if (!data.item && data.kind !== 'settings_change') return false;
+        if (data.kind === 'settings_change' && (!data.before || !data.after || typeof data.before !== 'object' || typeof data.after !== 'object')) return false;
+      }
+      if (entry.undoOf !== undefined && typeof entry.undoOf !== 'string') return false;
     }
   }
   for (const key of ['ocrUndoHistory', 'ocrRedoHistory']) {
