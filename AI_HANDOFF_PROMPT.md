@@ -971,3 +971,8 @@ Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.31`. C33 AI Tests run
 ## АКТУАЛЬНОЕ ОБНОВЛЕНИЕ — C35 / evaluation metrics CI corrections
 
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.32`. C34 AI workflow run 51123913199 failed in Python evaluation tests after dependency setup succeeded. 33 Node agent tests passed. Three test/metric issues corrected: `binary_mask_iou` now accepts nested lists via `numpy.asarray`; CER expectation now reflects retained punctuation (1/6); whitespace fixture now uses a real newline. Production OCR/TTS and architecture untouched. Next: verify fresh AI CI and Windows installer; then continue CTC/ONNX inference contract audit. No trained visual checkpoint or approved three-group dataset is established.
+
+
+## АКТУАЛЬНОЕ ОБНОВЛЕНИЕ — C36 / strict CTC decoder contract
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.33`. C36: greedy CTC decoder no longer silently discards out-of-range class indices; it raises with the invalid index and allowed blank+alphabet range. Class 0 remains blank; normal repeat collapse remains unchanged. Added regression test. Version 1.10.32 → 1.10.33. Previous AI run 51124627913 was still in progress at last inspection; Node typecheck/OCR tests passed, Python dependency installation had not yet completed. Windows Installer run 51124625571 was pending. Fresh workflows should validate latest HEAD. Production OCR/TTS and model architecture untouched. Next: confirm CI, then inspect dataset manifest readiness and training report gates. Do not claim a trained visual checkpoint or production readiness without approved multi-group labels and held-out evaluation.
