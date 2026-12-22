@@ -8,7 +8,10 @@ import torch
 import onnx
 import onnxruntime as ort
 
-from train_shared_model import MangaNet
+try:
+    from train_shared_model import MangaNet
+except ModuleNotFoundError:
+    from training.train_shared_model import MangaNet
 
 
 class ExportOutputs(torch.nn.Module):

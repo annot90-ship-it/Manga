@@ -131,7 +131,7 @@ def main():
    if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
    if vp.any():loss=loss+ce(y["person"][vp],person[vp])
    test_total+=loss.item()*x.size(0);test_count+=x.size(0)
-   mask_iou_total+=sum(binary_mask_iou(y["mask"][i],mask[i]) for i in range(x.size(0)))
+   mask_iou_total+=sum(binary_mask_iou(torch.sigmoid(y["mask"][i]),mask[i]) for i in range(x.size(0)))
    kind_correct+=int((y["kind"].argmax(1)==kind).sum().item());kind_count+=x.size(0)
    speaker_correct+=int((y["speaker"][vs].argmax(1)==speaker[vs]).sum().item());speaker_count+=int(vs.sum().item())
    person_correct+=int((y["person"][vp].argmax(1)==person[vp]).sum().item());person_count+=int(vp.sum().item())

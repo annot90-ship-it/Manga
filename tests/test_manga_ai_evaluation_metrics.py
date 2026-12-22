@@ -32,6 +32,12 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside blank\+alphabet range"):
             greedy_ctc_decode(logits, ["а", "б"])
 
+    def test_mask_iou_converts_training_logits_to_probabilities_before_thresholding(self):
+        import torch
+        logits = torch.tensor([-0.1, 0.1]).reshape(1, 1, 2)
+        target = torch.tensor([[[0.0, 1.0]]])
+        self.assertEqual(binary_mask_iou(torch.sigmoid(logits), target), 1.0)
+
     def test_mask_iou_handles_overlap_and_empty_union(self):
         self.assertEqual(binary_mask_iou([[1, 0], [1, 0]], [[1, 1], [0, 0]]), 1 / 3)
         self.assertEqual(binary_mask_iou([[0, 0]], [[0, 0]]), 1.0)

@@ -846,3 +846,10 @@
 - Speaker and person output class dictionaries are now built exclusively from the training split, after group-based splitting. Validation/test-only identities no longer influence model head dimensions or label indices.
 - Held-out identities absent from training map to the existing unknown index (-1) and are excluded from speaker/person accuracy counts; OCR text, region-kind targets, model architecture and production OCR/TTS are unchanged.
 - Added regression tests and wired them into AI CI. This prevents identity-label leakage; it does not establish visual model quality or training readiness.
+
+
+## v1.10.35 — ONNX test import and mask IoU threshold fixes
+
+- ONNX exporter now supports both direct-script and package import modes for MangaNet, matching the trainer's existing import fallback. This fixes the confirmed AI CI ImportError in the ONNX contract test.
+- Held-out mask IoU now applies sigmoid to BCEWithLogits model outputs before the probability threshold of 0.5. The prior raw-logit threshold could misclassify logits between 0 and 0.5 and distort IoU.
+- Added a regression test for the probability threshold. No model architecture, OCR/TTS production path, or annotation data changed.
