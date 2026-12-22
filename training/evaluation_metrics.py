@@ -19,12 +19,19 @@ def edit_distance(reference, hypothesis):
     return previous[-1]
 
 
-def character_error_rate(reference, hypothesis):
+def character_error_counts(reference, hypothesis):
     reference = normalize_text(reference)
     hypothesis = normalize_text(hypothesis)
     if not reference:
-        return 0.0 if not hypothesis else 1.0
-    return edit_distance(reference, hypothesis) / len(reference)
+        return (0 if not hypothesis else len(hypothesis)), 0
+    return edit_distance(reference, hypothesis), len(reference)
+
+
+def character_error_rate(reference, hypothesis):
+    errors, characters = character_error_counts(reference, hypothesis)
+    if not characters:
+        return 0.0 if not errors else 1.0
+    return errors / characters
 
 
 def greedy_ctc_decode(logits, alphabet):
