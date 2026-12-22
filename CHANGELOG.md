@@ -725,3 +725,11 @@
 - Trainer дополнительно исключает teacher_proposal из supervised rows.
 - Добавлен regression test для forged teacher labels.
 - Это инфраструктурная защита, не обучение visual AI. OCR/TTS не менялись; версия не является готовым пользовательским релизом.
+
+
+## v1.10.18 — Held-out test evaluation в training baseline
+
+- После выбора checkpoint по validation loss добавлен отдельный no-grad pass по test split.
+- Held-out test loss и количество test samples сохраняются в checkpoint и training-report.json.
+- Статус отчёта указывает EVALUATED_LOSS_ONLY; это не полноценные OCR/visual quality metrics и не означает, что обучение уже запускалось.
+- OCR/TTS production не менялись; ONNX export и интеграция inference остаются незавершёнными.
