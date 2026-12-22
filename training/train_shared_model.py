@@ -7,7 +7,10 @@ from PIL import Image,ImageDraw
 import torch
 from torch import nn
 from torch.utils.data import Dataset,DataLoader
-try:\n from evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode\nexcept ModuleNotFoundError:\n from training.evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode
+try:
+ from evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode
+except ModuleNotFoundError:
+ from training.evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode
 
 KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
