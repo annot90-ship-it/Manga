@@ -25,6 +25,8 @@ export type MangaAiPendingAction =
 export const MANGA_AI_TOOL_NAMES = [
   'get_current_page_context',
   'get_current_settings',
+  'get_ocr_corrections',
+  'get_training_examples',
   'get_manga_overview',
   'search_manga_pages',
   'search_ocr_text',
@@ -42,7 +44,8 @@ export function executeMangaAiAgentTool(
   args: Record<string, unknown>,
   context: MangaAiAgentContext,
   memory: string[],
-  structuredMemory?: { characters?: Array<{ id: string; name: string; aliases?: string[]; description?: string; confirmed?: boolean }>; dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }> },
+  structuredMemory?: { characters?: Array<{ id: string; name: string; aliases?: string[]; description?: string; confirmed?: boolean }>; dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }>; confirmedExamples?: Array<{ id: string; sampleId: string; pageId: string; status: string; createdAt: number }> },
+  ocrCorrections?: { textRules?: unknown[]; frameTemplates?: unknown[] },
 ): { result: unknown; pendingAction?: MangaAiPendingAction } {
   const series = context.series || null;
   const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
@@ -52,6 +55,14 @@ export function executeMangaAiAgentTool(
     return { result: currentPage || { available: false, message: 'Страница не выбрана.' } };
   }
   if (name === 'get_current_settings') return { result: settings };
+  if (name === 'get_ocr_corrections') return { result: {
+    textRules: (ocrCorrections?.textRules || []).slice(-50),
+    frameTemplates: (ocrCorrections?.frameTemplates || []).slice(-50),
+  } };
+  if (name === 'get_training_examples') return { result: {
+    note: 'Это только метаданные подтверждённых примеров; файлы изображений и обучающие веса здесь не представлены.',
+    confirmedExamples: (structuredMemory?.confirmedExamples || []).filter((item) => item.status === 'confirmed').slice(-100),
+  } };
   if (name === 'get_manga_overview') {
     return {
       result: {
