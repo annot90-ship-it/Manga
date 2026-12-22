@@ -31,6 +31,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'get_user_memory',
   'get_character_memory',
   'propose_character',
+  'propose_dialogue',
   'propose_memory_note',
   'propose_text_correction',
 ] as const;
@@ -86,6 +87,21 @@ export function executeMangaAiAgentTool(
       characters: (structuredMemory?.characters || []).slice(-100),
       dialogues: (structuredMemory?.dialogues || []).slice(-100),
     } };
+  }
+  if (name === 'propose_dialogue') {
+    const text = typeof args.text === 'string' ? args.text.trim().slice(0, 4000) : '';
+    const snapshot = context.readerSnapshot;
+    if (!text || !snapshot?.pageId) return { result: { error: 'Для сохранения реплики нужны текст и текущая страница.' } };
+    const speakerId = typeof args.speakerId === 'string' ? args.speakerId : null;
+    const speakerExists = speakerId && (structuredMemory?.characters || []).some((character) => character.id === speakerId);
+    if (speakerId && !speakerExists) return { result: { error: 'Указанный ID персонажа отсутствует в памяти.' } };
+    const action: MangaAiPendingAction = {
+      type: 'save_dialogue', text, speakerId,
+      seriesId: snapshot.seriesId || context.series?.id || '',
+      pageId: snapshot.pageId,
+      pageTitle: snapshot.pageTitle || context.currentPage?.title || '',
+    };
+    return { result: { requiresUserConfirmation: true, proposedAction: 'save_dialogue', text, speakerId, pageTitle: action.pageTitle }, pendingAction: action };
   }
   if (name === 'propose_character') {
     const nameValue = typeof args.name === 'string' ? args.name.trim().slice(0, 160) : '';
