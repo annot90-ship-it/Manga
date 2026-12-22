@@ -5,7 +5,7 @@ import { renderPageToTiles } from '../utils/canvasCompositor';
 import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
-import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus } from '../utils/mangaAiActionLog';
+import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus, type MangaAiUndoData } from '../utils/mangaAiActionLog';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
@@ -252,17 +252,19 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     }
   };
 
-  const recordAgentAction = (actionType: string, status: MangaAiActionStatus, summary: string, seriesId?: string, pageId?: string) => {
+  const recordAgentAction = (actionType: string, status: MangaAiActionStatus, summary: string, seriesId?: string, pageId?: string, undoData?: MangaAiUndoData, undoOf?: string) => {
     setActionLog((current) => appendMangaAiActionLog(current, {
-      id: crypto.randomUUID(), timestamp: Date.now(), actionType, status, summary, seriesId, pageId,
+      id: crypto.randomUUID(), timestamp: Date.now(), actionType, status, summary, seriesId, pageId, undoData, undoOf,
     }));
   };
 
-  const saveMemory = (text: string) => {
+  const saveMemory = (text: string): MemoryItem | null => {
     const value = text.trim();
-    if (!value || memory.some((item) => item.text.toLowerCase() === value.toLowerCase())) return;
-    setMemory((current) => [...current, { id: crypto.randomUUID(), text: value, createdAt: Date.now() }]);
+    if (!value || memory.some((item) => item.text.toLowerCase() === value.toLowerCase())) return null;
+    const item = { id: crypto.randomUUID(), text: value, createdAt: Date.now() };
+    setMemory((current) => [...current, item]);
     setStatusText('Запись добавлена в долговременную память Manga AI.');
+    return item;
   };
 
   const runAgentOcr = async (action: Extract<PendingAgentAction, { type: 'run_ocr_page' }>) => {
@@ -355,7 +357,37 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     setStatusText('Последняя отменённая замена OCR восстановлена.');
   };
 
-  const confirmAgentAction = () => {
+
+  const undoLatestMemoryAction = () => {
+    const entry = [...actionLog].reverse().find((item) => item.undoData && (item.status === 'confirmed' || item.status === 'redone'));
+    if (!entry?.undoData) return;
+    const data = entry.undoData;
+    if (data.kind === 'memory_note_add') setMemory((current) => current.filter((item) => item.id !== data.item.id));
+    else if (data.kind === 'character_add') setStructuredMemory((current) => ({ ...current, characters: current.characters.filter((item) => item.id !== data.item.id) }));
+    else if (data.kind === 'dialogue_add') setStructuredMemory((current) => ({ ...current, dialogues: current.dialogues.filter((item) => item.id !== data.item.id) }));
+    else setAiSettings(data.before);
+    setActionLog((current) => appendMangaAiActionLog(current.map((item) => item.id === entry.id ? { ...item, status: 'undone' } : item), {
+      id: crypto.randomUUID(), timestamp: Date.now(), actionType: 'undo:' + entry.actionType, status: 'undone',
+      summary: 'Отменено действие: ' + entry.summary, undoOf: entry.id,
+    }));
+    setStatusText('Последнее действие памяти отменено.');
+  };
+
+  const redoLatestMemoryAction = () => {
+    const entry = [...actionLog].reverse().find((item) => item.undoData && item.status === 'undone');
+    if (!entry?.undoData) return;
+    const data = entry.undoData;
+    if (data.kind === 'memory_note_add') setMemory((current) => current.some((item) => item.id === data.item.id) ? current : [...current, data.item]);
+    else if (data.kind === 'character_add') setStructuredMemory((current) => ({ ...current, characters: current.characters.some((item) => item.id === data.item.id) ? current.characters : [...current.characters, data.item] }));
+    else if (data.kind === 'dialogue_add') setStructuredMemory((current) => ({ ...current, dialogues: current.dialogues.some((item) => item.id === data.item.id) ? current.dialogues : [...current.dialogues, data.item] }));
+    else setAiSettings(data.after);
+    setActionLog((current) => appendMangaAiActionLog(current.map((item) => item.id === entry.id ? { ...item, status: 'redone' } : item), {
+      id: crypto.randomUUID(), timestamp: Date.now(), actionType: 'redo:' + entry.actionType, status: 'redone',
+      summary: 'Повторено действие: ' + entry.summary, undoOf: entry.id,
+    }));
+    setStatusText('Последнее отменённое действие памяти повторено.');
+  };
+\n  const confirmAgentAction = () => {
     if (!pendingAction || agentOcrRunning) return;
     if (pendingAction.type === 'run_ocr_page') {
       const action = pendingAction;
@@ -381,24 +413,22 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const now = Date.now();
       const exists = structuredMemory.characters.some((item) => item.name.toLowerCase() === pendingAction.name.toLowerCase());
       if (!exists) {
-        setStructuredMemory((current) => ({
-          ...current,
-          characters: [...current.characters, {
-            id: crypto.randomUUID(), name: pendingAction.name, aliases: [],
-            description: pendingAction.description, createdAt: now, updatedAt: now, confirmed: true,
-          }],
-        }));
+        const character = {
+          id: crypto.randomUUID(), name: pendingAction.name, aliases: [],
+          description: pendingAction.description, createdAt: now, updatedAt: now, confirmed: true,
+        };
+        undoData = { kind: 'character_add', item: character };
+        setStructuredMemory((current) => ({ ...current, characters: [...current.characters, character] }));
       }
       setStatusText(exists ? 'Персонаж уже есть в памяти.' : 'Карточка персонажа сохранена в структурированную память.');
     } else if (pendingAction.type === 'save_dialogue') {
-      setStructuredMemory((current) => ({
-        ...current,
-        dialogues: [...current.dialogues, {
-          id: crypto.randomUUID(), seriesId: pendingAction.seriesId, pageId: pendingAction.pageId,
-          pageTitle: pendingAction.pageTitle, text: pendingAction.text, speakerId: pendingAction.speakerId,
-          confirmed: true, createdAt: Date.now(),
-        }],
-      }));
+      const dialogue = {
+        id: crypto.randomUUID(), seriesId: pendingAction.seriesId, pageId: pendingAction.pageId,
+        pageTitle: pendingAction.pageTitle, text: pendingAction.text, speakerId: pendingAction.speakerId,
+        confirmed: true, createdAt: Date.now(),
+      };
+      undoData = { kind: 'dialogue_add', item: dialogue };
+      setStructuredMemory((current) => ({ ...current, dialogues: [...current.dialogues, dialogue] }));
       setStatusText('Реплика сохранена в подтверждённую память Manga AI.');
     } else {
       recordMissedBubble({ text: pendingAction.text, gender: pendingAction.gender, pageKey: pendingAction.pageKey, pageTitle: pendingAction.pageTitle });
@@ -415,7 +445,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       : 'Запущен OCR';
     recordAgentAction(confirmedAction.type, 'confirmed', actionSummary,
       'seriesId' in confirmedAction ? confirmedAction.seriesId : undefined,
-      'pageId' in confirmedAction ? confirmedAction.pageId : undefined);
+      'pageId' in confirmedAction ? confirmedAction.pageId : undefined, undoData);
     setPendingAction(null);
   };
 
@@ -423,13 +453,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     const name = characterNameDraft.trim();
     if (!name || structuredMemory.characters.some((item) => item.name.toLowerCase() === name.toLowerCase())) return;
     const now = Date.now();
-    setStructuredMemory((current) => ({
-      ...current,
-      characters: [...current.characters, {
-        id: crypto.randomUUID(), name, aliases: [], description: characterDescriptionDraft.trim(),
-        createdAt: now, updatedAt: now, confirmed: true,
-      }],
-    }));
+    const character = { id: crypto.randomUUID(), name, aliases: [], description: characterDescriptionDraft.trim(), createdAt: now, updatedAt: now, confirmed: true };
+    setStructuredMemory((current) => ({ ...current, characters: [...current.characters, character] }));
+    recordAgentAction('manual_character_add', 'confirmed', 'Добавлена карточка персонажа: ' + name, undefined, undefined, { kind: 'character_add', item: character });
     setCharacterNameDraft('');
     setCharacterDescriptionDraft('');
     setStatusText('Карточка персонажа добавлена в структурированную память.');
@@ -588,7 +614,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                 <div className={'max-w-[88%] rounded-xl px-3 py-2.5 ' + (item.role === 'user' ? 'bg-[#17345B] text-[#EAF2FF]' : 'border border-[#243044] bg-[#111722] text-[#E2E8F0]')}>
                   <div className="mb-1 text-[9px] font-semibold text-[#94A3B8]">{item.role === 'user' ? 'Вы' : 'Manga AI'}</div>
                   <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{item.text}</p>
-                  {item.role === 'assistant' && <button type="button" onClick={() => saveMemory(item.text)} className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#93C5FD] hover:text-white"><BookmarkPlus className="h-3 w-3" /> Сохранить ответ в память</button>}
+                  {item.role === 'assistant' && <button type="button" onClick={() => { const saved = saveMemory(item.text); if (saved) recordAgentAction('memory_note_add', 'confirmed', 'Сохранён ответ в память', undefined, undefined, { kind: 'memory_note_add', item: saved }); }} className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#93C5FD] hover:text-white"><BookmarkPlus className="h-3 w-3" /> Сохранить ответ в память</button>}
                 </div>
               </div>
             ))}
@@ -622,6 +648,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             </div>
           )}
           {statusText && <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-[#334155] bg-[#111722] px-3 py-2 text-[10px] text-[#CBD5E1]"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />{statusText}</div>}
+          {actionLog.some((item) => item.undoData && (item.status === 'confirmed' || item.status === 'redone')) || actionLog.some((item) => item.undoData && item.status === 'undone') ? (
+            <div className="mx-3 mb-2 flex gap-2">
+              <button type="button" onClick={undoLatestMemoryAction} disabled={!actionLog.some((item) => item.undoData && (item.status === 'confirmed' || item.status === 'redone'))} className="rounded-md border border-[#475569] px-2 py-1 text-[9px] text-[#CBD5E1] disabled:opacity-40">Отменить действие памяти</button>
+              <button type="button" onClick={redoLatestMemoryAction} disabled={!actionLog.some((item) => item.undoData && item.status === 'undone')} className="rounded-md border border-[#475569] px-2 py-1 text-[9px] text-[#CBD5E1] disabled:opacity-40">Повторить действие памяти</button>
+            </div>
+          ) : null}
           {(ocrUndoHistory.length > 0 || ocrRedoHistory.length > 0) && (
             <div className="mx-3 mb-2 flex gap-2">
               <button type="button" onClick={undoAgentOcr} disabled={!ocrUndoHistory.length} className="rounded-md border border-[#475569] px-2 py-1 text-[9px] text-[#CBD5E1] disabled:opacity-40">Отменить OCR</button>
@@ -714,7 +746,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             {showMemory && (
               <div className="mt-3 space-y-2 border-t border-[#243044] pt-3">
                 <textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} placeholder="Добавьте правило, факт о персонаже или исправление, которое ИИ должен учитывать…" className="w-full rounded-lg border border-[#334155] bg-[#080C12] px-3 py-2 text-xs text-white outline-none focus:border-[#3B82F6]" />
-                <button type="button" onClick={() => { saveMemory(memoryDraft); setMemoryDraft(''); }} disabled={!memoryDraft.trim()} className="w-full rounded-lg bg-[#1D4ED8] px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-40">Сохранить в память</button>
+                <button type="button" onClick={() => { const saved = saveMemory(memoryDraft); if (saved) recordAgentAction('memory_note_add', 'confirmed', 'Добавлена заметка памяти', undefined, undefined, { kind: 'memory_note_add', item: saved }); setMemoryDraft(''); }} disabled={!memoryDraft.trim()} className="w-full rounded-lg bg-[#1D4ED8] px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-40">Сохранить в память</button>
                 <div className="rounded-lg border border-[#243044] bg-[#080C12] p-2.5">
                   <div className="mb-2 text-[10px] font-semibold text-white">Карточки персонажей ({structuredMemory.characters.length})</div>
                   <input value={characterNameDraft} onChange={(event) => setCharacterNameDraft(event.target.value)} placeholder="Имя персонажа" className="w-full rounded-md border border-[#334155] bg-[#111722] px-2 py-1.5 text-[10px] text-white" />
