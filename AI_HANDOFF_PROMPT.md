@@ -883,3 +883,14 @@ AI CI C21 run 51117384798 SUCCESS. Windows workflow 51117384735 всё ещё in
 C23 commit chain: `59bf66e` metrics module; `5e7f00d` tests; `9e1b56f` trainer integration; `1a8b72b` CER test expected value; `f0585dd` version bump; `e4fb4b7` training docs; `2d70bd4` changelog; `745a435` unused import cleanup. Latest HEAD должен быть сверён через GitHub search commits перед продолжением.
 
 Проверить свежие AI test и Windows installer workflows на последнем C23 HEAD. До подтверждения не заявлять CI pass и не выдавать сборку. Следующий этап: аудит ONNX export/parity path и добавить экспорт модели с фиксированными output shapes + тест сравнения PyTorch vs ONNX на одинаковых входах. ONNX Runtime dependency уже присутствует, но не считать экспорт/инференс готовым. Не интегрировать visual model в production OCR без реальных confirmed annotations минимум из 3 независимых split_group, training run, held-out metrics и acceptance gate. Не генерировать ground-truth из непроверенных OCR/teacher predictions. Не менять production OCR/TTS.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C24 / ONNX export and parity harness
+
+Repo `annot90-ship-it/Manga`, branch main, version 1.10.20. C23 added held-out CER/mask IoU/region kind/speaker/person metrics. C24 adds `training/export_onnx_and_check_parity.py`: loads MangaNet checkpoint, exports opset 17 with five tensor outputs (mask, kind, text logits, speaker, person), runs ONNX checker and CPU ONNX Runtime parity vs PyTorch on batch 1 zero and batch 2 seeded random input. Checks shapes and numerical tolerance, writes `.parity.json`. Added `tests/test_manga_ai_onnx_export_contract.py`; updated `training/README.md`, `CHANGELOG.md`, package version.
+
+C24 commit chain: `314a293` exporter/parity; `e238c03` contract test; `e1a8b14` fixed expected CTC shape test; `c56f1b4` docs; `c1e5bad` version bump; `648440f` changelog. Progress log/handoff are next commits and final HEAD should be verified.
+
+C23 AI CI run 51119211956 SUCCESS. C23 Windows installer run 51119212029 in_progress at last check. Need check fresh C24 AI and Windows runs after latest doc commits; don't claim success until completed and don't issue installer until artifact verified.
+
+No human-confirmed multi-group dataset or trained checkpoint exists. Export/parity not executed on a real checkpoint. Do not claim visual OCR quality or integrate it into production. Next: CI checks, then inspect alphabet/CTC text decoder compatibility, checkpoint metadata robustness, ONNX dynamic axes/runtime behavior. Keep production OCR/TTS unchanged. No fabricated annotations from source images/teacher predictions. Do not provide intermediate build; continue toward a complete offline installer only after the actual AI model pipeline and tests are ready.
