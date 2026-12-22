@@ -1,6 +1,6 @@
 import unittest
 
-from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text
+from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text\nfrom training.train_shared_model import encode_transcript, CHAR
 
 
 class MangaAIEvaluationMetricsTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         self.assertEqual(binary_mask_iou([[1, 0], [1, 0]], [[1, 1], [0, 0]]), 1 / 3)
         self.assertEqual(binary_mask_iou([[0, 0]], [[0, 0]]), 1.0)
 
-    def test_accuracy_reports_count_and_correct(self):
+    def test_transcript_encoding_rejects_silent_character_loss(self):\n        encoded = encode_transcript(\"Ёж, кот!\", \"sample-ru\")\n        self.assertEqual(\"\".join(next(key for key, value in CHAR.items() if value == index) for index in encoded), \"ёж, кот!\")\n        with self.assertRaisesRegex(ValueError, \"sample-latin\"):\n            encode_transcript(\"hello\", \"sample-latin\")\n\n    def test_accuracy_reports_count_and_correct(self):
         self.assertEqual(accuracy([1, 2, 2], [1, 1, 2]), (2, 3))
         with self.assertRaises(ValueError):
             accuracy([1], [1, 2])
