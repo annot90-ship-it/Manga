@@ -41,6 +41,11 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sample-too-long"):
             validate_ctc_lengths([17], 16, ["sample-too-long"])
 
+    def test_ctc_length_validation_counts_required_blanks_between_repeated_labels(self):
+        validate_ctc_lengths([3], 4, ["repeated-valid"], [1, 1, 2])
+        with self.assertRaisesRegex(ValueError, "repeated-too-long"):
+            validate_ctc_lengths([3], 4, ["repeated-too-long"], [1, 1, 1])
+
     def test_transcript_encoding_rejects_silent_character_loss(self):
         encoded = encode_transcript("Ёж, кот!", "sample-ru")
         self.assertEqual("".join(next(key for key, value in CHAR.items() if value == index) for index in encoded), "ёж, кот!")
