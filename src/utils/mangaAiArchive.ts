@@ -31,3 +31,50 @@ export async function verifyMangaAiArchive(value: unknown): Promise<boolean> {
   const { integrity: _integrity, ...payload } = archive;
   return await sha256(JSON.stringify(payload)) === integrity.checksum;
 }
+
+
+export function validateMangaAiArchivePayload(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const archive = value as Record<string, unknown>;
+  if (archive.format !== 'manga-ai-memory' || ![1, 2].includes(archive.version as number)) return false;
+  if (!Array.isArray(archive.memory) || !Array.isArray(archive.conversation)) return false;
+  if (archive.version === 1) return true;
+  if (archive.structuredMemory !== undefined) {
+    if (!archive.structuredMemory || typeof archive.structuredMemory !== 'object') return false;
+    const memory = archive.structuredMemory as Record<string, unknown>;
+    if (!Array.isArray(memory.characters) || !Array.isArray(memory.dialogues) || !Array.isArray(memory.confirmedExamples)) return false;
+  }
+  if (archive.ocrCorrections !== undefined) {
+    if (!archive.ocrCorrections || typeof archive.ocrCorrections !== 'object') return false;
+    const corrections = archive.ocrCorrections as Record<string, unknown>;
+    if (!Array.isArray(corrections.textRules) || !Array.isArray(corrections.missedBubbles) ||
+        !Array.isArray(corrections.frameTemplates) || !Array.isArray(corrections.ignoredRegions) ||
+        !corrections.pageSnapshots || typeof corrections.pageSnapshots !== 'object') return false;
+  }
+  if (archive.manualAnnotations !== undefined) {
+    if (!Array.isArray(archive.manualAnnotations)) return false;
+    const kinds = new Set(['speech_bubble', 'spiky_bubble', 'narrator_panel', 'system_panel', 'free_text', 'face', 'unknown']);
+    for (const item of archive.manualAnnotations) {
+      if (!item || typeof item !== 'object') return false;
+      const annotation = item as Record<string, unknown>;
+      if (typeof annotation.id !== 'string' || typeof annotation.pageId !== 'string' ||
+          typeof annotation.seriesId !== 'string' || !kinds.has(String(annotation.kind)) ||
+          !Array.isArray(annotation.polygon) || annotation.polygon.length < 3) return false;
+      for (const point of annotation.polygon) {
+        if (!Array.isArray(point) || point.length !== 2 ||
+            typeof point[0] !== 'number' || typeof point[1] !== 'number' ||
+            !Number.isFinite(point[0]) || !Number.isFinite(point[1]) ||
+            point[0] < 0 || point[0] > 1 || point[1] < 0 || point[1] > 1) return false;
+      }
+      if (typeof annotation.text !== 'string') return false;
+    }
+  }
+  if (archive.agentSettings !== undefined) {
+    if (!archive.agentSettings || typeof archive.agentSettings !== 'object') return false;
+    const settings = archive.agentSettings as Record<string, unknown>;
+    for (const key of ['temperature', 'maxTokens', 'maxToolCalls', 'memoryItems']) {
+      if (settings[key] !== undefined && typeof settings[key] !== 'number') return false;
+    }
+  }
+  return true;
+}
