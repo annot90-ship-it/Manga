@@ -700,7 +700,7 @@ async function startServer() {
             ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 700)}`).join('\n')
           : '';
         const safeContext = (body.context && typeof body.context === 'object' ? body.context : {}) as MangaAiAgentContext;
-        const toolNames = MANGA_AI_TOOL_NAMES;
+        const toolNames: readonly string[] = MANGA_AI_TOOL_NAMES;
         let pendingAction: MangaAiPendingAction | null = null;
         const executeTool = (name: string, args: Record<string, unknown>) => {
           const execution = executeMangaAiAgentTool(name, args, safeContext, memory);
