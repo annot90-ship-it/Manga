@@ -116,3 +116,8 @@ The training baseline uses a fixed Russian CTC alphabet (`CHARS`). Previously, t
 ## Corpus-weighted held-out CER (C26)
 
 The trainer reports character error rate as total Levenshtein edits divided by total normalized reference characters across the held-out test transcripts. It does not average per-sample CER, which would give short labels the same weight as long text. `training-report.json` and checkpoint metadata include the rate, raw edit count and reference character count. Samples with empty references contribute insertion errors but zero reference characters; when the full test split has no reference characters, report rate falls back to 0 only if there are no errors, otherwise 1.0.
+
+
+## CTC target length guard (C28)
+
+The current baseline emits a CTC sequence of width `image_size / 16` because its encoder downsamples the input four times by a factor of two. Before computing CTC loss, the trainer checks each encoded target length against the actual output time dimension. If any label is too long, it fails with sample indices rather than allowing `CTCLoss(zero_infinity=True)` to silently contribute zero text loss. For longer text samples, review crop/label segmentation or deliberately change the model sequence design; do not trim confirmed text to fit.
