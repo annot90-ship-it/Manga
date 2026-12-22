@@ -11,6 +11,14 @@ from torch.utils.data import Dataset,DataLoader
 KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
 CHAR={c:i+1 for i,c in enumerate(CHARS)}
+def fit_without_distortion(image, size, resample):
+ w,h=image.size
+ scale=min(size/max(1,w),size/max(1,h))
+ nw=max(1,round(w*scale));nh=max(1,round(h*scale))
+ resized=image.resize((nw,nh),resample=resample)
+ canvas=Image.new(image.mode,(size,size),0)
+ canvas.paste(resized,((size-nw)//2,(size-nh)//2))
+ return canvas
 def load_rows(manifest,root):
  rows=[]
  for line in Path(manifest).read_text(encoding="utf-8").splitlines():
@@ -36,9 +44,11 @@ class Samples(Dataset):
   r=self.rows[i]; im=Image.open(r["_path"]).convert("RGB"); w,h=im.size; pts=r["region"]["polygon"]
   xs=[p[0]*w for p in pts];ys=[p[1]*h for p in pts];x0=max(0,int(min(xs)));y0=max(0,int(min(ys)));x1=min(w,int(max(xs))+1);y1=min(h,int(max(ys))+1)
   if x1<=x0 or y1<=y0: raise ValueError("Degenerate polygon: "+r["sample_id"])
-  crop=im.crop((x0,y0,x1,y1)).resize((self.size,self.size)); arr=np.asarray(crop,dtype=np.float32).transpose(2,0,1)/255
+  crop=im.crop((x0,y0,x1,y1))
+  crop=fit_without_distortion(crop,self.size,Image.Resampling.LANCZOS)
+  arr=np.asarray(crop,dtype=np.float32).transpose(2,0,1)/255
   mask=Image.new("L",(w,h),0);ImageDraw.Draw(mask).polygon(list(zip(xs,ys)),fill=255)
-  mask=mask.crop((x0,y0,x1,y1)).resize((self.size,self.size))
+  mask=fit_without_distortion(mask.crop((x0,y0,x1,y1)),self.size,Image.Resampling.NEAREST)
   text=[CHAR[c] for c in r["transcript"]["text"].lower() if c in CHAR]
   s=r.get("speaker") or {};p=r.get("person") or {}
   sid=self.sp.get(s.get("id"),-1) if s.get("status")=="confirmed" else -1
