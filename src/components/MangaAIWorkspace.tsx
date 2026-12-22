@@ -18,6 +18,7 @@ interface MangaAIWorkspaceProps {
   readerSnapshot: MangaAIReaderSnapshot | null;
   onAiContextChange: (snapshot: MangaAIReaderSnapshot) => void;
   onUpdatePageBubbles: (seriesId: string, pageId: string, bubbles: BubbleOverlay[]) => void;
+  onNavigateToPage: (seriesId: string, pageIndex: number) => void;
 }
 type ChatMessage = {
   id: string;
@@ -33,7 +34,8 @@ type PendingAgentAction =
   | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string }
   | { type: 'save_missed_bubble'; text: string; gender: 'female' | 'male' | 'neutral'; pageKey: string; pageTitle: string }
   | { type: 'run_ocr_page'; seriesId: string; pageId: string; pageTitle: string }
-  | { type: 'update_agent_settings'; settings: MangaAiAgentSettings };
+  | { type: 'update_agent_settings'; settings: MangaAiAgentSettings }
+  | { type: 'navigate_to_page'; seriesId: string; pageIndex: number; pageId: string; pageTitle: string };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -73,7 +75,7 @@ const readList = <T,>(key: string): T[] => {
 };
 
 export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
-  seriesList, selectedSeriesId, pageIndex, settings, readerSnapshot, onAiContextChange, onUpdatePageBubbles,
+  seriesList, selectedSeriesId, pageIndex, settings, readerSnapshot, onAiContextChange, onUpdatePageBubbles, onNavigateToPage,
 }) => {
   const activeSeries = seriesList.find((series) => series.id === selectedSeriesId) || seriesList[0] || null;
   const activePage = activeSeries?.pages[Math.min(pageIndex, Math.max(0, activeSeries.pages.length - 1))] || null;
@@ -318,6 +320,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     } else if (pendingAction.type === 'update_agent_settings') {
       setAiSettings(pendingAction.settings);
       setStatusText('Настройки Manga AI обновлены и сохранены.');
+    } else if (pendingAction.type === 'navigate_to_page') {
+      onNavigateToPage(pendingAction.seriesId, pendingAction.pageIndex);
+      setStatusText('Открываю страницу «' + pendingAction.pageTitle + '» в читалке.');
     } else if (pendingAction.type === 'save_memory_note') {
       saveMemory(pendingAction.text);
     } else if (pendingAction.type === 'save_text_correction') {
@@ -539,7 +544,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                           ? 'Добавить пропущенную реплику в OCR-память со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text
                           : pendingAction.type === 'run_ocr_page'
                             ? 'Запустить локальный OCR на странице «' + pendingAction.pageTitle + '». Текущие OCR-блоки будут заменены.'
-                            : 'Изменить параметры агента: температура ' + pendingAction.settings.temperature + ', токены ' + pendingAction.settings.maxTokens + ', вызовы инструментов ' + pendingAction.settings.maxToolCalls + ', память ' + pendingAction.settings.memoryItems}
+                            : pendingAction.type === 'update_agent_settings'
+                              ? 'Изменить параметры агента: температура ' + pendingAction.settings.temperature + ', токены ' + pendingAction.settings.maxTokens + ', вызовы инструментов ' + pendingAction.settings.maxToolCalls + ', память ' + pendingAction.settings.memoryItems
+                              : 'Перейти в читалке на страницу ' + (pendingAction.pageIndex + 1) + ': ' + pendingAction.pageTitle}
               </p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : pendingAction.type === 'update_agent_settings' ? 'Применить настройки' : 'Подтвердить и сохранить'}</button>
