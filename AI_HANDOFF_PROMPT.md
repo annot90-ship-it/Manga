@@ -1,3 +1,21 @@
+## АКТУАЛЬНЫЙ СТАТУС — Manga AI этап B2 (2026-12-22)
+
+HEAD до этой записи: `7ad63a700dce43879709c8428f052eab0872c48a`; ветка `main`; версия приложения `1.8.0`.
+
+Этап B2 добавил:
+- training/import_human_annotations.py — импорт ручной разметки и pixel-to-normalized polygons.
+- training/ANNOTATION_FORMAT.md — инструкция по формату источника разметки.
+- scripts/validate-manga-ai-dataset.mjs — проверка структуры и защиты от page split leakage.
+- tests/manga-ai-dataset.test.mjs и tests/test_manga_ai_importer.py — тесты.
+- package.json и .github/workflows/build.yml — Node/Python проверки в CI.
+- training/README.md, CHANGELOG.md, AI_PROGRESS_LOG.md — документация.
+
+Последний GitHub Actions run для HEAD 7ad63a700dce43879709c8428f052eab0872c48a создан и имеет статус queued: https://github.com/annot90-ship-it/Manga/actions/runs/51049757101. Это ещё не успешный тест.
+
+Данных для обучения всё ещё нет: архивные скриншоты не содержат подтверждённых полигонов/транскрипций, public/ocr-corrections.json содержит только одну seed text rule. Не создавать псевдо-разметку. Модель не обучалась, checkpoint/ONNX отсутствуют. Production OCR и TTS не менялись.
+
+Следующий шаг: дождаться CI, исправить выявленные ошибки точечно; затем собрать подтверждённую вручную разметку минимум по трём независимым главам/группам и провести dataset audit. Только после этого запускать обучение и held-out evaluation.
+---
 ## СВЕЖЕЕ ОБНОВЛЕНИЕ — этап B2 контроль (2026-12-22)
 
 Последний HEAD после исправления тестового fixture: `e5ef38b3ee6787296b68dfec2891b9c573231b79`. Ветка `main`, версия приложения `1.8.0`.
