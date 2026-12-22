@@ -664,7 +664,9 @@ async function startServer() {
       structuredMemory?: {
         characters?: Array<{ id: string; name: string; aliases?: string[]; description?: string; confirmed?: boolean }>;
         dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }>;
+        confirmedExamples?: Array<{ id: string; sampleId: string; pageId: string; status: string; createdAt: number }>;
       };
+      ocrCorrections?: { textRules?: unknown[]; frameTemplates?: unknown[] };
       agentSettings?: { temperature?: unknown; maxTokens?: unknown; maxToolCalls?: unknown; memoryItems?: unknown };
       context?: {
         series?: {
@@ -716,7 +718,7 @@ async function startServer() {
           if (pendingAction && ['propose_memory_note', 'propose_text_correction', 'propose_character', 'propose_dialogue'].includes(name)) {
             return { error: 'За один ответ можно предложить только одно изменение. Заверши текущий запрос.' };
           }
-          const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory);
+          const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
           if (execution.pendingAction) pendingAction = execution.pendingAction;
           return execution.result;
         };
@@ -724,7 +726,7 @@ async function startServer() {
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
           'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
           'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
-          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, get_character_memory, search_character_dialogues (arguments.query or arguments.characterId), propose_character (arguments.name, arguments.description), propose_dialogue (arguments.text, arguments.speakerId), propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Записи и исправления только предлагаются; пользователь должен подтвердить их в интерфейсе. Не придумывай другие инструменты.',
+          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_ocr_corrections, get_training_examples, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, get_character_memory, search_character_dialogues (arguments.query or arguments.characterId), propose_character (arguments.name, arguments.description), propose_dialogue (arguments.text, arguments.speakerId), propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Записи и исправления только предлагаются; пользователь должен подтвердить их в интерфейсе. Не придумывай другие инструменты.',
           'После получения результата инструмента используй только его фактические данные. Максимум вызовов за ответ задан настройкой maxToolCalls.',
           'Не утверждай, что изменил страницу или обучил веса. Инструменты читают переданный контекст; записи памяти, персонажей, реплик и OCR-правил только предлагаются и требуют подтверждения пользователя.',
           'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
