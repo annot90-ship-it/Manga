@@ -73,3 +73,16 @@
 5. После появления проверенного checkpoint реализовать ONNX inference и только затем переключать production-вызовы ReaderWorkspace с Tesseract на новую модель. Сохранить TTS и совместимость старых ручных данных.
 
 **Точка остановки:** аудит завершён. Ни один runtime-файл не изменён. Следующая работа должна начинаться с dataset schema + проверяемого data pipeline, а не с косметического UI и не с удаления Tesseract до готовности replacement.
+
+
+## 2026-12-22 — Этап B1: схема датасета и shared-model baseline
+
+- Созданы `schemas/manga-ai-sample.schema.json`, `scripts/validate-manga-ai-dataset.mjs`, `training/train_shared_model.py`, `training/README.md`.
+- Схема описывает страницу, нормализованный полигон, тип региона, русскую транскрипцию, speaker/person IDs, возрастную категорию только при явной разметке, источник и подтверждение пользователя.
+- Валидатор проверяет JSONL, наличие изображений, безопасные относительные пути, полигоны, уникальность sample_id и статистику классов/подтверждений. Неподтверждённые OCR predictions не считаются ground truth.
+- Trainer реализует один shared visual encoder и task heads: region mask, region kind, Russian CTC text, speaker, person. Обучение использует только подтверждённые пользователем непустые транскрипции. Train/validation/test делятся по split_group, требуется минимум три независимые группы.
+- Код добавлен в репозиторий, но локальный запуск проверки/обучения ещё не выполнен. Размеченный набор в аудите не найден; checkpoint, метрики и ONNX не созданы. Не подключать baseline к production до обучения, held-out test и регрессионной проверки.
+- Production OCR и TTS не менялись. Версия приложения остаётся 1.8.0.
+- Следующий шаг: проверить JS/Python синтаксис в CI, конвертировать существующие подтверждённые пользовательские annotations/corrections (не predictions), получить реальный manifest и аудит классов; затем запустить GPU training и отдельно оценить test split.
+
+Текущий HEAD после этапа B1: `70e6f4d5e963221d62fef9b5203cac81154db9c9` (последний из четырёх последовательных коммитов этапа).
