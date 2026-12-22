@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
 import { importCorrectionsJsonText, loadCorrectionsDb, recordTextCorrection } from '../utils/ocrCorrectionsStore';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
+import { createMangaAiArchive, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
@@ -302,10 +303,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         manualAnnotations: readList<Record<string, unknown>>('manga-ai-manual-annotations-v1'),
         agentSettings: aiSettings,
       };
-      const serialized = JSON.stringify(payload);
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized));
-      const checksum = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-      const backup = { ...payload, integrity: { algorithm: 'SHA-256', checksum } };
+      const backup = await createMangaAiArchive(payload);
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -331,15 +329,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (data.format !== BACKUP_FORMAT || ![1, 2].includes(data.version || 0) || !Array.isArray(data.memory) || !Array.isArray(data.conversation)) {
         throw new Error('Формат файла не распознан или версия архива не поддерживается.');
       }
-      if (data.version === 2) {
-        if (data.integrity?.algorithm !== 'SHA-256' || typeof data.integrity.checksum !== 'string') {
-          throw new Error('В архиве отсутствует контрольная сумма.');
-        }
-        const { integrity, ...payload } = data;
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(payload)));
-        const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-        if (actual !== integrity.checksum) throw new Error('Контрольная сумма архива не совпадает. Импорт отменён.');
-      }
+      if (!(await verifyMangaAiArchive(data))) throw new Error('Контрольная сумма архива не совпадает или формат повреждён. Импорт отменён.');
       const importedMemory = data.memory.filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
       const importedChat = data.conversation.filter((item) =>
         item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
