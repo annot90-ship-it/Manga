@@ -16,7 +16,8 @@
     "test:ocr-wrap": "tsx --test tests/ocr-wrap.test.ts",
     "test:ocr-selection": "tsx --test tests/ocr-selection.test.ts",
     "test:contour": "tsx --test tests/adaptive-contour-and-dedupe.test.ts",
-    "test:ocr": "npm run test:ocr-wrap && npm run test:ocr-selection && npm run test:contour"
+    "test:ocr": "npm run test:ocr-wrap && npm run test:ocr-selection && npm run test:contour",
+    "test:ai-dataset": "node --test tests/manga-ai-dataset.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
