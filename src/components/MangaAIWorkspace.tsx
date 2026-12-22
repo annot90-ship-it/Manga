@@ -50,7 +50,7 @@ function readAgentSettings(): MangaAiAgentSettings {
       temperature: typeof value.temperature === 'number' ? Math.max(0.05, Math.min(0.8, value.temperature)) : DEFAULT_AI_SETTINGS.temperature,
       maxTokens: typeof value.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, value.maxTokens))) : DEFAULT_AI_SETTINGS.maxTokens,
       maxToolCalls: typeof value.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, value.maxToolCalls))) : DEFAULT_AI_SETTINGS.maxToolCalls,
-      memoryItems: typeof value.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(30, value.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
+      memoryItems: typeof value.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(20, value.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
     };
   } catch { return DEFAULT_AI_SETTINGS; }
 }
@@ -91,14 +91,14 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       title: activeSeries.title,
       direction: activeSeries.direction,
       pageCount: activeSeries.pages.length,
-      pages: activeSeries.pages.slice(0, 300).map((page, index) => ({
+      pages: activeSeries.pages.slice(0, 200).map((page, index) => ({
         id: page.id,
         index,
         title: page.title,
         caption: page.caption,
-        bubbles: (page.bubbles || []).slice(0, 40).map((bubble) => ({
+        bubbles: (page.bubbles || []).slice(0, 3).map((bubble) => ({
           speaker: bubble.speaker,
-          text: bubble.defaultText || bubble.textByLang.rus || '',
+          text: (bubble.defaultText || bubble.textByLang.rus || '').slice(0, 120),
         })),
       })),
     } : null,
@@ -107,9 +107,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       index: pageIndex,
       title: activePage.title,
       caption: activePage.caption,
-      bubbles: (activePage.bubbles || []).map((bubble) => ({
+      bubbles: (activePage.bubbles || []).slice(0, 15).map((bubble) => ({
         speaker: bubble.speaker,
-        text: bubble.defaultText || bubble.textByLang.rus || '',
+        text: (bubble.defaultText || bubble.textByLang.rus || '').slice(0, 240),
       })),
     } : null,
     readerSnapshot: readerSnapshot?.pageId === activePage?.id ? readerSnapshot : null,
@@ -364,7 +364,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           temperature: typeof data.agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, data.agentSettings.temperature)) : DEFAULT_AI_SETTINGS.temperature,
           maxTokens: typeof data.agentSettings.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, data.agentSettings.maxTokens))) : DEFAULT_AI_SETTINGS.maxTokens,
           maxToolCalls: typeof data.agentSettings.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, data.agentSettings.maxToolCalls))) : DEFAULT_AI_SETTINGS.maxToolCalls,
-          memoryItems: typeof data.agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(30, data.agentSettings.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
+          memoryItems: typeof data.agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(20, data.agentSettings.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
         });
       }
       if (data.version === 2 && Array.isArray(data.manualAnnotations)) {
@@ -484,7 +484,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
               <input type="range" min="1" max="5" step="1" value={aiSettings.maxToolCalls} onChange={(event) => setAiSettings((current) => ({ ...current, maxToolCalls: Number(event.target.value) }))} className="w-full" />
               <p className="text-[9px] text-[#64748B]">Больше — агент может собрать больше контекста за один ответ, но запрос займёт дольше.</p>
               <label className="mt-3 block text-[10px] text-[#CBD5E1]">Записей памяти в контексте: {aiSettings.memoryItems}</label>
-              <input type="range" min="4" max="30" step="1" value={aiSettings.memoryItems} onChange={(event) => setAiSettings((current) => ({ ...current, memoryItems: Number(event.target.value) }))} className="w-full" />
+              <input type="range" min="4" max="20" step="1" value={aiSettings.memoryItems} onChange={(event) => setAiSettings((current) => ({ ...current, memoryItems: Number(event.target.value) }))} className="w-full" />
               <p className="text-[9px] text-[#64748B]">Больше записей — шире контекст, но он быстрее заполняется.</p>
               <button type="button" onClick={() => setAiSettings(DEFAULT_AI_SETTINGS)} className="mt-3 w-full rounded-md border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1]">Сбросить настройки</button>
             </section>
