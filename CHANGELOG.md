@@ -752,3 +752,10 @@
 - Обновлена training README с командой и ограничениями этапа.
 - Экспорт/Parity на реальном обученном checkpoint ещё не запускался: проверенный multi-group dataset и trained checkpoint отсутствуют. Этот шаг не доказывает OCR качество и не интегрирует модель в production.
 - Версия 1.10.19 → 1.10.20. Production OCR/TTS не менялись.
+
+
+## v1.10.21 — Training metrics import compatibility
+
+- Исправлен импорт evaluation_metrics в training/train_shared_model.py: теперь поддерживается запуск trainer как standalone script и импорт класса MangaNet из package-based тестов.
+- Удалены неиспользуемые импорты из ONNX contract test.
+- Версия 1.10.20 → 1.10.21. Изменение устраняет Python import failure; архитектура и training logic не менялись.
