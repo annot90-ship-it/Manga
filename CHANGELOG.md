@@ -826,3 +826,10 @@
 - CTC feasibility validation now counts mandatory blank time steps between adjacent repeated transcript labels, not only raw transcript length.
 - Training, validation and held-out test pass flattened transcript targets into the guard; impossible samples now fail with their sample IDs instead of being silently zeroed by `zero_infinity=True`.
 - Added regression coverage for repeated-label sequences at the exact feasible and infeasible boundaries. Model architecture, production OCR and TTS unchanged.
+
+
+## v1.10.32 — Evaluation metrics CI corrections
+
+- `binary_mask_iou` now converts tensor, NumPy and nested-list inputs to arrays before thresholding.
+- Corrected the CER test expectation: punctuation is retained by normalization and contributes to character error rate.
+- Corrected the whitespace fixture to contain a real newline rather than a literal backslash-n sequence. No production OCR/TTS behavior changed.
