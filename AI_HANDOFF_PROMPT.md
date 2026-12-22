@@ -689,3 +689,18 @@ C10: агент может предложить добавить пропуще�
 Проблема: run 51061347558 (Windows) и run 51061347390 (Ubuntu) оба failure без steps/logs, доступные инструменты не раскрывают причину. Требуется открыть GitHub Actions UI или получить job logs с GitHub. Не делать выводов о причине без логов.
 
 Следующий шаг C11: восстановить реальный CI; lint/test:ocr/test:ai-dataset/test:ai-agent/Python importer integration; исправить точные ошибки; потом OCR block tools, archive atomicity, Qwen runtime test, visual training/evaluation/ONNX. Не выдавать промежуточные сборки и не создавать version tag.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C11 / внутренняя версия 1.10.2 (2026-12-22)
+
+Кодовый HEAD: bc2abf1a2b29fd39f7d3a4b53b81545f6cbd8390, main.
+
+C11: user-confirmed missed bubble proposals (recordMissedBubble), agent reads OCR rules/frame templates/missed samples/ignored regions and confirmed training metadata; context payload reduced for 2048-token CPU model. .mangaai v2 includes memory, dialogue/character data, corrections, polygons metadata and agent settings; checksum + schema validation + best-effort rollback.
+
+CI:
+- Windows 51061548599 failure without logs/steps.
+- Ubuntu AI Tests 51061548583 queued at last check. Inspect it before any more guesses.
+- No compile/test/installer success claimed.
+- Visual model still untrained; Qwen remains LLM only.
+
+Next: obtain successful Ubuntu CI and exact failures; run Windows build; add missed bubble review UI and training sample lifecycle; validate archive rollback; run Qwen tool loop on Windows; then train visual model with independent confirmed chapters and held-out test, export checkpoint/ONNX and production inference. No intermediate user builds, no version tag until full completion.
