@@ -745,3 +745,21 @@ Next: CI + lint/test/Windows build; manual OCR smoke test and undo/redo; agent a
 CI исходного HEAD: Ubuntu AI Tests run 51063824039 failed: один test fixture для propose_dialogue использует персонажа c1 без confirmed:true; production code требует подтверждённую карточку. В тестовой фикстуре поставить confirmed:true, не менять проверку tool. Type-check, OCR tests, dataset tests passed; 20/21 agent tests passed. Windows run 51063824041 был в сборке NSIS после успешных type-check/OCR/dataset tests; проверить конечный статус по Actions.
 
 Следующий технический шаг после C14a: анализировать актуальные GitHub Actions runs, затем продолжить реализацию полноценного агента (tool loop, аудит действий, review/undo для правок, долговременная структурированная память и полный архив). Visual network остаётся не обученной: checkpoint/ONNX и production inference отсутствуют. Не выдавать user build до полного завершения всех критериев master prompt.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C14b / native tool calling
+
+Текущий кодовый HEAD: fc4df1a46d6b72071a598b7aff61a89f365ec169, ветка main, package version 1.10.9.
+
+C14a: четыре исходных изображения пользователя «Некромант» подключены к приложению через `public/training-sources/necromant/`, отдельная серия добавлена в `src/data/demoSeries.ts`, source manifest `training/sources/necromant-pages.json`. В разделе обучения уже есть увеличительный просмотр 1×/2×/3× с 25% overlap и сохранением исходных пропорций. Четыре страницы не размечены, все остаются в одной source group.
+
+C14b: `server.ts` переведён с текстового JSON tool-call протокола на штатный `node-llama-cpp` native function calling через `defineChatSessionFunction`. Все инструменты имеют schemas; handlers вызывают существующий allowlisted executor; инструменты пишутся в toolsUsed; write actions остаются pending до подтверждения; сохраняются maxToolCalls и максимум одна write action за ответ.
+
+CI:
+- Run 51064953268 на commit 6372e056: SUCCESS, TypeScript, OCR 28/28, dataset 2/2, agent+memory 21/21.
+- Windows run 51064952937 на commit 6372e056: на момент обновления ещё проверяется.
+- На HEAD fc4df1a46d6b72071a598b7aff61a89f365ec169 запущены Ubuntu 51065215045 и Windows 51065215166; проверить итоговый статус и job logs.
+
+Обязательный runtime test: Qwen2.5-0.5B-Instruct Q4_0 должен реально вызвать функции через node-llama-cpp. Документация API подтверждает интерфейс, но совместимость/качество tool choice этой конкретной модели ещё не подтверждены в приложении. Проверить read tools, search OCR, proposal write и confirmation gate. Не ослаблять guard.
+
+Следующий шаг: CI runs 51065215045/51065215166, затем Qwen runtime smoke test. После — полный цикл разметки страниц «Некромант», инструментальный audit log и review/undo, расширение долговременной памяти и .mangaai restore. Собственная visual model всё ещё не обучена; checkpoint/ONNX и production inference отсутствуют. Никакой пользовательской промежуточной сборки.

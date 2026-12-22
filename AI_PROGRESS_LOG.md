@@ -563,3 +563,17 @@ CI:
 Ограничения: набор из четырёх страниц пока не содержит пользовательских полигонов/транскрипций/подтверждённых speaker/person IDs. Это не достаточный датасет для корректного независимого train/validation/test. Визуальный checkpoint/ONNX и production visual inference не созданы. Qwen остаётся локальным текстовым LLM. Не выдавать промежуточную сборку пользователю.
 
 Следующий шаг: проверить новую серию и ресурсы в CI, получить результат Windows installer; исправить оставшиеся agent test failures только по точным логам; затем обеспечить полный цикл ручной разметки четырёх страниц с исходными координатами и подтверждением. Параллельно продолжить C14 аудит tool loop/agent audit log, не заявляя полноценную автономность до завершения всех критериев.
+
+
+## 2026-12-22 — Этап C14b: native function calling для Manga AI
+
+Кодовый HEAD после интеграции страниц «Некромант»: 6372e0566c446ea4deb92a0eae538489c89d0953. После этого изменения server tool loop заменён в коммите fc4df1a46d6b72071a598b7aff61a89f365ec169.
+
+- Старый хрупкий протокол, в котором Qwen должен был вручную выводить JSON `tool_call` и который разбирался через поиск первой/последней фигурной скобки, заменён на штатный function calling node-llama-cpp 3.22.4 через `defineChatSessionFunction` и `LlamaChatSession.prompt(..., { functions })`.
+- Для всех зарегистрированных Manga AI tools заданы описания и JSON parameter schemas. Обработчики вызывают существующий безопасный `executeMangaAiAgentTool`; результаты автоматически возвращаются в chat session. `toolsUsed` фиксирует фактически вызванные функции, pendingAction остаётся под подтверждением UI.
+- Сохранены ограничения: allowlist tool names, максимум вызовов за запрос, одна изменяющая операция за ответ, ни одно изменение/запуск OCR/переход не выполняются без подтверждения.
+- Это реальный native tool calling API, но запуск реального Qwen 0.5B на Windows и качество его выбора функций пока NEEDS RUNTIME SMOKE TEST. Не объявлять его проверенным на реальной модели только по TypeScript CI.
+- Ubuntu AI Tests run 51064953268 для commit 6372e056 завершился success: Type-check passed; OCR tests 28/28; dataset tests 2/2; agent + memory tests 21/21. Исправленная фикстура теперь передаёт confirmed:true для speaker c1.
+- Windows run 51064952937 для commit 6372e056 был in_progress на момент проверки; новый CI для native function calling запущен на HEAD fc4df1a46d6b72071a598b7aff61a89f365ec169: Ubuntu 51065215045, Windows 51065215166. Их результаты ещё не подтверждены.
+
+Следующий шаг: получить результаты двух новых workflow runs; исправить точные ошибки при необходимости. Затем провести реальный runtime smoke test с Qwen, проверить хотя бы чтение контекста, поиск OCR, предложение памяти и запрет неподтверждённой записи. После этого продолжать визуальный pipeline/ручную разметку «Некромант», agent audit log, archive restore и полноценную visual network. Визуальный checkpoint/ONNX и production inference отсутствуют.
