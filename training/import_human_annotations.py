@@ -15,7 +15,7 @@ Input JSON:
 }
 Coordinates are pixel coordinates in the source image. No predictions are auto-confirmed.
 """
-import argparse, json, sys
+import argparse, base64, json, re, sys
 from pathlib import Path
 
 KINDS={"speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"}
@@ -45,7 +45,22 @@ def main():
             raise SystemExit(f"Invalid image entry: {iid}")
         rel=Path(name)
         if rel.is_absolute() or ".." in rel.parts: raise SystemExit(f"Unsafe image path: {name}")
-        if not (root/rel).is_file(): raise SystemExit(f"Image does not exist: {root/rel}")
+        target=(root/rel).resolve()
+        if not target.is_relative_to(root): raise SystemExit(f"Unsafe image path: {name}")
+        data_url=im.get("data_url")
+        if data_url is not None:
+            if not isinstance(data_url,str): raise SystemExit(f"Invalid embedded image data: {iid}")
+            match=re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)",data_url)
+            if not match: raise SystemExit(f"Unsupported embedded image format: {iid}")
+            try: raw=base64.b64decode(match.group(2),validate=True)
+            except Exception as exc: raise SystemExit(f"Invalid base64 image data: {iid}") from exc
+            if not raw or len(raw)>100*1024*1024: raise SystemExit(f"Embedded image size is invalid: {iid}")
+            mime=match.group(1)
+            valid=(mime=="png" and raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n")) or (mime=="jpeg" and raw.startswith(b"\\xff\\xd8\\xff")) or (mime=="webp" and raw.startswith(b"RIFF") and raw[8:12]==b"WEBP")
+            if not valid: raise SystemExit(f"Embedded image signature does not match MIME type: {iid}")
+            target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(raw)
+        if not target.is_file(): raise SystemExit(f"Image does not exist: {target}")
         images[iid]=(im,w,h)
     output=[]
     for ann in source["annotations"]:
