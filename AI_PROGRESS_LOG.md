@@ -392,3 +392,33 @@
 Проверки: для commit ec8f8a03efc94c38556302ebad933b0a20332a04 новый workflow run не возвращён. Последний известный run без steps/logs — 51059049001 failure. Код/тесты не считаются проверенными CI.
 
 Следующий этап C8: связать annotation pack → importer → manifest JSONL → dataset validator end-to-end; проверить atomic restore .mangaai (включая rollback при quota/invalid corrections); далее интегрировать agent actions для OCR regions/frame templates/confirmed training samples. Затем реальное обучение, held-out metrics, checkpoint/ONNX, inference. Никакой пользовательской сборки до полного выполнения MASTER PROMPT.
+
+
+## 2026-12-22 — Этап C8: annotation pipeline и agent tools для базы знаний
+
+- Добавлен Python integration test: annotation pack с embedded PNG → importer → manifest JSONL → scripts/validate-manga-ai-dataset.mjs. В тесте используются три независимых split_group.
+- training/README.md дополнен инструкцией по работе с ручной polygon разметкой из UI.
+- Ограничен размер image pack: UI — 60 MiB суммарно, importer — 100 MiB на изображение и 150 MiB на pack, чтобы не перегружать 4 GB RAM ноутбуки.
+- Агент получил read-only tools get_ocr_corrections и get_training_examples; UI передаёт последние 100 text rules/frame templates и confirmed sample metadata. Агент может изучать существующие OCR правила и видеть только подтверждённые примеры; файлы изображений/веса модели в этих metadata отсутствуют.
+- Импорт .mangaai перестроен: checksum/schema validation выполняются до применения, corrections и annotations применяются до React state updates; при ошибке выполняется best-effort rollback corrections и annotations.
+- package.json version: 1.9.8 (внутренняя dev-версия).
+
+Коммиты C8:
+- annotation importer/validator integration test: 93af4592d83c1e75287bb61cf65ae605d4dbbdad
+- training README workflow: a8ab87ca1798b4d7213cbebd880025f11cbf4087
+- atomic corrections/annotation import rollback: 534fa84679f7b6d2b5c4c5a53d841ec624bb8f98
+- agent OCR/training tools: 203fea9f93a6a0dcd7f7b30e95df20556e568d37, a560d87503536c6cfb9872ab2479404b788aa9f2, 30a6dded2803ab9c619c56c639d9946c4c02d9fa
+- tests for new tools: cb117de7477bbd65ddac490d5c135a70780c3dca
+- image pack caps: a39cf0eb3cca0d19f9a70b85daf3bed4c1f83ce8, fd8b8aabdfee4a08c2f0628225c0e380849698bf
+- package v1.9.8: 99cb3d031d7fb4af86d127eab6ca745a60a08eab
+
+Проверки: CI для C8 HEAD ещё не подтверждён. Последние Actions runs для предыдущих commits завершались failure без steps/logs; не объявлять тесты успешными. Интеграционный тест написан, но не запускался подтверждённо. Обучение не запускалось; checkpoint/ONNX/visual inference отсутствуют.
+
+Следующий этап C9:
+1. Получить доступный runner/CI с реальными логами, выполнить npm lint, test:ocr, test:ai-dataset, test:ai-agent, Python importer unit/integration, Windows build.
+2. При compile errors исправлять точечно.
+3. Довести .mangaai import до полностью атомарного restore с rollback всех локальных хранилищ и тестами quota/failure.
+4. Добавить в агент confirmed tool для чтения/поиска по пропущенным bubble samples, frame templates и точечных OCR block actions с подтверждением.
+5. Проверить реальный agent loop на Qwen Windows, включая invalid JSON, max tool calls, memory overflow, latency.
+6. Получить несколько размеченных независимых глав, запустить train/validation/test, held-out evaluation, ONNX export и production inference.
+7. Не выдавать промежуточную сборку.
