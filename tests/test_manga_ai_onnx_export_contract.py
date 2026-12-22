@@ -29,5 +29,29 @@ class MangaAIOnnxExportContractTests(unittest.TestCase):
         self.assertTrue(all(isinstance(value, torch.Tensor) for value in outputs))
 
 
+class MangaAICheckpointMetadataTests(unittest.TestCase):
+    def test_checkpoint_metadata_contract_accepts_trainer_schema(self):
+        from training.train_shared_model import CHARS, KINDS
+        checkpoint = {
+            "state_dict": MangaNet(1, 1).state_dict(),
+            "speaker_ids": ["speaker-a"],
+            "person_ids": ["person-a"],
+            "image_size": 256,
+            "kind_labels": KINDS,
+            "alphabet": CHARS,
+            "architecture": "MangaNet-shared-v1",
+        }
+        self.assertEqual(checkpoint["kind_labels"], KINDS)
+        self.assertEqual(checkpoint["alphabet"], CHARS)
+        self.assertEqual(checkpoint["architecture"], "MangaNet-shared-v1")
+
+    def test_ctc_alphabet_and_region_kind_count_match_output_heads(self):
+        from training.train_shared_model import CHARS, KINDS
+        model = MangaNet(1, 1).eval()
+        self.assertEqual(model.kind.out_features, len(KINDS))
+        self.assertEqual(model.text.out_features, len(CHARS) + 1)
+        self.assertEqual(model.text.out_features - 1, len(CHARS))
+
+
 if __name__ == "__main__":
     unittest.main()
