@@ -874,3 +874,12 @@ C20 conversation import fix включён в этот HEAD: archive import со
 AI CI C21 run 51117384798 SUCCESS. Windows workflow 51117384735 всё ещё in_progress на последней проверке; C22 push создаст свежие workflows, старые не считать финальным результатом.
 
 Следующий этап: улучшить evaluation до CER/character accuracy, region mask/kind metrics, speaker/person accuracy с корректным учётом неизвестных ID; добавить тесты расчёта метрик и report schema. Затем ONNX export и проверка parity с PyTorch; после достаточной confirmed annotation базы — реальное обучение и production gating. Не объявлять visual AI готовой и не выдавать промежуточную сборку.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C23 / held-out OCR и multi-task metrics
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия 1.10.19. C22 v1.10.18 добавил held-out test loss. C23 добавил `training/evaluation_metrics.py` (Unicode CER/edit distance, greedy CTC decode, mask IoU, accuracy helper) и расчёт на test split после выбора лучшего checkpoint по validation loss. Trainer записывает `held_out_metrics`: character_error_rate/text_samples, region_mask_iou, region_kind_accuracy/region_kind_samples, speaker_accuracy/speaker_samples, person_accuracy/person_samples. Speaker/person accuracy считаются только на confirmed IDs; если тестовых labels нет — null, а sample count 0. Report status: `EVALUATED_WITH_TASK_METRICS`. Добавлены `tests/test_manga_ai_evaluation_metrics.py`; обновлены training README, CHANGELOG, progress log. Production OCR/TTS не менялись.
+
+C23 commit chain: `59bf66e` metrics module; `5e7f00d` tests; `9e1b56f` trainer integration; `1a8b72b` CER test expected value; `f0585dd` version bump; `e4fb4b7` training docs; `2d70bd4` changelog; `745a435` unused import cleanup. Latest HEAD должен быть сверён через GitHub search commits перед продолжением.
+
+Проверить свежие AI test и Windows installer workflows на последнем C23 HEAD. До подтверждения не заявлять CI pass и не выдавать сборку. Следующий этап: аудит ONNX export/parity path и добавить экспорт модели с фиксированными output shapes + тест сравнения PyTorch vs ONNX на одинаковых входах. ONNX Runtime dependency уже присутствует, но не считать экспорт/инференс готовым. Не интегрировать visual model в production OCR без реальных confirmed annotations минимум из 3 независимых split_group, training run, held-out metrics и acceptance gate. Не генерировать ground-truth из непроверенных OCR/teacher predictions. Не менять production OCR/TTS.
