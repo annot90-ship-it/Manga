@@ -821,3 +821,5 @@ C16 — v1.10.12: добавлены allowlisted undoData для добавле�
 C17: BubbleTrainingWorkspace позволяет открыть сохранённую область для редактирования, автоматически центрировать viewport по исходным координатам, менять polygon/type/text/speaker/person, обновлять ту же запись по ID, отменять правку и удалять запись. Tile viewer уже имел 1/2/3×, 25% overlap, исходные normalized coords и annotation pack export.
 
 Следующий шаг: CI C17. Затем проверить реальные страницы «Некромант» в app viewer (не делать вывод о содержимом по названиям файлов), проверить export → importer → validator на тестовом наборе с ручной разметкой, но не создавать фиктивные annotations. Все четыре страницы должны оставаться одной split_group. Для обучения нужны минимум три независимые split_group; не начинать training на четырёх страницах одной главы. Production OCR/TTS не менять.
+
+C17 refinement committed: annotation edits preserve the original createdAt and do not duplicate confirmedExamples; only new annotations append a confirmation example. Latest code commit: 3e5a389cfbb44d98da6f3219f97b634020fa7975. Run CI for latest main before further changes.
