@@ -111,6 +111,8 @@ test('unconfirmed character and dialogue data are not returned as trusted facts'
 test('agent can inspect OCR correction rules and confirmed training metadata', () => {
   const corrections = {
     textRules: [{ from: 'уровен', to: 'уровень' }],
+    missedBubbles: [{ id: 'm1', text: 'Пропущенная реплика' }],
+    ignoredRegions: [{ id: 'i1' }],
     frameTemplates: [{ id: 'f1', label: 'Обычное облачко', role: 'auto_character', shape: 'oval' }],
   };
   const examples = {
@@ -119,6 +121,8 @@ test('agent can inspect OCR correction rules and confirmed training metadata', (
   };
   const rules = executeMangaAiAgentTool('get_ocr_corrections', {}, context, [], examples, corrections);
   assert.equal((rules.result as { textRules: unknown[] }).textRules.length, 1);
+  assert.equal((rules.result as { missedBubbles: unknown[] }).missedBubbles.length, 1);
+  assert.equal((rules.result as { ignoredRegionsCount: number }).ignoredRegionsCount, 1);
   const training = executeMangaAiAgentTool('get_training_examples', {}, context, [], examples);
   assert.equal((training.result as { confirmedExamples: unknown[] }).confirmedExamples.length, 1);
 });
