@@ -823,13 +823,23 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         const bitmap = await createImageBitmap(blob);
         const width = bitmap.width;
         const height = bitmap.height;
+        let imageBlob = blob;
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('Не удалось подготовить изображение для экспорта: ' + page.title);
+          context.drawImage(bitmap, 0, 0);
+          imageBlob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('Не удалось перекодировать изображение.')), 'image/png'));
+        }
         bitmap.close();
-        const mime = blob.type === 'image/jpeg' ? 'image/jpeg' : blob.type === 'image/webp' ? 'image/webp' : 'image/png';
+        const mime = imageBlob.type === 'image/jpeg' ? 'image/jpeg' : imageBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
         const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
         images.push({
           id: page.id,
           file_name: 'pages/' + page.id.replace(/[^a-zA-Z0-9_-]/g, '_') + '.' + extension,
-          width, height, split_group: pageSeries.id, data_url: await blobToDataUrl(blob),
+          width, height, split_group: pageSeries.id, data_url: await blobToDataUrl(imageBlob),
         });
       }
       const imageById = new Map(images.map((item) => [item.id, item]));
