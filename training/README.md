@@ -76,3 +76,8 @@ node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl train
 Для просмотра используйте существующий увеличительный просмотр 1×/2×/3× с перекрытием 25%. Он показывает последовательные вертикальные фрагменты и сохраняет пропорции. Не масштабируйте изображение независимо по X/Y. Полигоны привязываются к полной исходной странице.
 
 Эти четыре файла — только source images. Они не содержат подтверждённых аннотаций. Не запускать supervised training, пока пользовательские полигоны/тексты и, где известно, speaker/person IDs не будут проверены и подтверждены. Не разделять страницы одного source group между разными splits.
+
+
+## Held-out test pass (C22)
+
+The trainer selects the checkpoint using validation loss only, then reloads that selected checkpoint and performs one no-gradient pass over the independent test split. It stores `held_out_test_loss` and `held_out_test_samples` in both the checkpoint metadata and `training-report.json`, with `test_status: EVALUATED_LOSS_ONLY`. The test split is not used for optimization or checkpoint selection. This is a loss-only measurement, not an OCR accuracy or production-quality claim; character error rate, region metrics, speaker/person metrics, ONNX export and application inference tests remain required.
