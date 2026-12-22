@@ -610,3 +610,21 @@ C4: search_character_dialogues и реально применяемые agent se
 Следующий шаг C5: получить реальный успешный CI с логами на актуальном HEAD. Последний доступный run 51058545062 — failure без steps/logs, причина не установлена; не выдумывать ошибку. После CI — archive integrity/merge tests, единый локальный annotation→manifest→validator workflow, robust tool-call parsing, адресные OCR actions, затем visual face model/inference and training on confirmed data.
 
 Внимание: v1.8.3 старого C0.2 commit был автоматически опубликован старым workflow до release gate; это не готовый агент и не выдавать как результат. Теперь релиз публикуется только по явному tag v*. Не создавать version tag до полной готовности. Не передавать пользователю промежуточные сборки.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C5 / внутренняя версия 1.9.4 (2026-12-22)
+
+Текущий кодовый HEAD: b15eda7f06f91113caaa90d3ee1f94f477322ee7, main. После HEAD обновлены только AI_PROGRESS_LOG.md, AI_HANDOFF_PROMPT.md, CHANGELOG.md; смотри latest main.
+
+Реализовано: контекст Manga/страницы/OCR, server tool loop и allowlist; поиск по страницам/OCR/репликам; подтверждаемые действия memory note, OCR correction, character, dialogue; structured local memory; .mangaai v2 SHA-256, merge, OCR corrections, manual annotation metadata, agent settings; polygon annotation editor и export с embedded images; importer validates image MIME/signature/path; face-only samples включены в trainer; agent settings sliders; unconfirmed memory исключена из trusted facts; ограничен prompt/context под 2k tokens CPU.
+
+Следующий шаг C6:
+- Добиться запуска CI на актуальном HEAD. Последний run 51059049001 и повторный attempt завершились failure без steps/logs; причина неизвестна. Не угадывать. Возможно, нужно проверить Actions permissions/runner capacity в GitHub UI.
+- Провести TypeScript + Node/Python tests и Windows build.
+- Отдельно протестировать .mangaai v2 checksum/tamper/merge/v1, сделать import atomic.
+- Связать annotation pack с manifest/validator end-to-end.
+- Расширить tools на OCR block/frame templates/confirmed examples с user confirmation.
+- Реально обучить visual network, получить held-out metrics, checkpoint/ONNX и проверить inference.
+- Только после выполнения MASTER PROMPT создать version tag и выдать один итоговый installer.
+
+Текущий ИИ ещё НЕ полноценный автономный продукт: Qwen — текстовый LLM; визуальная модель не обучена, нет checkpoint/ONNX/production visual inference и полного toolset. Не выдавать промежуточную сборку и не называть систему готовой.
