@@ -20,7 +20,12 @@ export interface MangaAiAgentContext {
 export type MangaAiPendingAction =
   | { type: 'save_memory_note'; text: string }
   | { type: 'save_character'; name: string; description: string }
-  | { type: 'save_text_correction'; from: string; to: string };
+  | { type: 'save_text_correction'; from: string; to: string }
+  | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string }
+  | { type: 'save_missed_bubble'; text: string; gender: 'female' | 'male' | 'neutral'; pageKey: string; pageTitle: string }
+  | { type: 'run_ocr_page'; seriesId: string; pageId: string; pageTitle: string }
+  | { type: 'update_agent_settings'; settings: { temperature: number; maxTokens: number; maxToolCalls: number; memoryItems: number } }
+  | { type: 'navigate_to_page'; seriesId: string; pageIndex: number; pageId: string; pageTitle: string };
 
 export const MANGA_AI_TOOL_NAMES = [
   'get_current_page_context',
