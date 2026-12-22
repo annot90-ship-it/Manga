@@ -41,3 +41,8 @@
 - Навигация: `src/App.tsx`, `src/types/manga.ts`
 - Native runtime: `node-llama-cpp`
 - Локальный файл: `MANGAREADER_DATA_DIR/manga-ai/qwen2.5-0.5b-instruct-q4_0.gguf`
+
+
+## Сборка релиза
+
+Официальная Windows-сборка включает этот GGUF-файл в `extraResources/.manga-ai-model/`. CI загружает его во время build prefetch и проверяет SHA-256. Приложение использует модель прямо из ресурсов установщика. В Git бинарный файл не хранится. В dev/recovery окружении предусмотрена явная ручная установка.
