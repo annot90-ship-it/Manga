@@ -31,6 +31,11 @@ jobs:
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Verify cross-spawn runtime dependency
+        run: |
+          npm ls cross-spawn shebang-regex --depth=5
+          node -e "require.resolve('cross-spawn'); require.resolve('shebang-regex'); console.log('CHAT_RUNTIME_DEPENDENCIES_OK')"
+
       - name: Install Electron & Electron Builder
         run: npm install --no-save --legacy-peer-deps electron@35.1.5 electron-builder@26.0.12
 
@@ -71,6 +76,13 @@ jobs:
 
       - name: Build Windows NSIS installer (.exe)
         run: npm run build:desktop
+
+      - name: Verify packaged chat runtime dependencies
+        shell: pwsh
+        run: |
+          $app = Resolve-Path "release/win-unpacked/resources/app"
+          $env:APP_PACKAGE = Join-Path $app "package.json"
+          node -e "const {createRequire}=require('module'); const r=createRequire(process.env.APP_PACKAGE); r('cross-spawn'); r('shebang-regex'); console.log('PACKAGED_CHAT_RUNTIME_OK')"
 
       - name: Read app version from package.json
         id: pkg
