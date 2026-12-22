@@ -1,3 +1,19 @@
+## v1.12.0 — импорт пакета разметки, контроль split_group и экспорт ONNX из интерфейса
+
+- **Серверные маршруты (`server.ts`):**
+  - Добавлен расчёт сводки датасета `inspectDatasetSummary()` в `GET /api/manga-ai/training/status`: количество строк, подтверждённых областей, страниц, уникальных и подтверждённых `split_group`, распределение классов, готовность `readyForTraining` (`split_group >= 3`), а также чтение отчётов `segmentation-report.json`, `training-report.json` и `visual-model.parity.json`.
+  - Добавлен `POST /api/manga-ai/training/import-pack` (до 150 МБ через `application/octet-stream`): сохраняет временный JSON, запускает строгий `training/import_human_annotations.py` (Pillow-проверка и сверка точных размеров), затем `scripts/validate-manga-ai-dataset.mjs`, удаляет временный файл и возвращает обновлённую сводку датасета. При отсутствии `Pillow` возвращает понятное русское сообщение (`pip install pillow`).
+  - Добавлен `POST /api/manga-ai/training/export-onnx`: по явному запросу запускает `training/export_onnx_and_check_parity.py` для обученного чекпоинта (`manga-ai-seg-checkpoint.pt` или `manga-ai-checkpoint.pt`), читает `.parity.json` и для сегментации атомарно устанавливает `.onnx` (с SHA-256 и `inputSize`) прямо в локальный каталог читалки.
+- **Интерфейс обучения (`src/components/BubbleTrainingWorkspace.tsx`):**
+  - В карточке «Локальное обучение визуальной модели» добавлены кнопки **«Импортировать пакет разметки (.json)»** и **«Экспортировать чекпоинт в .onnx»**, живой индикатор готовности датасета (`Строк / Подтверждено / Страниц / Групп N/3`), список `split_group` и строка результата `ONNX parity`.
+  - Кнопка запуска обучения блокируется, если `split_group < 3`, с явным пояснением.
+  - В экспорте ручной разметки добавлено безопасное ограничение координат пиксельного полигона границами `[0, width] × [0, height]` и предупреждение, если экспортировано меньше 3 независимых `split_group`.
+- **Документация (`training/README.md`, `AI_HANDOFF_PROMPT.md`, `AI_PROGRESS_LOG.md`, `package.json`):**
+  - В `training/README.md` добавлена краткая русская инструкция по импорту пакета, обучению `MangaSegNet-v1 --mode segmentation --augment` (локально или в Google Colab), экспорту `.onnx` и офлайн-импорту.
+  - Зафиксировано со слов пользователя, что обе сборки GitHub Actions для `v1.11.0` (C49) прошли успешно (без выдумывания SHA коммита или ID прогонов).
+  - Существующий офлайн TTS Silero v5 RU не изменялся.
+- **Ограничения:** обученных весов `.onnx` и подтверждённого корпуса с `split_group >= 3` в репозитории пока нет; в лёгком Web-контейнере отсутствуют Python-пакеты `Pillow`, `torch`, `onnx`, `onnxruntime` (импорт реальных изображений и ML-экспорт выполняются на ПК пользователя/Colab/CI).
+
 ## v1.11.0 — офлайн ONNX-сегментация (MangaSegNet-v1), аугментации и импорт модели
 
 - **Обучение и аугментации (`training/train_shared_model.py`, `training/export_onnx_and_check_parity.py`):**

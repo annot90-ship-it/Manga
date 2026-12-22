@@ -1094,19 +1094,418 @@ async function startServer() {
     }
   });
 
+  const runProcessCapture = (
+    command: string,
+    args: string[],
+    timeoutMs = 180000
+  ): Promise<{ code: number | null; stdout: string; stderr: string; spawnError?: string }> =>
+    new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const append = (cur: string, chunk: Buffer) => (cur + chunk.toString('utf8')).slice(-32000);
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(command, args, {
+          cwd: currentDirname,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch (err) {
+        resolve({
+          code: null,
+          stdout: '',
+          stderr: '',
+          spawnError: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try { child.kill(); } catch { /* ignore */ }
+          resolve({ code: null, stdout, stderr, spawnError: `Превышено время ожидания (${Math.round(timeoutMs / 1000)} с).` });
+        }
+      }, timeoutMs);
+      child.stdout?.on('data', (chunk: Buffer) => { stdout = append(stdout, chunk); });
+      child.stderr?.on('data', (chunk: Buffer) => { stderr = append(stderr, chunk); });
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code: null, stdout, stderr, spawnError: err.message });
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+    });
+
+  const readJsonIfExists = async (filePath: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const raw = await fsp.readFile(filePath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  async function inspectDatasetSummary() {
+    let manifestExists = false;
+    let rowCount = 0;
+    let confirmedCount = 0;
+    let needsReviewCount = 0;
+    let predictionsCount = 0;
+    const pages = new Set<string>();
+    const allGroups = new Set<string>();
+    const confirmedGroups = new Set<string>();
+    const classCounts: Record<string, number> = {};
+    try {
+      const stat = await fsp.stat(MANGA_AI_MANIFEST_PATH);
+      if (stat.isFile()) {
+        manifestExists = true;
+        const content = await fsp.readFile(MANGA_AI_MANIFEST_PATH, 'utf-8');
+        for (const rawLine of content.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line || line.startsWith('#')) continue;
+          let row: Record<string, unknown>;
+          try {
+            row = JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          rowCount += 1;
+          const pageId = typeof row.page_id === 'string' ? row.page_id : '';
+          const splitGroup = typeof row.split_group === 'string' ? row.split_group.trim() : '';
+          if (pageId) pages.add(pageId);
+          if (splitGroup) allGroups.add(splitGroup);
+          const region = row.region && typeof row.region === 'object' ? (row.region as Record<string, unknown>) : {};
+          const kind = typeof region.kind === 'string' ? region.kind : 'unknown';
+          classCounts[kind] = (classCounts[kind] || 0) + 1;
+          const transcript = row.transcript && typeof row.transcript === 'object' ? (row.transcript as Record<string, unknown>) : {};
+          const source = row.source && typeof row.source === 'object' ? (row.source as Record<string, unknown>) : {};
+          const status = typeof transcript.status === 'string' ? transcript.status : '';
+          const text = typeof transcript.text === 'string' ? transcript.text.trim() : '';
+          const isUserConfirmed =
+            status === 'confirmed' &&
+            source.confirmed_by_user === true &&
+            source.kind !== 'teacher_proposal' &&
+            (Boolean(text) || kind === 'face' || kind === 'ignore_region');
+          if (isUserConfirmed) {
+            confirmedCount += 1;
+            if (splitGroup) confirmedGroups.add(splitGroup);
+          } else if (status === 'needs_review') {
+            needsReviewCount += 1;
+          } else if (status === 'prediction') {
+            predictionsCount += 1;
+          }
+        }
+      }
+    } catch {
+      manifestExists = false;
+    }
+    const splitGroupsList = [...confirmedGroups].sort();
+    return {
+      manifestExists,
+      rowCount,
+      confirmedCount,
+      needsReviewCount,
+      predictionsCount,
+      pagesCount: pages.size,
+      allSplitGroupsCount: allGroups.size,
+      splitGroupCount: splitGroupsList.length,
+      splitGroups: splitGroupsList.slice(0, 50),
+      minimumSplitGroups: 3,
+      classCounts,
+      readyForTraining: confirmedCount > 0 && splitGroupsList.length >= 3,
+    };
+  }
+
   app.get('/api/manga-ai/training/status', async (_req: Request, res: Response) => {
-    let manifestExists = false, checkpointExists = false, segCheckpointExists = false;
-    try { manifestExists = (await fsp.stat(MANGA_AI_MANIFEST_PATH)).isFile(); } catch { /* no dataset */ }
-    try { checkpointExists = (await fsp.stat(path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt'))).isFile(); } catch { /* no checkpoint */ }
-    try { segCheckpointExists = (await fsp.stat(path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-seg-checkpoint.pt'))).isFile(); } catch { /* no seg checkpoint */ }
+    let checkpointExists = false, segCheckpointExists = false;
+    const segCheckpointPath = path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-seg-checkpoint.pt');
+    const sharedCheckpointPath = path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt');
+    try { checkpointExists = (await fsp.stat(sharedCheckpointPath)).isFile(); } catch { /* no checkpoint */ }
+    try { segCheckpointExists = (await fsp.stat(segCheckpointPath)).isFile(); } catch { /* no seg checkpoint */ }
+    const [dataset, segReport, sharedReport, parityReport] = await Promise.all([
+      inspectDatasetSummary(),
+      readJsonIfExists(path.join(MANGA_AI_TRAINING_OUTPUT, 'segmentation-report.json')),
+      readJsonIfExists(path.join(MANGA_AI_TRAINING_OUTPUT, 'training-report.json')),
+      readJsonIfExists(path.join(VISUAL_MODELS_DIR, 'visual-model.parity.json')),
+    ]);
     res.json({
       ...mangaAiTrainingState,
-      manifestExists,
+      manifestExists: dataset.manifestExists,
+      dataset,
       checkpointExists,
       segCheckpointExists,
+      segReport,
+      sharedReport,
+      parityReport,
       manifestPath: MANGA_AI_MANIFEST_PATH,
-      checkpointPath: path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt'),
-      segCheckpointPath: path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-seg-checkpoint.pt'),
+      checkpointPath: sharedCheckpointPath,
+      segCheckpointPath,
+    });
+  });
+
+  app.post(
+    '/api/manga-ai/training/import-pack',
+    express.raw({ type: ['application/octet-stream'], limit: '150mb' }),
+    async (req: Request, res: Response) => {
+      if (mangaAiTrainingState.running) {
+        res.status(409).json({ error: 'Нельзя импортировать датасет во время активного обучения.' });
+        return;
+      }
+      let rawText = '';
+      if (Buffer.isBuffer(req.body)) {
+        rawText = req.body.toString('utf-8');
+      } else if (req.body && typeof req.body === 'object') {
+        rawText = JSON.stringify(req.body);
+      }
+      if (!rawText.trim()) {
+        res.status(400).json({ error: 'Передан пустой файл пакета разметки.' });
+        return;
+      }
+      let parsed: Record<string, unknown>;
+      try {
+        const value = JSON.parse(rawText);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new Error('Ожидается JSON-объект.');
+        }
+        parsed = value as Record<string, unknown>;
+      } catch (err) {
+        res.status(400).json({
+          error: 'Файл не является корректным JSON: ' + (err instanceof Error ? err.message : String(err)),
+        });
+        return;
+      }
+      if (!Array.isArray(parsed.images) || !Array.isArray(parsed.annotations)) {
+        res.status(400).json({ error: 'Пакет разметки должен содержать массивы images[] и annotations[].' });
+        return;
+      }
+      if (parsed.images.length === 0 || parsed.annotations.length === 0) {
+        res.status(400).json({ error: 'В пакете разметки нет изображений или подтверждённых областей.' });
+        return;
+      }
+
+      const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
+      const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'manga-ai-pack-'));
+      const tmpPackPath = path.join(tmpDir, 'pack.json');
+      try {
+        await fsp.writeFile(tmpPackPath, rawText, 'utf-8');
+        await fsp.mkdir(MANGA_AI_DATASET_ROOT, { recursive: true });
+        const importRes = await runProcessCapture(
+          python,
+          [
+            path.join(currentDirname, 'training', 'import_human_annotations.py'),
+            '--input', tmpPackPath,
+            '--output', MANGA_AI_MANIFEST_PATH,
+            '--image-root', MANGA_AI_DATASET_ROOT,
+          ],
+          180000
+        );
+        if (importRes.spawnError) {
+          res.status(500).json({ error: `Не удалось запустить Python (${python}): ${importRes.spawnError}` });
+          return;
+        }
+        if (importRes.code !== 0) {
+          const combined = (importRes.stderr || importRes.stdout || '').trim();
+          const missingPil = /No module named ['"]PIL['"]/i.test(combined);
+          res.status(missingPil ? 500 : 400).json({
+            error: missingPil
+              ? 'Для строгой проверки изображений при импорте требуется Python-пакет Pillow (установите: pip install pillow).'
+              : (combined || `Импортёр завершился с кодом ${importRes.code}.`).slice(0, 1200),
+            details: combined.slice(-4000),
+          });
+          return;
+        }
+
+        let importerSummary: Record<string, unknown> | null = null;
+        try {
+          importerSummary = JSON.parse(importRes.stdout.trim()) as Record<string, unknown>;
+        } catch {
+          importerSummary = null;
+        }
+
+        const valRes = await runProcessCapture(
+          process.execPath,
+          [
+            path.join(currentDirname, 'scripts', 'validate-manga-ai-dataset.mjs'),
+            MANGA_AI_MANIFEST_PATH,
+            MANGA_AI_DATASET_ROOT,
+          ],
+          60000
+        );
+        let validatorSummary: Record<string, unknown> | null = null;
+        try {
+          validatorSummary = JSON.parse(valRes.stdout.trim()) as Record<string, unknown>;
+        } catch {
+          validatorSummary = null;
+        }
+        if (valRes.code !== 0 && valRes.code !== 3) {
+          res.status(400).json({
+            error: 'Импорт выполнен, но проверка схемы датасета нашла ошибки.',
+            importer: importerSummary,
+            validatorExitCode: valRes.code,
+            validatorError: (valRes.stderr || valRes.stdout).trim().slice(0, 2000),
+          });
+          return;
+        }
+
+        const dataset = await inspectDatasetSummary();
+        res.json({
+          ok: true,
+          importer: importerSummary,
+          validatorExitCode: valRes.code,
+          validatorSummary,
+          validatorWarning: valRes.code === 3 ? (valRes.stderr || '').trim() : '',
+          dataset,
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Ошибка импорта пакета разметки.',
+        });
+      } finally {
+        await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  );
+
+  app.post('/api/manga-ai/training/export-onnx', async (req: Request, res: Response) => {
+    if (mangaAiTrainingState.running) {
+      res.status(409).json({ error: 'Дождитесь завершения обучения перед экспортом в ONNX.' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const segCheckpointPath = path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-seg-checkpoint.pt');
+    const sharedCheckpointPath = path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt');
+    const hasSeg = await fsp.stat(segCheckpointPath).then((s) => s.isFile()).catch(() => false);
+    const hasShared = await fsp.stat(sharedCheckpointPath).then((s) => s.isFile()).catch(() => false);
+
+    let target: 'segmentation' | 'shared';
+    if (body.target === 'shared') {
+      target = 'shared';
+    } else if (body.target === 'segmentation') {
+      target = 'segmentation';
+    } else {
+      target = hasSeg ? 'segmentation' : hasShared ? 'shared' : 'segmentation';
+    }
+
+    const checkpointPath = target === 'segmentation' ? segCheckpointPath : sharedCheckpointPath;
+    const exists = target === 'segmentation' ? hasSeg : hasShared;
+    if (!exists) {
+      res.status(400).json({
+        error:
+          target === 'segmentation'
+            ? 'Чекпоинт сегментации (manga-ai-seg-checkpoint.pt) не найден. Сначала обучите модель.'
+            : 'Чекпоинт shared-модели (manga-ai-checkpoint.pt) не найден. Сначала обучите модель.',
+      });
+      return;
+    }
+
+    const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
+    const onnxOutputPath = path.join(
+      MANGA_AI_TRAINING_OUTPUT,
+      target === 'segmentation' ? 'manga-ai-seg-model.onnx' : 'manga-ai-model.onnx'
+    );
+    const exportRes = await runProcessCapture(
+      python,
+      [
+        path.join(currentDirname, 'training', 'export_onnx_and_check_parity.py'),
+        '--checkpoint', checkpointPath,
+        '--output', onnxOutputPath,
+      ],
+      300000
+    );
+    if (exportRes.spawnError) {
+      res.status(500).json({ error: `Не удалось запустить Python (${python}): ${exportRes.spawnError}` });
+      return;
+    }
+    if (exportRes.code !== 0) {
+      const combined = (exportRes.stderr || exportRes.stdout || '').trim();
+      const missingDep = /No module named ['"](torch|onnx|onnxruntime)['"]/i.test(combined);
+      res.status(500).json({
+        error: missingDep
+          ? 'Для экспорта и проверки parity нужны Python-пакеты torch, onnx и onnxruntime (pip install torch onnx onnxruntime).'
+          : (combined || `Экспорт ONNX завершился с кодом ${exportRes.code}.`).slice(0, 1200),
+        details: combined.slice(-4000),
+      });
+      return;
+    }
+
+    const parityPath = onnxOutputPath.replace(/\.onnx$/i, '.parity.json');
+    const parity = await readJsonIfExists(parityPath);
+    let installedToReader = false;
+
+    if (target === 'segmentation') {
+      try {
+        const buffer = await fsp.readFile(onnxOutputPath);
+        const sha256 = createHash('sha256').update(buffer).digest('hex');
+        const rawInputSize = Number(parity?.image_size);
+        const inputSize =
+          Number.isFinite(rawInputSize) && rawInputSize >= 64 && rawInputSize % 16 === 0
+            ? Math.round(rawInputSize)
+            : 256;
+        await fsp.mkdir(VISUAL_MODELS_DIR, { recursive: true });
+        const tmpFile = `${VISUAL_MODEL_FILE}.tmp`;
+        const tmpMeta = `${VISUAL_MODEL_META}.tmp`;
+        await fsp.writeFile(tmpFile, buffer);
+        await fsp.rename(tmpFile, VISUAL_MODEL_FILE);
+        await fsp.writeFile(
+          tmpMeta,
+          JSON.stringify(
+            {
+              originalName: 'manga-ai-seg-model.onnx',
+              sha256,
+              inputSize,
+              sizeBytes: buffer.length,
+              updatedAt: Date.now(),
+              source: 'exported',
+            },
+            null,
+            2
+          ),
+          'utf-8'
+        );
+        await fsp.rename(tmpMeta, VISUAL_MODEL_META);
+        if (parity) {
+          await fsp.writeFile(
+            path.join(VISUAL_MODELS_DIR, 'visual-model.parity.json'),
+            JSON.stringify(parity, null, 2),
+            'utf-8'
+          );
+        }
+        installedToReader = true;
+      } catch (err) {
+        res.status(500).json({
+          error: 'Экспорт ONNX прошёл, но не удалось скопировать модель в каталог читалки: ' + (err instanceof Error ? err.message : String(err)),
+          onnxPath: onnxOutputPath,
+          parity,
+        });
+        return;
+      }
+    }
+
+    const visualModel = await resolveVisualModel();
+    res.json({
+      ok: true,
+      target,
+      onnxPath: onnxOutputPath,
+      parityPath,
+      parity,
+      installedToReader,
+      visualModel: {
+        available: visualModel.available,
+        source: visualModel.source,
+        filename: visualModel.filename,
+        originalName: visualModel.originalName,
+        sizeMb: visualModel.sizeMb,
+        inputSize: visualModel.inputSize,
+        sha256: visualModel.sha256,
+      },
     });
   });
   app.post('/api/manga-ai/training/start', async (req: Request, res: Response) => {

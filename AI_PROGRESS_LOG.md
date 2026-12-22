@@ -1,3 +1,29 @@
+## 2026-12-22 — C50 / импорт пакета разметки, контроль split_group и экспорт ONNX из UI / v1.12.0
+
+Перед началом шага пользователь сообщил, что выгрузил C49 / `v1.11.0` на GitHub и обе сборки прошли успешно (SHA коммита и ID прогонов не передавались, в журнале не выдумываются).
+
+Выполнен сквозной конвейер без ручных команд в терминале (`пакет разметки → manifest.jsonl → обучение → экспорт .onnx → читалка`):
+- `server.ts`:
+  - Добавлены `runProcessCapture()`, `readJsonIfExists()`, `inspectDatasetSummary()`.
+  - `GET /api/manga-ai/training/status` расширен сводкой `dataset` (`rowCount`, `confirmedCount`, `pagesCount`, `splitGroupCount`, `splitGroups`, `minimumSplitGroups: 3`, `classCounts`, `readyForTraining`) и чтением `segmentation-report.json`, `training-report.json`, `visual-model.parity.json`.
+  - Добавлен `POST /api/manga-ai/training/import-pack` (`express.raw` до 150 МБ через `application/octet-stream` + поддержка JSON-объекта): строгий запуск `training/import_human_annotations.py` (Pillow + точные размеры) и `scripts/validate-manga-ai-dataset.mjs` (код `3` для `< 3` групп трактуется как предупреждение), очистка temp-каталога в `finally`. При отсутствии `Pillow` возвращает понятную ошибку про `pip install pillow`.
+  - Добавлен `POST /api/manga-ai/training/export-onnx`: запускает `training/export_onnx_and_check_parity.py`, читает `.parity.json`, для `segmentation` атомарно устанавливает `visual-model.onnx`, `visual-model.meta.json` (SHA-256, `inputSize`, `source: 'exported'`) и `visual-model.parity.json` в `VISUAL_MODELS_DIR`.
+- `src/components/BubbleTrainingWorkspace.tsx`:
+  - В `exportManualAnnotations` добавлен clamp пиксельных координат в `[0, width] × [0, height]` и предупреждение, если экспортировано `< 3` независимых `split_group`.
+  - В разделе «Обучение → Обучение ИИ» добавлены кнопки «Импортировать пакет разметки (.json)» и «Экспортировать чекпоинт в .onnx», живой индикатор готовности датасета (`N/3` групп + список групп), блокировка старта обучения при `readyForTraining === false`, показ `ONNX parity` и сброс сессии ONNX после экспорта.
+- `training/README.md`: добавлена краткая русская инструкция C50 (UI-импорт, обучение `MangaSegNet-v1 --mode segmentation --augment` локально или в Google Colab, экспорт и офлайн-импорт `.onnx`).
+- `package.json`: версия `1.11.0` → `1.12.0`. Silero v5 RU TTS не затрагивался.
+
+Верификация:
+- `compile_applet` PASS, `lint_applet` (`tsc --noEmit`) PASS.
+- `npm run test:ocr` PASS, `npm run test:ai-dataset` 7/7 PASS, `npm run test:ai-agent` 35/35 PASS.
+- `python3 -m py_compile` (включая `import_human_annotations.py` и `test_manga_ai_importer.py`): `PY_COMPILE_OK`.
+- Живые проверки API после `restart_dev_server`: `GET /api/manga-ai/training/status` 200, `POST /api/manga-ai/training/import-pack` (невалидный JSON → 400, пустые массивы → 400, валидная структура без Pillow → 500 с сообщением `pip install pillow`), `POST /api/manga-ai/training/export-onnx` (нет чекпоинта → 400), `GET /api/visual-model/status` 200, `GET /api/models/status` 200.
+
+Ограничения: обученных весов `.onnx` и подтверждённого корпуса с `split_group >= 3` пока нет; `Pillow`, `torch`, `onnx`, `onnxruntime` отсутствуют в лёгком Web-контейнере. Следующий шаг (C51): прогнать CI на `v1.12.0`, собрать разметку минимум из 3 разных манг, обучить `MangaSegNet-v1 --augment`, экспортировать и импортировать `.onnx` в читалку.
+
+---
+
 ## 2026-12-22 — C49 / реализация офлайн ONNX-сегментации, аугментаций и импорта модели / v1.11.0
 
 Выполнена сквозная реализация плана C48 (все 4 этапа):

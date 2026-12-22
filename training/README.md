@@ -121,3 +121,40 @@ The trainer reports character error rate as total Levenshtein edits divided by t
 ## CTC target length guard (C28)
 
 The current baseline emits a CTC sequence of width `image_size / 16` because its encoder downsamples the input four times by a factor of two. Before computing CTC loss, the trainer checks each encoded target length against the actual output time dimension. If any label is too long, it fails with sample indices rather than allowing `CTCLoss(zero_infinity=True)` to silently contribute zero text loss. For longer text samples, review crop/label segmentation or deliberately change the model sequence design; do not trim confirmed text to fit.
+
+
+## Полностраничная сегментация MangaSegNet-v1: обучение локально или в Google Colab и офлайн-импорт (C50)
+
+### 1. Подготовка датасета прямо в программе (без терминала)
+1. Откройте раздел **Обучение → Облачка** и разметьте страницы минимум из **3 разных манг/серий** (`split_group >= 3`).
+2. Отметьте области: обычные облачка, шипастые, рассказчика, системные окна, свободный текст, лица и области для игнорирования (`ignore_region`).
+3. Нажмите **«Экспорт набора разметки»** — сохранится файл `Manga-AI-annotations-YYYY-MM-DD.json`.
+4. Перейдите в **Обучение → Обучение ИИ** и нажмите **«Импортировать пакет разметки (.json)»**.
+   - Сервер выполнит строгую проверку изображений и координат (`training/import_human_annotations.py`, требуется Python + Pillow) и схему (`scripts/validate-manga-ai-dataset.mjs`).
+   - В карточке сразу отобразятся количество строк, подтверждённых областей и независимых `split_group`.
+
+### 2. Обучение `MangaSegNet-v1` (локально или в Google Colab)
+```bash
+pip install torch numpy pillow onnx onnxruntime
+python training/train_shared_model.py \
+  --manifest training/dataset/manifest.jsonl \
+  --root training/dataset \
+  --output training/output \
+  --mode segmentation \
+  --augment \
+  --epochs 30 \
+  --batch-size 2 \
+  --size 256
+```
+Флаг `--augment` включает геометрические и яркостные аугментации только на обучающей выборке (`train`): зеркало по горизонтали/вертикали, повороты 90/180/270° и ±15°, масштаб, растяжение/сжатие пропорций, контраст/яркость/шум. Это учит модель узнавать облачка разного размера, формы и ориентации.
+
+### 3. Экспорт в `.onnx` и проверка parity
+- **Из интерфейса** (если обучали локально): нажмите **«Экспортировать чекпоинт в .onnx»** — сервер выполнит экспорт, проверит совпадение с PyTorch и автоматически установит модель в локальный каталог читалки.
+- **Из Google Colab / терминала**:
+```bash
+python training/export_onnx_and_check_parity.py \
+  --checkpoint training/output/manga-ai-seg-checkpoint.pt \
+  --output training/output/manga-ai-seg-model.onnx
+```
+Скачайте готовый `manga-ai-seg-model.onnx` и загрузите его в программе через **«Импортировать .onnx с диска»**. После этого модель работает на 100% офлайн через встроенный `/ort/` без обращений в интернет.
+

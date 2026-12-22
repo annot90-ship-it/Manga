@@ -426,6 +426,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [visualModelMessage, setVisualModelMessage] = useState('');
   const [visualTestResult, setVisualTestResult] = useState<VisualSegmentationResult | null>(null);
   const onnxFileInputRef = useRef<HTMLInputElement | null>(null);
+  const packFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [packImportBusy, setPackImportBusy] = useState(false);
+  const [packImportMessage, setPackImportMessage] = useState('');
+  const [exportOnnxBusy, setExportOnnxBusy] = useState(false);
+  const [exportOnnxMessage, setExportOnnxMessage] = useState('');
 
   const refreshOfflineStatus = async () => {
     try {
@@ -582,6 +587,81 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       setAiTrainingMessage(data.message || 'Команда остановки отправлена.');
     } catch (error) {
       setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка остановки обучения.');
+    }
+  };
+
+  const handleImportAnnotationPack = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPackImportBusy(true);
+    setPackImportMessage('');
+    try {
+      const bytes = await file.arrayBuffer();
+      const resp = await fetch('/api/manga-ai/training/import-pack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+      });
+      const data = (await resp.json()) as {
+        error?: string;
+        validatorWarning?: string;
+        importer?: { rows?: number; confirmed?: number; needs_review?: number };
+        dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
+      };
+      if (!resp.ok) throw new Error(data.error || 'Не удалось импортировать пакет разметки.');
+      const statusResp = await fetch('/api/manga-ai/training/status');
+      if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
+      const rows = data.importer?.rows ?? 0;
+      const confirmed = data.importer?.confirmed ?? 0;
+      const groups = data.dataset?.splitGroupCount ?? 0;
+      const minGroups = data.dataset?.minimumSplitGroups ?? 3;
+      const readyText = data.dataset?.readyForTraining
+        ? 'Набор готов к запуску обучения.'
+        : `Для обучения нужно минимум ${minGroups} независимых групп (split_group), сейчас: ${groups}.`;
+      setPackImportMessage(`Импортировано областей: ${rows} (подтверждено: ${confirmed}, групп: ${groups}/${minGroups}). ${readyText}`);
+    } catch (err) {
+      setPackImportMessage(err instanceof Error ? err.message : 'Ошибка импорта пакета разметки.');
+    } finally {
+      setPackImportBusy(false);
+    }
+  };
+
+  const handleExportOnnx = async (target: 'segmentation' | 'shared') => {
+    setExportOnnxBusy(true);
+    setExportOnnxMessage('');
+    try {
+      const resp = await fetch('/api/manga-ai/training/export-onnx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target }),
+      });
+      const data = (await resp.json()) as {
+        error?: string;
+        installedToReader?: boolean;
+        parity?: { status?: string; max_absolute_difference?: number; image_size?: number };
+        visualModel?: { sizeMb?: number };
+      };
+      if (!resp.ok) throw new Error(data.error || 'Не удалось экспортировать модель в ONNX.');
+      const statusResp = await fetch('/api/manga-ai/training/status');
+      if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
+      if (data.installedToReader) {
+        resetVisualModelSession();
+        await refreshOfflineStatus();
+      }
+      const diff =
+        typeof data.parity?.max_absolute_difference === 'number'
+          ? data.parity.max_absolute_difference.toExponential(2)
+          : '—';
+      setExportOnnxMessage(
+        data.installedToReader
+          ? `Экспорт и проверка parity пройдены (макс. расхождение: ${diff}). Модель (${data.visualModel?.sizeMb ?? 0} МБ) установлена в читалку для офлайн-работы.`
+          : `Экспорт shared-модели и проверка parity пройдены (макс. расхождение: ${diff}).`
+      );
+    } catch (err) {
+      setExportOnnxMessage(err instanceof Error ? err.message : 'Ошибка экспорта ONNX.');
+    } finally {
+      setExportOnnxBusy(false);
     }
   };
 
@@ -1083,13 +1163,17 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         if (!image) return [];
         return [{
           id: item.id, image_id: item.pageId, kind: item.kind,
-          polygon: item.polygon.map(([x, y]) => [x * image.width, y * image.height]),
+          polygon: item.polygon.map(([x, y]) => [
+            Math.max(0, Math.min(image.width, x * image.width)),
+            Math.max(0, Math.min(image.height, y * image.height)),
+          ]),
           text: item.text, confirmed_by_user: true, source_kind: 'user_annotation',
           source_reference: 'Manga UI manual annotation',
           speaker: item.speakerKind === 'character' && item.speakerId ? { kind: 'character', id: item.speakerId, status: 'confirmed' } : { kind: item.speakerKind || (item.speakerId ? 'character' : 'unknown'), id: null, status: (item.speakerKind || (item.speakerId ? 'character' : 'unknown')) === 'unknown' ? 'unknown' : 'confirmed' },
           person: item.personId ? { id: item.personId, status: 'confirmed', age_category: 'unknown' } : { id: null, status: 'unknown', age_category: 'unknown' },
         }];
       });
+      const splitGroupCount = new Set(images.map((item) => item.split_group)).size;
       const pack = { format: 'manga-ai-annotation-pack', version: 1, exportedAt: new Date().toISOString(), images, annotations };
       const blob = new Blob([JSON.stringify(pack)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1098,7 +1182,10 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       link.download = 'Manga-AI-annotations-' + new Date().toISOString().slice(0, 10) + '.json';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-      setAnnotationStatus('Экспортировано: ' + images.length + ' изображений и ' + annotations.length + ' подтверждённых областей. Импортёр сохранит изображения и сформирует JSONL.');
+      const groupNote = splitGroupCount < 3
+        ? ` Внимание: независимых групп (split_group): ${splitGroupCount} из 3 — добавьте разметку ещё из ${3 - splitGroupCount} других манг.`
+        : ` Независимых групп (split_group): ${splitGroupCount} — достаточно для обучения.`;
+      setAnnotationStatus('Экспортировано: ' + images.length + ' изображений и ' + annotations.length + ' подтверждённых областей.' + groupNote);
     } catch (error) {
       setAnnotationStatus(error instanceof Error ? error.message : 'Не удалось экспортировать аннотации.');
     }
@@ -1862,9 +1949,44 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               <label className="text-[10px] text-[#94A3B8]">Размер пакета<select value={aiTrainingBatchSize} onChange={e => setAiTrainingBatchSize(Number(e.target.value))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"><option value={1}>1 — слабый ПК</option><option value={2}>2</option><option value={4}>4</option></select></label>
               <label className="text-[10px] text-[#94A3B8]">Размер изображения<select value={aiTrainingImageSize} onChange={e => setAiTrainingImageSize(Number(e.target.value))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"><option value={128}>128 — низкая нагрузка</option><option value={192}>192</option><option value={256}>256</option></select></label>
             </div>
+            <input
+              ref={packFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => void handleImportAnnotationPack(e)}
+            />
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" disabled={aiTrainingBusy || aiTrainingStatus?.running || !aiTrainingStatus?.manifestExists} onClick={() => void startAiTraining()} className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">Начать обучение</button>
+              <button
+                type="button"
+                disabled={packImportBusy || aiTrainingStatus?.running}
+                onClick={() => packFileInputRef.current?.click()}
+                className="rounded-lg border border-[#0F766E] bg-[#0F766E]/20 px-3 py-2 text-xs font-semibold text-[#99F6E4] hover:bg-[#0F766E]/35 disabled:opacity-40"
+              >
+                {packImportBusy ? 'Импорт...' : 'Импортировать пакет разметки (.json)'}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  aiTrainingBusy ||
+                  aiTrainingStatus?.running ||
+                  !aiTrainingStatus?.manifestExists ||
+                  aiTrainingStatus?.dataset?.readyForTraining === false
+                }
+                onClick={() => void startAiTraining()}
+                className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+              >
+                Начать обучение
+              </button>
               <button type="button" disabled={!aiTrainingStatus?.running} onClick={() => void stopAiTraining()} className="rounded-lg border border-[#7F1D1D] bg-[#7F1D1D]/20 px-3 py-2 text-xs font-semibold text-[#FCA5A5] disabled:opacity-40">Остановить</button>
+              <button
+                type="button"
+                disabled={exportOnnxBusy || aiTrainingStatus?.running || !aiTrainingStatus?.segCheckpointExists}
+                onClick={() => void handleExportOnnx('segmentation')}
+                className="rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-xs font-semibold text-[#E2E8F0] hover:border-[#3B82F6] disabled:opacity-40"
+              >
+                {exportOnnxBusy ? 'Экспорт ONNX...' : 'Экспортировать чекпоинт в .onnx'}
+              </button>
               <span className="text-[10px] text-[#94A3B8]">
                 {aiTrainingStatus?.running
                   ? 'Обучение выполняется'
@@ -1873,11 +1995,46 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                     : 'Ожидание данных'}
               </span>
             </div>
+            {packImportMessage && <p className="mt-2 text-[10px] text-[#99F6E4]">{packImportMessage}</p>}
+            {exportOnnxMessage && <p className="mt-2 text-[10px] text-[#6EE7B7]">{exportOnnxMessage}</p>}
             <div className="mt-3 rounded-lg bg-[#0B0F17] p-3 text-[10px] leading-relaxed text-[#94A3B8]">
-              {aiTrainingStatus?.manifestExists ? 'Подтверждённый набор найден.' : 'Набор данных не импортирован. Сначала экспортируйте разметку и подготовьте manifest.jsonl с изображениями через training/import_human_annotations.py. Диалоговая память и OCR-предсказания не являются обучающими метками.'}
+              {aiTrainingStatus?.manifestExists && aiTrainingStatus?.dataset ? (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={aiTrainingStatus.dataset.readyForTraining ? 'font-semibold text-[#6EE7B7]' : 'font-semibold text-[#FCD34D]'}>
+                      {aiTrainingStatus.dataset.readyForTraining
+                        ? 'Датасет готов к обучению'
+                        : 'Нужно больше независимых групп (split_group)'}
+                    </span>
+                    <span className="font-mono text-[9px] text-[#CBD5E1]">
+                      Строк: {aiTrainingStatus.dataset.rowCount} · Подтверждено: {aiTrainingStatus.dataset.confirmedCount} · Страниц: {aiTrainingStatus.dataset.pagesCount} · Групп: {aiTrainingStatus.dataset.splitGroupCount}/{aiTrainingStatus.dataset.minimumSplitGroups ?? 3}
+                    </span>
+                  </div>
+                  {Array.isArray(aiTrainingStatus.dataset.splitGroups) && aiTrainingStatus.dataset.splitGroups.length > 0 && (
+                    <div className="break-all text-[9px] text-[#64748B]">
+                      Группы: {aiTrainingStatus.dataset.splitGroups.join(', ')}
+                    </div>
+                  )}
+                  {!aiTrainingStatus.dataset.readyForTraining && (
+                    <div className="text-[9.5px] text-[#FCD34D]">
+                      Для честного разделения train/val/test требуется подтверждённая разметка минимум из 3 разных манг/серий (разных split_group).
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>Набор данных не импортирован. Разметьте страницы во вкладке «Облачка», нажмите «Экспорт набора разметки» и загрузите полученный <span className="font-mono text-[#CBD5E1]">.json</span> кнопкой выше.</div>
+              )}
               {aiTrainingStatus?.manifestPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Данные: {aiTrainingStatus.manifestPath}</div>}
-              {aiTrainingStatus?.segCheckpointPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Сегментация: {aiTrainingStatus.segCheckpointPath}</div>}
-              {aiTrainingStatus?.checkpointPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Shared: {aiTrainingStatus.checkpointPath}</div>}
+              {aiTrainingStatus?.segCheckpointPath && aiTrainingStatus?.segCheckpointExists && <div className="mt-1 break-all font-mono text-[#6EE7B7]">Сегментация готова: {aiTrainingStatus.segCheckpointPath}</div>}
+              {aiTrainingStatus?.checkpointPath && aiTrainingStatus?.checkpointExists && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Shared готов: {aiTrainingStatus.checkpointPath}</div>}
+              {aiTrainingStatus?.parityReport?.status && (
+                <div className="mt-1 font-mono text-[9px] text-[#93C5FD]">
+                  ONNX parity: {aiTrainingStatus.parityReport.status}
+                  {typeof aiTrainingStatus.parityReport.max_absolute_difference === 'number'
+                    ? ` · max diff ${aiTrainingStatus.parityReport.max_absolute_difference.toExponential(2)}`
+                    : ''}
+                </div>
+              )}
             </div>
             {aiTrainingMessage && <p className="mt-2 text-[10px] text-[#93C5FD]">{aiTrainingMessage}</p>}
             {aiTrainingStatus?.error && <p className="mt-2 text-[10px] text-[#FCA5A5]">{aiTrainingStatus.error}</p>}
