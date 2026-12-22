@@ -894,3 +894,12 @@ C24 commit chain: `314a293` exporter/parity; `e238c03` contract test; `e1a8b14` 
 C23 AI CI run 51119211956 SUCCESS. C23 Windows installer run 51119212029 in_progress at last check. Need check fresh C24 AI and Windows runs after latest doc commits; don't claim success until completed and don't issue installer until artifact verified.
 
 No human-confirmed multi-group dataset or trained checkpoint exists. Export/parity not executed on a real checkpoint. Do not claim visual OCR quality or integrate it into production. Next: CI checks, then inspect alphabet/CTC text decoder compatibility, checkpoint metadata robustness, ONNX dynamic axes/runtime behavior. Keep production OCR/TTS unchanged. No fabricated annotations from source images/teacher predictions. Do not provide intermediate build; continue toward a complete offline installer only after the actual AI model pipeline and tests are ready.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C24.1 / import fix
+
+Repo `annot90-ship-it/Manga`, main, version 1.10.21. C24 added ONNX exporter/parity harness and output contract test. Follow-up C24.1 fixed import mode: `training/train_shared_model.py` now tries local `evaluation_metrics` for direct script execution and falls back to `training.evaluation_metrics` for package imports. Removed unused imports from ONNX contract test. Training logic/model unchanged.
+
+Commits: C24 exporter `314a293`; contract test `e238c03`; output-shape assertion `e1a8b14`; README `c56f1b4`; v1.10.20 `c1e5bad`; changelog `648440f`; progress `a5f44cb`; handoff `17b7b45`; import fix `025f752`; test cleanup `e0f6d66`; v1.10.21 `453c340`; changelog `ee0eeb5`. Verify latest HEAD after progress/handoff updates.
+
+C24 workflow runs 51119834027 AI and 51119834136 Windows were pending at last check. Need current CI results; no claim success until finished and installer artifact verified. Next technical step: inspect CTC alphabet/decoder compatibility and ONNX dynamic axes/checkpoint metadata, then add reliable tests. No approved confirmed annotations from 3+ independent split_group and no trained checkpoint exist; do not run training on screenshots or teacher output, do not claim visual OCR quality, do not integrate into production OCR. Keep production OCR/TTS unchanged. No interim build for user testing.
