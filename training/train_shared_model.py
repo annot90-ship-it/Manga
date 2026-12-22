@@ -53,7 +53,7 @@ class Samples(Dataset):
   s=r.get("speaker") or {};p=r.get("person") or {}
   sid=self.sp.get(s.get("id"),-1) if s.get("status")=="confirmed" else -1
   pid=self.pe.get(p.get("id"),-1) if p.get("status")=="confirmed" else -1
-  return torch.tensor(arr),torch.tensor(np.asarray(mask,dtype=np.float32)[None]/255),torch.tensor(KINDS.index(r["region"]["kind"])),torch.tensor(text),torch.tensor(sid),torch.tensor(pid)
+  return torch.tensor(arr),torch.tensor(np.asarray(mask,dtype=np.float32)[None]/255),torch.tensor(KINDS.index(r["region"]["kind"])),torch.tensor(text,dtype=torch.long),torch.tensor(sid),torch.tensor(pid)
 def collate(batch):
  x,m,k,t,s,p=zip(*batch);lens=torch.tensor([len(v) for v in t]);return torch.stack(x),torch.stack(m),torch.stack(k),torch.cat(t),lens,torch.stack(s),torch.stack(p)
 class MangaNet(nn.Module):
