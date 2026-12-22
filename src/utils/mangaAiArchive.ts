@@ -20,6 +20,28 @@ export async function createMangaAiArchive<T extends Record<string, unknown>>(pa
   return { ...payload, integrity: { algorithm: 'SHA-256', checksum } };
 }
 
+export interface MangaAiConversationEntry {
+  id?: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt?: number;
+}
+
+export function mergeMangaAiConversation<T extends MangaAiConversationEntry>(
+  current: T[],
+  incoming: T[],
+  limit = 80,
+): T[] {
+  const merged = new Map<string, T>();
+  const identity = (item: T) => item.id ? 'id:' + item.id : 'legacy:' + item.role + ':' + (item.createdAt ?? 0) + ':' + item.text;
+  for (const item of current) merged.set(identity(item), item);
+  for (const item of incoming) {
+    const key = identity(item);
+    if (!merged.has(key)) merged.set(key, item);
+  }
+  return [...merged.values()].slice(-Math.max(0, limit));
+}
+
 export async function verifyMangaAiArchive(value: unknown): Promise<boolean> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const archive = value as Record<string, unknown>;
