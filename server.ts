@@ -661,6 +661,11 @@ async function startServer() {
       message?: unknown;
       history?: Array<{ role?: unknown; text?: unknown }>;
       memory?: unknown[];
+      structuredMemory?: {
+        characters?: Array<{ id: string; name: string; aliases?: string[]; description?: string; confirmed?: boolean }>;
+        dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }>;
+      };
+      agentSettings?: { temperature?: unknown; maxTokens?: unknown; maxToolCalls?: unknown; memoryItems?: unknown };
       context?: {
         series?: {
           id?: string; title?: string; direction?: string; pageCount?: number;
@@ -717,10 +722,10 @@ async function startServer() {
           'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
           'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
           'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, get_character_memory, search_character_dialogues (arguments.query or arguments.characterId), propose_character (arguments.name, arguments.description), propose_dialogue (arguments.text, arguments.speakerId), propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Записи и исправления только предлагаются; пользователь должен подтвердить их в интерфейсе. Не придумывай другие инструменты.',
-          'После получения результата инструмента используй только его фактические данные. Максимум 3 вызова инструментов за ответ.',
+          'После получения результата инструмента используй только его фактические данные. Максимум вызовов за ответ задан настройкой maxToolCalls.',
           'Не утверждай, что изменил страницу, обучил веса, распознал изображение или выполнил запись: доступные сейчас инструменты только читают переданный контекст.',
           'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
-          'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: series ? { id: series.id, title: series.title, pageCount: series.pageCount } : null, currentPage, readerSnapshot: readerSnapshot ? { seriesTitle: readerSnapshot.seriesTitle, pageTitle: readerSnapshot.pageTitle, blockCount: readerSnapshot.blocks?.length || 0 } : null, settings }),
+          'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: safeContext.series ? { id: safeContext.series.id, title: safeContext.series.title, pageCount: safeContext.series.pageCount } : null, currentPage: safeContext.currentPage, readerSnapshot: safeContext.readerSnapshot ? { seriesTitle: safeContext.readerSnapshot.seriesTitle, pageTitle: safeContext.readerSnapshot.pageTitle, blockCount: safeContext.readerSnapshot.blocks?.length || 0 } : null, settings: safeContext.settings }),
           memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
         ].filter(Boolean).join('\n\n');
         const session = new LlamaChatSession({
@@ -750,8 +755,8 @@ async function startServer() {
           toolsUsed.push(parsed.name);
           raw = String(await session.prompt(
             'РЕЗУЛЬТАТ ИНСТРУМЕНТА ' + parsed.name + ': ' + JSON.stringify(result) +
-            '\\nИспользуй результат. Если нужны дополнительные данные, вызови следующий разрешённый инструмент; иначе верни {"type":"final","answer":"..."}',
-            { maxTokens: 300, temperature: 0.15 }
+            '\nИспользуй результат. Если нужны дополнительные данные, вызови следующий разрешённый инструмент; иначе верни {"type":"final","answer":"..."}',
+            { maxTokens, temperature }
           )).trim();
         }
         if (!answer) {
