@@ -10,8 +10,7 @@ const llama = await getLlama({ gpu: false, maxThreads: 2, skipDownload: true, lo
 const model = await llama.loadModel({ modelPath });
 try {
   const context = await model.createContext({ contextSize: 1024, batchSize: 64, threads: 2 });
-  try {
-    const grammar = await llama.createGrammarForJsonSchema({
+  const grammar = await llama.createGrammarForJsonSchema({
       type: 'object',
       properties: { tool: { enum: ['get_test_value', 'none'] } },
     });
@@ -43,8 +42,7 @@ try {
       { maxTokens: 64, temperature: 0 },
     );
     if (!String(answer).includes(token)) throw new Error('Qwen не использовала результат инструмента. Ответ: ' + answer);
-    process.stdout.write('[ok] Qwen grammar-based tool routing and tool-result handoff passed.\n');
-  }
+  process.stdout.write('[ok] Qwen grammar-based tool routing and tool-result handoff passed.\n');
 } finally {
   await llama.dispose();
 }

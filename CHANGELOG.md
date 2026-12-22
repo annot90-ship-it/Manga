@@ -1,3 +1,8 @@
+## v1.10.39 — fix Qwen smoke-test try/finally structure
+
+- C41 exposed a syntax error in the smoke test after simplifying llama disposal: a nested try block remained without its own catch/finally. Removed only that redundant nested try and its matching closing brace; the outer try/finally still disposes llama once.
+- No application runtime behavior, model, OCR/TTS, or dataset logic changed.
+
 ## v1.10.38 — Windows AI dataset dependency and Qwen smoke-test cleanup
 
 - Windows CI now installs Pillow before running the human-annotation importer tests, matching the AI Tests workflow. C40 added image decoding/verification in the importer; without Pillow the Windows workflow failed with `ModuleNotFoundError: No module named 'PIL'` before the installer step.

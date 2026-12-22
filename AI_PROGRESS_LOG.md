@@ -1,3 +1,7 @@
+## 2026-12-22 — C42 / Qwen smoke-test syntax correction / v1.10.39
+
+C41 CI failed at TypeScript parse and Windows Node smoke test: the C41 edit removed nested context/model disposal but accidentally left the inner try block without catch/finally. C42 removes that redundant inner try and its matching closing brace; the outer try/finally remains and calls llama.dispose() once. C41 also installed Pillow in Windows workflow; that fix remains. Version 1.10.38 → 1.10.39. No production app logic, model architecture, OCR/TTS or annotation semantics changed. Next: run both workflows and verify installer artifact only after green checks.
+
 ## 2026-12-22 — C41 / Windows dataset dependency and Qwen cleanup / v1.10.38
 
 C40 Windows run 51127299429 failed in step "Test Manga AI dataset tooling": the importer test module could not import Pillow (`ModuleNotFoundError: No module named 'PIL'`). AI Tests workflow already installs Pillow, but Windows build workflow did not. Added an explicit `python -m pip install pillow` step before Windows dataset tooling; this matches the new C40 importer runtime dependency. Windows smoke test itself passed its Qwen tool-routing checks in C40, but the earlier C38 run had returned exit code 1 after printing success. Simplified cleanup to dispose only the root `llama` object; node-llama-cpp documents root disposal as cascading to its dependent models and contexts, avoiding redundant nested disposal calls.

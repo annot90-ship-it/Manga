@@ -1,3 +1,7 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C42 / v1.10.39
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.39`. C41 failed because the Qwen smoke test retained an inner `try` without `catch/finally` after removal of nested disposal calls. C42 removes only that redundant inner try and its closing brace; outer try/finally still calls `llama.dispose()` once. C41's Windows Pillow installation remains. Next: verify C42 AI Tests and Windows Installer; inspect and provide installer only after successful completion and artifact verification. No visual model checkpoint exists; no approved 3+ independent split_group dataset.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C41 / исправления Windows CI
 
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.38`. C40 Windows workflow failed in dataset tooling because Pillow was not installed (`ModuleNotFoundError: No module named 'PIL'`) after C40 importer began verifying actual image data. Added explicit Pillow install step in `.github/workflows/build.yml`, before dataset tooling. C40 Qwen runtime smoke test reached success output; cleanup was simplified to dispose only the root `llama` object (which cascades to model/context) instead of explicitly disposing context, model and llama. No app logic, model architecture, OCR/TTS or annotation semantics changed.
