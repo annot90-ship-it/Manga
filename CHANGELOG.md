@@ -733,3 +733,12 @@
 - Held-out test loss и количество test samples сохраняются в checkpoint и training-report.json.
 - Статус отчёта указывает EVALUATED_LOSS_ONLY; это не полноценные OCR/visual quality metrics и не означает, что обучение уже запускалось.
 - OCR/TTS production не менялись; ONNX export и интеграция inference остаются незавершёнными.
+
+
+## v1.10.19 — Held-out OCR and multi-task metrics
+
+- Добавлены независимые evaluation helpers для Unicode CER, greedy CTC decode, бинарного mask IoU и accuracy с подсчётом только подтверждённых speaker/person labels.
+- Trainer записывает CER, mask IoU, region-kind accuracy и speaker/person accuracy плюс sample counts в checkpoint и training-report.json.
+- Добавлены unit tests на Unicode edit distance, CTC blank/repeat collapse, IoU и accuracy edge cases.
+- Метрики считаются только на held-out test split после выбора checkpoint по validation loss; это не подтверждает качество production OCR и не означает, что обучение уже проводилось.
+- Версия 1.10.18 → 1.10.19. Production OCR/TTS не менялись; ONNX export и inference integration остаются следующим этапом.
