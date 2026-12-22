@@ -32,11 +32,26 @@ def main():
     checkpoint_path = Path(args.checkpoint)
     output_path = Path(args.output)
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    required = {"state_dict", "speaker_ids", "person_ids", "image_size", "kind_labels", "alphabet", "architecture"}
+    missing = sorted(required - set(checkpoint))
+    if missing:
+        raise ValueError(f"Checkpoint missing required metadata: {missing}")
+    if checkpoint["kind_labels"] != [
+        "speech_bubble", "spiky_bubble", "narrator_panel", "system_panel", "free_text", "face", "unknown"
+    ]:
+        raise ValueError("Checkpoint region-kind labels do not match MangaNet output contract")
+    from train_shared_model import CHARS, KINDS
+    if checkpoint["alphabet"] != CHARS:
+        raise ValueError("Checkpoint CTC alphabet does not match exporter/model decoder alphabet")
+    if checkpoint["architecture"] != "MangaNet-shared-v1":
+        raise ValueError(f"Unsupported checkpoint architecture: {checkpoint['architecture']}")
+    image_size = int(checkpoint["image_size"])
+    if image_size < 16 or image_size % 16:
+        raise ValueError(f"image_size must be positive and divisible by 16, got {image_size}")
     model = MangaNet(len(checkpoint["speaker_ids"]), len(checkpoint["person_ids"]))
-    model.load_state_dict(checkpoint["state_dict"])
+    model.load_state_dict(checkpoint["state_dict"], strict=True)
     model.eval()
     wrapped = ExportOutputs(model).eval()
-    image_size = int(checkpoint["image_size"])
     sample = torch.zeros((1, 3, image_size, image_size), dtype=torch.float32)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
