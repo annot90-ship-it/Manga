@@ -71,6 +71,31 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
             self.assertEqual(row["transcript"]["status"],"confirmed")
             self.assertEqual(row["region"]["kind"],"face")
 
+    def test_annotation_pack_runs_through_dataset_validator(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            png=b"\x89PNG\r\n\x1a\n"+b"validator-test"
+            images=[];annotations=[]
+            for index in range(3):
+                page_id=f"page-{index+1}"
+                images.append({
+                    "id":page_id,"file_name":f"pages/{page_id}.png","width":100,"height":100,
+                    "split_group":f"book/chapter-{index+1}",
+                    "data_url":"data:image/png;base64,"+base64.b64encode(png).decode("ascii")
+                })
+                annotations.append({
+                    "id":f"region-{index+1}","image_id":page_id,"kind":"speech_bubble",
+                    "polygon":[[5,5],[50,5],[50,50]],"text":"Подтверждённый текст",
+                    "confirmed_by_user":True,"source_kind":"user_annotation","source_reference":"ui-pack-test"
+                })
+            inp=root/"annotation-pack.json";out=root/"manifest.jsonl"
+            inp.write_text(json.dumps({"images":images,"annotations":annotations},ensure_ascii=False),encoding="utf-8")
+            imported=subprocess.run([sys.executable,str(SCRIPT),"--input",str(inp),"--output",str(out),"--image-root",str(root)],capture_output=True,text=True)
+            self.assertEqual(imported.returncode,0,imported.stderr)
+            validated=subprocess.run(["node","scripts/validate-manga-ai-dataset.mjs",str(out),str(root)],capture_output=True,text=True,cwd=Path.cwd())
+            self.assertEqual(validated.returncode,0,validated.stderr+validated.stdout)
+
     def test_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
