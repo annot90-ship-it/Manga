@@ -742,3 +742,13 @@
 - Добавлены unit tests на Unicode edit distance, CTC blank/repeat collapse, IoU и accuracy edge cases.
 - Метрики считаются только на held-out test split после выбора checkpoint по validation loss; это не подтверждает качество production OCR и не означает, что обучение уже проводилось.
 - Версия 1.10.18 → 1.10.19. Production OCR/TTS не менялись; ONNX export и inference integration остаются следующим этапом.
+
+
+## v1.10.20 — ONNX export и PyTorch parity harness
+
+- Добавлен training/export_onnx_and_check_parity.py: загрузка checkpoint, export opset 17, ONNX checker, CPU ONNX Runtime parity на batch 1/2 и сохранение JSON отчёта.
+- Добавлен ExportOutputs wrapper с пятью стабильными tensor outputs: mask, kind, CTC text logits, speaker, person.
+- Добавлен тест контракта формы выходов модели и wrapper.
+- Обновлена training README с командой и ограничениями этапа.
+- Экспорт/Parity на реальном обученном checkpoint ещё не запускался: проверенный multi-group dataset и trained checkpoint отсутствуют. Этот шаг не доказывает OCR качество и не интегрирует модель в production.
+- Версия 1.10.19 → 1.10.20. Production OCR/TTS не менялись.
