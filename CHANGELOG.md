@@ -839,3 +839,10 @@
 
 - Greedy CTC decoding now raises on class indices outside blank-plus-alphabet range instead of silently dropping them. This exposes alphabet/output-head mismatches during evaluation.
 - Added a regression test for an out-of-range decoder class. Normal blank removal and repeated-label collapse remain unchanged.
+
+
+## v1.10.34 — Train-only speaker/person class dictionaries
+
+- Speaker and person output class dictionaries are now built exclusively from the training split, after group-based splitting. Validation/test-only identities no longer influence model head dimensions or label indices.
+- Held-out identities absent from training map to the existing unknown index (-1) and are excluded from speaker/person accuracy counts; OCR text, region-kind targets, model architecture and production OCR/TTS are unchanged.
+- Added regression tests and wired them into AI CI. This prevents identity-label leakage; it does not establish visual model quality or training readiness.

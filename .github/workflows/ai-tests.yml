@@ -52,3 +52,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_manga_ai_evaluation_metrics.py'
           python -m unittest discover -s tests -p 'test_manga_ai_onnx_export_contract.py'
           python -m unittest discover -s tests -p "test_manga_ai_importer.py"
+          python -m unittest discover -s tests -p "test_manga_ai_training_splits.py"

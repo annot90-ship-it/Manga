@@ -58,6 +58,10 @@ def split(rows,seed):
  if a+b>=n: a=n-2;b=1
  labels={g:("train" if i<a else "validation" if i<a+b else "test") for i,g in enumerate(groups)}
  return {s:[r for r in rows if labels[r["split_group"]]==s] for s in ("train","validation","test")}
+def build_label_maps(rows):
+ sp=sorted({r["speaker"]["id"] for r in rows if r.get("speaker") and r["speaker"].get("status")=="confirmed" and r["speaker"].get("id")})
+ pe=sorted({r["person"]["id"] for r in rows if r.get("person") and r["person"].get("status")=="confirmed" and r["person"].get("id")})
+ return sp,pe
 class Samples(Dataset):
  def __init__(self,rows,size,sp,pe): self.rows=rows;self.size=size;self.sp=sp;self.pe=pe
  def __len__(self): return len(self.rows)
@@ -91,7 +95,7 @@ def main():
  random.seed(args.seed);np.random.seed(args.seed);torch.manual_seed(args.seed)
  rows=load_rows(args.manifest,args.root)
  if len(rows)<3: raise SystemExit("Need at least 3 confirmed labeled regions.")
- parts=split(rows,args.seed);sp=sorted({r["speaker"]["id"] for r in rows if r.get("speaker") and r["speaker"].get("status")=="confirmed" and r["speaker"].get("id")});pe=sorted({r["person"]["id"] for r in rows if r.get("person") and r["person"].get("status")=="confirmed" and r["person"].get("id")})
+ parts=split(rows,args.seed);sp,pe=build_label_maps(parts["train"])
  sm={v:i for i,v in enumerate(sp)};pm={v:i for i,v in enumerate(pe)};device="cuda" if torch.cuda.is_available() else "cpu"
  loaders={k:DataLoader(Samples(v,args.size,sm,pm),batch_size=args.batch_size,shuffle=k=="train",num_workers=0,collate_fn=collate) for k,v in parts.items()}
  model=MangaNet(len(sp),len(pe)).to(device);opt=torch.optim.AdamW(model.parameters(),lr=2e-4);ctc=nn.CTCLoss(blank=0,zero_infinity=True);ce=nn.CrossEntropyLoss();bce=nn.BCEWithLogitsLoss()
