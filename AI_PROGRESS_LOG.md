@@ -1002,3 +1002,17 @@ Static audit found greedy_ctc_decode silently ignored class indices greater than
 ## 2026-12-22 — C38 / ONNX package import and mask metric threshold / v1.10.35
 
 Проверка C36 AI CI run 51124970472 завершилась failure: все предыдущие Node/OCR/AI dataset/agent тесты прошли (33 agent tests и 11 evaluation tests), но ONNX contract unittest не смог импортировать `training.export_onnx_and_check_parity`, поскольку exporter импортировал только top-level `train_shared_model`. Добавлен такой же fallback на `training.train_shared_model`, как в trainer. В ходе аудита метрик также найдено, что trainer передавал raw BCEWithLogits mask logits в IoU с threshold=0.5, хотя этот threshold относится к probability; теперь применяется sigmoid перед IoU. Добавлен regression test для порога. Version 1.10.34 → 1.10.35. C37 train-only speaker/person dictionaries сохранены; его AI run 51125643555 ожидает/перезапускается после C38 push. Архитектура и production OCR/TTS не менялись. Следующий шаг: подтвердить AI CI, включая новые C37/C38 тесты, проверить Windows installer workflow/artifact, затем продолжить audit inference region-mask postprocessing. Нет approved multi-group human corpus и trained checkpoint; не запускать обучение на непроверенных метках.
+
+
+## 2026-12-23 — v1.14.0: исправление запуска чата и автоматическая озвучка
+
+Репозиторий: `annot90-ship-it/Manga`, ветка `main`.
+
+- По скриншоту пользователя установлено сообщение `Cannot find module 'shebang-regex'` из цепочки `cross-spawn`. Причина на уровне поставки: модуль присутствовал в дереве runtime-зависимостей, но не был гарантированно включён в packaged app.
+- `package.json`: версия 1.13.0 → 1.14.0; `shebang-regex ^3.0.0` добавлен в прямые dependencies; в build.files явно включены `cross-spawn`, `shebang-command`, `shebang-regex`.
+- `src/components/MangaAIWorkspace.tsx`: чат использует существующий Silero API `speakSingleBlockAwaitable`; добавлена сохраняемая локально настройка автоозвучки, включена по умолчанию. Используется нейтральный профиль рассказчика и только русский язык. Ответ остаётся видимым в переписке.
+- `.github/workflows/build.yml`: добавлены проверки разрешения runtime dependencies перед сборкой и внутри распакованного Windows-приложения после сборки.
+- OCR, логика агента, TTS engine, профили голосов и озвучивание манги не изменялись.
+- Микрофонный STT не реализован: локальный движок распознавания речи в текущем исходном коде не найден. Не использовать Web Speech API как «офлайн» замену без отдельного решения и проверки приватности.
+- Следующий шаг: дождаться Windows workflow для v1.14.0; проверить type-check, тесты, создание installer/ZIP, smoke-test модулей в `win-unpacked`, публикацию Release assets. Если CI упадёт — исправлять только причину по логу, затем повторно собрать.
+
