@@ -691,8 +691,13 @@ async function startServer() {
       const context = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
       try {
         const { LlamaChatSession } = await import('node-llama-cpp');
+        const agentSettings = body.agentSettings || {};
+        const temperature = typeof agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, agentSettings.temperature)) : 0.15;
+        const maxTokens = typeof agentSettings.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, agentSettings.maxTokens))) : 300;
+        const maxToolCalls = typeof agentSettings.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, agentSettings.maxToolCalls))) : 3;
+        const memoryItems = typeof agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(30, agentSettings.memoryItems))) : 12;
         const memory = Array.isArray(body.memory)
-          ? body.memory.filter((item): item is string => typeof item === 'string').slice(-12).map((item) => item.slice(0, 240))
+          ? body.memory.filter((item): item is string => typeof item === 'string').slice(-memoryItems).map((item) => item.slice(0, 240))
           : [];
         const history = Array.isArray(body.history)
           ? body.history.slice(-4).filter((item) =>
@@ -711,7 +716,7 @@ async function startServer() {
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
           'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
           'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
-          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, get_character_memory, propose_character (arguments.name, arguments.description), propose_dialogue (arguments.text, arguments.speakerId), propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Записи и исправления только предлагаются; пользователь должен подтвердить их в интерфейсе. Не придумывай другие инструменты.',
+          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, get_character_memory, search_character_dialogues (arguments.query or arguments.characterId), propose_character (arguments.name, arguments.description), propose_dialogue (arguments.text, arguments.speakerId), propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Записи и исправления только предлагаются; пользователь должен подтвердить их в интерфейсе. Не придумывай другие инструменты.',
           'После получения результата инструмента используй только его фактические данные. Максимум 3 вызова инструментов за ответ.',
           'Не утверждай, что изменил страницу, обучил веса, распознал изображение или выполнил запись: доступные сейчас инструменты только читают переданный контекст.',
           'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
@@ -724,9 +729,9 @@ async function startServer() {
         });
         const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + message + '\n\nВерни JSON по протоколу. Если нужен контекст, сначала вызови инструмент.';
         const toolsUsed: string[] = [];
-        let raw = String(await session.prompt(prompt, { maxTokens: 300, temperature: 0.15 })).trim();
+        let raw = String(await session.prompt(prompt, { maxTokens, temperature })).trim();
         let answer = '';
-        for (let step = 0; step < 3; step += 1) {
+        for (let step = 0; step < maxToolCalls; step += 1) {
           const jsonStart = raw.indexOf('{');
           const jsonEnd = raw.lastIndexOf('}');
           let parsed: { type?: string; name?: string; arguments?: Record<string, unknown>; answer?: string } | null = null;
