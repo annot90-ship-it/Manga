@@ -812,3 +812,12 @@ C16 — v1.10.12: добавлены allowlisted undoData для добавле�
 Ограничения: undo удаления записей, OCR corrections, missed bubbles, импорта и изменения страницы не реализован. OCR undo остаётся отдельно. Production OCR/TTS не менялись. Не выдавать промежуточную сборку.
 
 Следующий шаг: проверить CI C16. При ошибках исправлять только по логам. После CI провести аудит archive round-trip с undoData и затем перейти к ручной разметке четырёх страниц «Некромант» и overlap tile viewer; не объявлять visual model обученной без подтверждённого датасета, training run, held-out metrics и ONNX inference.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C17 / редактор разметки
+
+Репозиторий annot90-ship-it/Manga, main. Version 1.10.13. Предыдущий C16: 1.10.12. C16 CI обнаружил два технических дефекта при внесении: лишний literal \\n в package.json (исправлен) и literal \\n в MangaAIWorkspace.tsx (исправлен, commit 08ef2dbe84ad33ba3527e13f07d07bb5aa16a972). Проверки для 08ef2dbe выполняются.
+
+C17: BubbleTrainingWorkspace позволяет открыть сохранённую область для редактирования, автоматически центрировать viewport по исходным координатам, менять polygon/type/text/speaker/person, обновлять ту же запись по ID, отменять правку и удалять запись. Tile viewer уже имел 1/2/3×, 25% overlap, исходные normalized coords и annotation pack export.
+
+Следующий шаг: CI C17. Затем проверить реальные страницы «Некромант» в app viewer (не делать вывод о содержимом по названиям файлов), проверить export → importer → validator на тестовом наборе с ручной разметкой, но не создавать фиктивные annotations. Все четыре страницы должны оставаться одной split_group. Для обучения нужны минимум три независимые split_group; не начинать training на четырёх страницах одной главы. Production OCR/TTS не менять.
