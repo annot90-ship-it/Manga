@@ -7,7 +7,7 @@ from PIL import Image,ImageDraw
 import torch
 from torch import nn
 from torch.utils.data import Dataset,DataLoader
-from evaluation_metrics import accuracy,binary_mask_iou,character_error_rate,greedy_ctc_decode
+from evaluation_metrics import binary_mask_iou,character_error_rate,greedy_ctc_decode
 
 KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
