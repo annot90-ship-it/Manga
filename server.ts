@@ -697,7 +697,7 @@ async function startServer() {
       const model = await getMangaAiModel();
       const context = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
       try {
-        const { LlamaChatSession } = await import('node-llama-cpp');
+        const { LlamaChatSession, defineChatSessionFunction } = await import('node-llama-cpp');
         const agentSettings = body.agentSettings || {};
         const temperature = typeof agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, agentSettings.temperature)) : 0.15;
         const maxTokens = typeof agentSettings.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, agentSettings.maxTokens))) : 300;
@@ -712,24 +712,57 @@ async function startServer() {
             ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 700)}`).join('\n')
           : '';
         const safeContext = (body.context && typeof body.context === 'object' ? body.context : {}) as MangaAiAgentContext;
-        const toolNames: readonly string[] = MANGA_AI_TOOL_NAMES;
         let pendingAction: MangaAiPendingAction | null = null;
-        const executeTool = (name: string, args: Record<string, unknown>) => {
-          if (pendingAction && ['propose_memory_note', 'propose_text_correction', 'propose_character', 'propose_dialogue', 'propose_missed_bubble', 'propose_run_ocr', 'propose_agent_settings', 'propose_navigate_page'].includes(name)) {
-            return { error: 'За один ответ можно предложить только одно изменение. Заверши текущий запрос.' };
-          }
-          const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
-          if (execution.pendingAction) pendingAction = execution.pendingAction;
-          return execution.result;
+        const toolsUsed: string[] = [];
+        const writeTools = new Set([
+          'propose_character', 'propose_dialogue', 'propose_missed_bubble',
+          'propose_run_ocr', 'propose_agent_settings', 'propose_navigate_page',
+          'propose_memory_note', 'propose_text_correction',
+        ]);
+        const functionSpecs: Record<string, { description: string; params: Record<string, unknown> }> = {
+          get_current_page_context: { description: 'Прочитать фактический контекст открытой страницы, включая распознанные блоки и координаты.', params: { type: 'object', properties: {} } },
+          get_current_settings: { description: 'Прочитать текущие настройки приложения и OCR.', params: { type: 'object', properties: {} } },
+          get_ocr_corrections: { description: 'Прочитать сохранённые OCR-правила, шаблоны рамок, пропущенные облачка и игнорируемые области.', params: { type: 'object', properties: {} } },
+          get_training_examples: { description: 'Прочитать список подтверждённых обучающих примеров. Это метаданные, не веса модели.', params: { type: 'object', properties: {} } },
+          get_manga_overview: { description: 'Получить обзор текущей манги и список доступных страниц.', params: { type: 'object', properties: {} } },
+          search_manga_pages: { description: 'Найти страницы текущей манги по тексту или описанию. query — поисковая фраза.', params: { type: 'object', properties: { query: { type: 'string' } } } },
+          search_ocr_text: { description: 'Найти текст в OCR-блоках текущей страницы. query — искомая фраза.', params: { type: 'object', properties: { query: { type: 'string' } } } },
+          get_user_memory: { description: 'Прочитать сохранённые заметки пользователя Manga AI.', params: { type: 'object', properties: {} } },
+          get_character_memory: { description: 'Прочитать подтверждённые карточки персонажей и реплики.', params: { type: 'object', properties: {} } },
+          search_character_dialogues: { description: 'Найти подтверждённые реплики по тексту и/или ID персонажа. Если фильтр не нужен, передай пустую строку.', params: { type: 'object', properties: { query: { type: 'string' }, characterId: { type: 'string' } } } },
+          propose_character: { description: 'Предложить карточку персонажа. Изменение сохранится только после подтверждения пользователя.', params: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' } } } },
+          propose_dialogue: { description: 'Предложить сохранить реплику текущей страницы. speakerId — ID подтверждённого персонажа или null. Требуется подтверждение пользователя.', params: { type: 'object', properties: { text: { type: 'string' }, speakerId: { oneOf: [{ type: 'string' }, { type: 'null' }] } } } },
+          propose_missed_bubble: { description: 'Предложить сохранить пропущенное облачко и текст. Требуется подтверждение пользователя.', params: { type: 'object', properties: { text: { type: 'string' }, gender: { type: 'string' } } } },
+          propose_run_ocr: { description: 'Предложить повторное OCR-сканирование текущей страницы. Запуск только после подтверждения пользователя.', params: { type: 'object', properties: {} } },
+          propose_agent_settings: { description: 'Предложить изменить настройки диалогового агента. Требуется подтверждение пользователя.', params: { type: 'object', properties: { temperature: { type: 'number' }, maxTokens: { type: 'number' }, maxToolCalls: { type: 'number' }, memoryItems: { type: 'number' } } } },
+          propose_navigate_page: { description: 'Предложить перейти на страницу текущей манги по её pageId. Требуется подтверждение пользователя.', params: { type: 'object', properties: { pageId: { type: 'string' } } } },
+          propose_memory_note: { description: 'Предложить сохранить заметку в долговременную память. Требуется подтверждение пользователя.', params: { type: 'object', properties: { text: { type: 'string' } } } },
+          propose_text_correction: { description: 'Предложить правило исправления OCR: from — ошибочный текст, to — правильный. Требуется подтверждение пользователя.', params: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
         };
+        if (MANGA_AI_TOOL_NAMES.some((name) => !functionSpecs[name])) {
+          throw new Error('Не все инструменты Manga AI имеют схему function calling.');
+        }
+        const functions = Object.fromEntries(Object.entries(functionSpecs).map(([name, spec]) => [
+          name,
+          defineChatSessionFunction({
+            description: spec.description,
+            params: spec.params as any,
+            handler: (args: Record<string, unknown>) => {
+              if (toolsUsed.length >= maxToolCalls) return { error: 'Достигнут лимит вызовов инструментов на один ответ.' };
+              if (pendingAction && writeTools.has(name)) return { error: 'За один ответ можно предложить только одно изменение. Заверши текущий запрос.' };
+              const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
+              toolsUsed.push(name);
+              if (execution.pendingAction) pendingAction = execution.pendingAction;
+              return execution.result;
+            },
+          }),
+        ])) as any;
         const systemPrompt = [
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
-          'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
-          'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
-          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_ocr_corrections, get_training_examples, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, get_character_memory, search_character_dialogues (arguments.query or arguments.characterId), propose_character (arguments.name, arguments.description), propose_dialogue (arguments.text, arguments.speakerId), propose_missed_bubble (arguments.text, arguments.gender), propose_run_ocr, propose_agent_settings (arguments.temperature, arguments.maxTokens, arguments.maxToolCalls, arguments.memoryItems), propose_navigate_page (arguments.pageId), propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Все изменения, запуск OCR, переход между страницами и изменение настроек сначала предлагаются; пользователь должен подтвердить действие в интерфейсе. Не придумывай другие инструменты.',
-          'После получения результата инструмента используй только его фактические данные. Максимум вызовов за ответ задан настройкой maxToolCalls.',
-          'Не утверждай, что изменил страницу или обучил веса. Инструменты читают переданный контекст; записи памяти, персонажей, реплик и OCR-правил только предлагаются и требуют подтверждения пользователя.',
-          'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
+          'У тебя есть реальные функции приложения. Вызывай их напрямую, когда нужны сведения о текущей странице, манге, OCR, настройках, персонажах, диалогах или памяти. Не имитируй вызов функции текстом.',
+          'Все изменения, запуск OCR, переходы и изменение настроек только предлагай. Приложение запросит подтверждение пользователя; никогда не утверждай, что действие уже выполнено до подтверждения.',
+          'Используй только предоставленные функции и только фактические результаты. Не придумывай страницы, реплики, ID, персонажей, уверенность или результаты обучения.',
+          'Qwen — языковая модель, не визуальная OCR-модель. Не утверждай, что видел изображение, если визуальный результат не передан через контекст или инструмент.',
           'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: safeContext.series ? { id: safeContext.series.id, title: safeContext.series.title, pageCount: safeContext.series.pageCount } : null, currentPage: safeContext.currentPage, readerSnapshot: safeContext.readerSnapshot ? { seriesTitle: safeContext.readerSnapshot.seriesTitle, pageTitle: safeContext.readerSnapshot.pageTitle, blockCount: safeContext.readerSnapshot.blocks?.length || 0 } : null, settings: safeContext.settings }),
           memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
         ].filter(Boolean).join('\n\n');
@@ -737,45 +770,8 @@ async function startServer() {
           contextSequence: context.getSequence(),
           systemPrompt,
         });
-        const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + message + '\n\nВерни JSON по протоколу. Если нужен контекст, сначала вызови инструмент.';
-        const toolsUsed: string[] = [];
-        let raw = String(await session.prompt(prompt, { maxTokens, temperature })).trim();
-        let answer = '';
-        for (let step = 0; step < maxToolCalls; step += 1) {
-          const jsonStart = raw.indexOf('{');
-          const jsonEnd = raw.lastIndexOf('}');
-          let parsed: { type?: string; name?: string; arguments?: Record<string, unknown>; answer?: string } | null = null;
-          if (jsonStart >= 0 && jsonEnd > jsonStart) {
-            try { parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)); } catch { parsed = null; }
-          }
-          if (!parsed || parsed.type !== 'tool_call') {
-            answer = parsed?.type === 'final' && typeof parsed.answer === 'string' ? parsed.answer.trim() : raw;
-            break;
-          }
-          if (typeof parsed.name !== 'string' || !toolNames.includes(parsed.name)) {
-            answer = 'Запрошен неизвестный инструмент. Выполнение запрещено.';
-            break;
-          }
-          const result = executeTool(parsed.name, parsed.arguments || {});
-          toolsUsed.push(parsed.name);
-          raw = String(await session.prompt(
-            'РЕЗУЛЬТАТ ИНСТРУМЕНТА ' + parsed.name + ': ' + JSON.stringify(result) +
-            '\nИспользуй результат. Если нужны дополнительные данные, вызови следующий разрешённый инструмент; иначе верни {"type":"final","answer":"..."}',
-            { maxTokens, temperature }
-          )).trim();
-        }
-        if (!answer) {
-          raw = String(await session.prompt(
-            'Достигнут предел вызовов инструментов. Не вызывай инструменты повторно. Подведи итог только по уже полученным результатам и верни JSON {"type":"final","answer":"..."}',
-            { maxTokens, temperature }
-          )).trim();
-          const jsonStart = raw.indexOf('{');
-          const jsonEnd = raw.lastIndexOf('}');
-          try {
-            const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as { type?: string; answer?: string };
-            answer = parsed.type === 'final' && typeof parsed.answer === 'string' ? parsed.answer.trim() : raw;
-          } catch { answer = raw; }
-        }
+        const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + message;
+        const answer = String(await session.prompt(prompt, { maxTokens, temperature, functions })).trim();
         res.json({ answer: answer.slice(0, 6000), toolsUsed, pendingAction });
       } finally {
         await context.dispose();
