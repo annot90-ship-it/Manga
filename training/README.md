@@ -89,7 +89,7 @@ After selecting and reloading the best checkpoint by validation loss, the traine
 
 - character_error_rate: character-level Levenshtein error after lowercase/whitespace normalization, decoded by greedy CTC (class 0 is blank).
 - region_mask_iou: mean binary IoU between predicted mask probabilities (sigmoid of model logits, threshold 0.5) and ground-truth masks.
-- region_kind_accuracy: accuracy for the seven region labels.
+- region_kind_accuracy: accuracy for the nine region labels, including separate glyph contours and ignored regions.
 - speaker_accuracy and person_accuracy: accuracy only over rows with confirmed IDs; report null when that task has no labeled test samples, alongside its sample count.
 
 Metrics are saved as held_out_metrics in the checkpoint and training-report.json; status is EVALUATED_WITH_TASK_METRICS. They are raw held-out metrics, not a production readiness claim. A tiny dataset, absent labels, and the current baseline architecture can produce misleadingly weak or incomplete scores. ONNX export/parity, application inference tests and real confirmed annotations remain required.

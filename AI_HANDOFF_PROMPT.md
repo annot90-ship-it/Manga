@@ -1,3 +1,7 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C43 / v1.10.40
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.40`. Existing «Обучение» workspace now exposes `text_glyphs` and `ignore_region` annotation kinds alongside existing bubble, narrator/system, free-text and face labels. Face/ignore samples can be confirmed without transcript; face can retain person ID. Schema, human importer, dataset validator and shared trainer accept the new labels. This is annotation tooling only: no trained visual checkpoint, ONNX runtime inference or full-page detector was added; no OCR/TTS/reader behavior changed. Next: verify AI Tests and Windows Installer for this exact HEAD, inspect artifacts only after success. Continue implementing unified visual inference/agent tools in the existing app; do not claim face recognition or model training is complete.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C42 / v1.10.39
 
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.39`. C41 failed because the Qwen smoke test retained an inner `try` without `catch/finally` after removal of nested disposal calls. C42 removes only that redundant inner try and its closing brace; outer try/finally still calls `llama.dispose()` once. C41's Windows Pillow installation remains. Next: verify C42 AI Tests and Windows Installer; inspect and provide installer only after successful completion and artifact verification. No visual model checkpoint exists; no approved 3+ independent split_group dataset.

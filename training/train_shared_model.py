@@ -12,7 +12,7 @@ try:
 except ModuleNotFoundError:
  from training.evaluation_metrics import binary_mask_iou,character_error_counts,greedy_ctc_decode
 
-KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
+KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","text_glyphs","face","ignore_region","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
 CHAR={c:i+1 for i,c in enumerate(CHARS)}
 def validate_ctc_lengths(lengths, sequence_length, sample_ids=None, targets=None):
@@ -46,7 +46,7 @@ def load_rows(manifest,root):
   if not line.strip() or line.lstrip().startswith("#"): continue
   r=json.loads(line)
   if r.get("transcript",{}).get("status")!="confirmed" or not r.get("source",{}).get("confirmed_by_user") or r.get("source",{}).get("kind")=="teacher_proposal": continue
-  if r.get("transcript",{}).get("text","").strip() or r.get("region",{}).get("kind")=="face":
+  if r.get("transcript",{}).get("text","").strip() or r.get("region",{}).get("kind") in {"face","ignore_region"}:
    r["_path"]=(Path(root)/r["image"]).resolve()
    if not r["_path"].is_file(): raise FileNotFoundError(r["_path"])
    rows.append(r)

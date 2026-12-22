@@ -1,3 +1,9 @@
+## 2026-12-22 — C43 / дополнительные типы визуальной разметки / v1.10.40
+
+В существующую вкладку «Обучение» добавлены типы `text_glyphs` (контур текста отдельно от границы облачка) и `ignore_region` (участки, которые не нужно воспринимать как текст/объект). Типы `face` и `ignore_region` допускают пустую транскрипцию; для `face` остаётся доступна привязка подтверждённого person ID. Обновлены schema, importer, dataset validator и multi-task trainer, чтобы новые метки не терялись между UI и JSONL.
+
+Это только сбор и подготовка подтверждённых пользователем visual labels. Нейросеть не обучалась автоматически, checkpoint/ONNX и full-page inference не появились. Существующие OCR/TTS/Reader flows не менялись. Требуется прогнать AI Tests и Windows Installer workflow на v1.10.40; проверить тесты импорта face/ignore/text_glyphs, dataset validation и trainer kind contract. Не объявлять визуальное распознавание готовым до появления подтверждённого корпуса, реального checkpoint, held-out metrics и application inference.
+
 ## 2026-12-22 — C42 / Qwen smoke-test syntax correction / v1.10.39
 
 C41 CI failed at TypeScript parse and Windows Node smoke test: the C41 edit removed nested context/model disposal but accidentally left the inner try block without catch/finally. C42 removes that redundant inner try and its matching closing brace; the outer try/finally remains and calls llama.dispose() once. C41 also installed Pillow in Windows workflow; that fix remains. Version 1.10.38 → 1.10.39. No production app logic, model architecture, OCR/TTS or annotation semantics changed. Next: run both workflows and verify installer artifact only after green checks.

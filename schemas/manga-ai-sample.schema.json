@@ -47,7 +47,9 @@
             "narrator_panel",
             "system_panel",
             "free_text",
+            "text_glyphs",
             "face",
+            "ignore_region",
             "unknown"
           ]
         },

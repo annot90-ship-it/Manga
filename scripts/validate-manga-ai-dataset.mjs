@@ -17,7 +17,7 @@ for(const [i,raw] of fs.readFileSync(manifestArg,"utf8").split(/\r?\n/).entries(
  if(typeof r.image==="string"){if(path.isAbsolute(r.image)||r.image.split(/[\\/]/).includes(".."))fail("image path must be relative");else if(!exists(path.resolve(root,r.image)))fail("image not found: "+r.image)}
  const pts=r.region?.polygon;
  if(!Array.isArray(pts)||pts.length<3||pts.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||v<0||v>1)))fail("region.polygon needs >=3 normalized [x,y] points");
- const kinds=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"];
+ const kinds=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","text_glyphs","face","ignore_region","unknown"];
  if(!kinds.includes(r.region?.kind))fail("invalid region.kind");
  if(typeof r.transcript?.text!=="string")fail("transcript.text must be a string");
  if(!["confirmed","needs_review","prediction","rejected"].includes(r.transcript?.status))fail("invalid transcript.status");
@@ -26,7 +26,7 @@ for(const [i,raw] of fs.readFileSync(manifestArg,"utf8").split(/\r?\n/).entries(
  if(r.source?.kind==="teacher_proposal"&&(r.transcript?.status==="confirmed"||r.source?.confirmed_by_user===true))fail("teacher_proposal cannot be marked as user-confirmed ground truth");
  const userConfirmed=r.transcript?.status==="confirmed"&&r.source?.confirmed_by_user===true&&r.source?.kind!=="teacher_proposal";
  if(userConfirmed&&r.transcript.text.trim())stats.confirmed++;
- if(userConfirmed&&(r.transcript.text.trim()||r.region?.kind==="face")){
+ if(userConfirmed&&(r.transcript.text.trim()||["face","ignore_region"].includes(r.region?.kind))){
   stats.trainableSamples++;
   if(r.split_group)stats.splitGroups.add(r.split_group);
  }

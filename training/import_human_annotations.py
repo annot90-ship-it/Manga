@@ -19,7 +19,7 @@ import argparse, base64, json, re, sys
 from pathlib import Path
 from PIL import Image
 
-KINDS={"speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"}
+KINDS={"speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","text_glyphs","face","ignore_region","unknown"}
 SOURCE_KINDS={"user_annotation","user_correction","imported_annotation","teacher_proposal"}
 def norm_poly(poly,w,h,where):
     if not isinstance(poly,list) or len(poly)<3: raise ValueError(f"{where}: polygon needs at least 3 points")
@@ -84,7 +84,7 @@ def main():
         confirmed=ann.get("confirmed_by_user") is True and source_kind in {"user_annotation","user_correction","imported_annotation"}
         text=ann.get("text","")
         if not isinstance(text,str): raise SystemExit(f"Annotation {aid}: text must be a string")
-        status="confirmed" if confirmed and (text.strip() or kind=="face") else ("prediction" if source_kind=="teacher_proposal" else "needs_review")
+        status="confirmed" if confirmed and (text.strip() or kind in {"face","ignore_region"}) else ("prediction" if source_kind=="teacher_proposal" else "needs_review")
         row={"schema_version":"1.0.0","sample_id":str(aid),"page_id":str(iid),
              "image":im["file_name"],"split_group":im["split_group"],
              "region":{"kind":kind,"polygon":norm_poly(ann.get("polygon"),w,h,f"annotation {aid}")},

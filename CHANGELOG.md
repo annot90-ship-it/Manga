@@ -1,3 +1,10 @@
+## v1.10.40 — расширение ручной разметки визуальной Manga AI
+
+- В существующей вкладке «Обучение» добавлены отдельные типы подтверждаемой разметки: точный контур глифов внутри облачка и область, которую ИИ должен игнорировать (фоновые символы, значки, эффекты). Существующая разметка облачков, панелей и лиц сохранена.
+- Пустая транскрипция теперь допустима для меток лица и игнорируемой области; они проходят импорт и аудит как подтверждённые визуальные примеры. Добавленные классы включены в общий multi-task trainer и проверку датасета.
+- Для лиц сохраняется привязка person ID; это даёт обучающему набору метки идентичности, но само по себе не означает готовую face-embedding модель или production распознавание лиц.
+- Это расширение инструментария сбора ground truth, а не обученные веса или готовый full-page detector. OCR/TTS и поведение читалки не менялись.
+
 ## v1.10.39 — fix Qwen smoke-test try/finally structure
 
 - C41 exposed a syntax error in the smoke test after simplifying llama disposal: a nested try block remained without its own catch/finally. Removed only that redundant nested try and its matching closing brace; the outer try/finally still disposes llama once.

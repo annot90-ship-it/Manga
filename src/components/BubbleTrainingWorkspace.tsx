@@ -68,7 +68,7 @@ type WorkspaceSection =
   | 'extras';
 
 type DetectedGeometry = 'speech' | 'spiky' | 'rect_box' | null;
-type ManualAnnotationKind = 'speech_bubble' | 'spiky_bubble' | 'narrator_panel' | 'system_panel' | 'free_text' | 'face' | 'unknown';
+type ManualAnnotationKind = 'speech_bubble' | 'spiky_bubble' | 'narrator_panel' | 'system_panel' | 'free_text' | 'text_glyphs' | 'face' | 'ignore_region' | 'unknown';
 interface ManualAnnotation {
   id: string;
   seriesId: string;
@@ -823,8 +823,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       setAnnotationStatus('Для сохранения области нужно минимум три точки контура.');
       return;
     }
-    if (annotationKind !== 'face' && !annotationText.trim()) {
-      setAnnotationStatus('Для текстовой области введите подтверждённую русскую транскрипцию.');
+    if (!['face', 'ignore_region'].includes(annotationKind) && !annotationText.trim()) {
+      setAnnotationStatus('Для текстовой области введите подтверждённую русскую транскрипцию. Для лица и игнорируемой области текст не требуется.');
       return;
     }
     const now = Date.now();
@@ -1037,11 +1037,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           </div>
           <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
             <select value={annotationKind} onChange={(event) => setAnnotationKind(event.target.value as ManualAnnotationKind)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white">
-              <option value="speech_bubble">Обычное облачко</option><option value="spiky_bubble">Шипастое облачко</option><option value="narrator_panel">Рассказчик</option><option value="system_panel">Системное окно</option><option value="free_text">Свободный текст</option><option value="face">Лицо персонажа</option><option value="unknown">Неизвестная область</option>
+              <option value="speech_bubble">Обычное облачко</option><option value="spiky_bubble">Шипастое облачко</option><option value="narrator_panel">Рассказчик</option><option value="system_panel">Системное окно</option><option value="free_text">Свободный текст</option><option value="text_glyphs">Контур букв внутри облачка</option><option value="face">Лицо персонажа</option><option value="ignore_region">Не учитывать (фон/значок/эффект)</option><option value="unknown">Неизвестная область</option>
             </select>
             <select value={annotationSpeakerKind} onChange={(event) => setAnnotationSpeakerKind(event.target.value as typeof annotationSpeakerKind)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="character">Говорит персонаж</option><option value="narrator">Рассказчик</option><option value="system">Система</option><option value="unknown">Неизвестно</option></select>
             <select value={annotationSpeakerId} onChange={(event) => setAnnotationSpeakerId(event.target.value)} disabled={annotationSpeakerKind !== 'character'} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white disabled:opacity-40"><option value="">Персонаж не выбран</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
-            <textarea value={annotationText} onChange={(event) => setAnnotationText(event.target.value)} rows={2} placeholder="Точная русская транскрипция без догадок" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
+            <textarea value={annotationText} onChange={(event) => setAnnotationText(event.target.value)} rows={2} placeholder={annotationKind === 'face' || annotationKind === 'ignore_region' ? 'Для этого типа текст не нужен' : 'Точная русская транскрипция без догадок'} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
             <select value={annotationPersonId} onChange={(event) => setAnnotationPersonId(event.target.value)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="">Персонаж не определён</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -1055,7 +1055,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
             {manualAnnotations.filter((item) => item.seriesId === activeSeries?.id).map((item) => (
               <div key={item.id} className={'flex items-center gap-2 rounded-md px-2 py-1 text-[9px] ' + (editingAnnotationId === item.id ? 'bg-[#17345B] text-white' : 'bg-[#080C12] text-[#CBD5E1]')}>
-                <span className="min-w-0 flex-1 truncate">Стр. {activeSeries?.pages.findIndex((page) => page.id === item.pageId) + 1} · {item.kind} · {item.text || 'область лица'}</span>
+                <span className="min-w-0 flex-1 truncate">Стр. {activeSeries?.pages.findIndex((page) => page.id === item.pageId) + 1} · {item.kind} · {item.text || (item.kind === 'face' ? 'область лица' : item.kind === 'ignore_region' ? 'область для игнорирования' : 'контур без транскрипции')}</span>
                 <button type="button" onClick={() => editManualAnnotation(item)} className="shrink-0 text-[#93C5FD]">Править</button>
                 <button type="button" onClick={() => { setManualAnnotations((current) => current.filter((entry) => entry.id !== item.id)); if (editingAnnotationId === item.id) cancelAnnotationEdit(); }} className="shrink-0 text-[#FCA5A5]">Удалить</button>
               </div>

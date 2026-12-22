@@ -82,6 +82,21 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
             self.assertEqual(row["transcript"]["status"],"confirmed")
             self.assertEqual(row["region"]["kind"],"face")
 
+    def test_face_and_ignore_regions_are_confirmed_without_transcript(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);write_png(root/"page.png",(100,100))
+            payload={"images":[{"id":"p1","file_name":"page.png","width":100,"height":100,"split_group":"book/ch1"}],"annotations":[
+                {"id":"face-1","image_id":"p1","kind":"face","polygon":[[5,5],[40,5],[40,40]],"text":"","confirmed_by_user":True,"source_kind":"user_annotation"},
+                {"id":"ignore-1","image_id":"p1","kind":"ignore_region","polygon":[[50,50],[90,50],[90,90]],"text":"","confirmed_by_user":True,"source_kind":"user_annotation"},
+                {"id":"glyphs-1","image_id":"p1","kind":"text_glyphs","polygon":[[10,50],[40,50],[40,70]],"text":"Проверка","confirmed_by_user":True,"source_kind":"user_annotation"}]}
+            inp=root/"annotations.json";out=root/"manifest.jsonl"
+            inp.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+            run=subprocess.run([sys.executable,str(SCRIPT),"--input",str(inp),"--output",str(out),"--image-root",str(root)],capture_output=True,text=True)
+            self.assertEqual(run.returncode,0,run.stderr)
+            rows=[json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([row["transcript"]["status"] for row in rows],["confirmed","confirmed","confirmed"])
+            self.assertEqual([row["region"]["kind"] for row in rows],["face","ignore_region","text_glyphs"])
+
     def test_annotation_pack_runs_through_dataset_validator(self):
         import base64
         with tempfile.TemporaryDirectory() as tmp:
