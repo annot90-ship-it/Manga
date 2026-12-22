@@ -77,6 +77,7 @@ interface ManualAnnotation {
   polygon: Array<[number, number]>;
   text: string;
   speakerId: string;
+  speakerKind: 'character' | 'narrator' | 'system' | 'unknown';
   personId: string;
   createdAt: number;
 }
@@ -388,6 +389,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [annotationKind, setAnnotationKind] = useState<ManualAnnotationKind>('speech_bubble');
   const [annotationText, setAnnotationText] = useState('');
   const [annotationSpeakerId, setAnnotationSpeakerId] = useState('');
+  const [annotationSpeakerKind, setAnnotationSpeakerKind] = useState<'character' | 'narrator' | 'system' | 'unknown'>('character');
   const [annotationPersonId, setAnnotationPersonId] = useState('');
   const [annotationPoints, setAnnotationPoints] = useState<Array<[number, number]>>([]);
   const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>(readManualAnnotations);
@@ -790,7 +792,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setManualAnnotations((current) => [...current, {
       id: crypto.randomUUID(), seriesId: activeSeries.id, pageId: page.id, pageTitle: page.title,
       kind: annotationKind, polygon: annotationPoints, text: annotationText.trim(),
-      speakerId: annotationSpeakerId.trim(), personId: annotationPersonId.trim(), createdAt: now,
+      speakerId: annotationSpeakerId.trim(), speakerKind: annotationSpeakerKind, personId: annotationPersonId.trim(), createdAt: now,
     }]);
     const memoryDb = loadMangaAiMemory();
     saveMangaAiMemory({
@@ -851,7 +853,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           polygon: item.polygon.map(([x, y]) => [x * image.width, y * image.height]),
           text: item.text, confirmed_by_user: true, source_kind: 'user_annotation',
           source_reference: 'Manga UI manual annotation',
-          speaker: item.speakerId ? { kind: 'character', id: item.speakerId, status: 'confirmed' } : { kind: 'unknown', id: null, status: 'unknown' },
+          speaker: item.speakerKind === 'character' && item.speakerId ? { kind: 'character', id: item.speakerId, status: 'confirmed' } : { kind: item.speakerKind, id: null, status: item.speakerKind === 'unknown' ? 'unknown' : 'confirmed' },
           person: item.personId ? { id: item.personId, status: 'confirmed', age_category: 'unknown' } : { id: null, status: 'unknown', age_category: 'unknown' },
         }];
       });
@@ -978,7 +980,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             <select value={annotationKind} onChange={(event) => setAnnotationKind(event.target.value as ManualAnnotationKind)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white">
               <option value="speech_bubble">Обычное облачко</option><option value="spiky_bubble">Шипастое облачко</option><option value="narrator_panel">Рассказчик</option><option value="system_panel">Системное окно</option><option value="free_text">Свободный текст</option><option value="face">Лицо персонажа</option><option value="unknown">Неизвестная область</option>
             </select>
-            <select value={annotationSpeakerId} onChange={(event) => setAnnotationSpeakerId(event.target.value)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="">Говорящий не определён</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
+            <select value={annotationSpeakerKind} onChange={(event) => setAnnotationSpeakerKind(event.target.value as typeof annotationSpeakerKind)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="character">Говорит персонаж</option><option value="narrator">Рассказчик</option><option value="system">Система</option><option value="unknown">Неизвестно</option></select>
+            <select value={annotationSpeakerId} onChange={(event) => setAnnotationSpeakerId(event.target.value)} disabled={annotationSpeakerKind !== 'character'} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white disabled:opacity-40"><option value="">Персонаж не выбран</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
             <textarea value={annotationText} onChange={(event) => setAnnotationText(event.target.value)} rows={2} placeholder="Точная русская транскрипция без догадок" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
             <select value={annotationPersonId} onChange={(event) => setAnnotationPersonId(event.target.value)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="">Персонаж не определён</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
           </div>
