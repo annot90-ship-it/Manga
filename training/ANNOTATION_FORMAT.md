@@ -45,3 +45,10 @@ python training/import_human_annotations.py --input annotations.json --output tr
 node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl training/dataset
 
 Для обучения необходимо минимум три независимых split_group и подтверждённые транскрипции. Маленький или одноглавный набор полезен для отладки разметки, но не является основанием для production training.
+
+
+## Экспорт из Manga UI
+
+Ручной редактор в разделе обучения может сформировать единый JSON annotation pack. Для каждой страницы в images[] включаются file_name, исходные width/height, split_group и data_url с исходными байтами изображения (поддерживаются PNG/JPEG/WebP). Импортёр безопасно проверяет MIME/signature, ограничивает размер встроенного изображения, проверяет путь и сохраняет его в --image-root до создания manifest JSONL.
+
+Каждая сохранённая в интерфейсе область получает confirmed_by_user=true только после явного нажатия «Подтвердить область». Полигон экспортируется в пикселях исходной страницы; нормализацию выполняет импортёр. Неподтверждённые OCR/teacher predictions не следует вручную маркировать как user_annotation.
