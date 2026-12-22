@@ -394,7 +394,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [annotationPoints, setAnnotationPoints] = useState<Array<[number, number]>>([]);
   const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>(readManualAnnotations);
   const [annotationStatus, setAnnotationStatus] = useState('Выберите страницу, поставьте минимум три точки по контуру и сохраните подтверждённую разметку.');
-  const [knownCharacters] = useState(() => loadMangaAiMemory().characters);
+  const [knownCharacters] = useState(() => loadMangaAiMemory().characters.filter((character) => character.confirmed));
   const [trainingZoom, setTrainingZoom] = useState(3);
   const [trainingPageLoading, setTrainingPageLoading] = useState(false);
 
