@@ -48,3 +48,19 @@ The repository audit found screenshots and OCR correction rules, but no verified
 Локальная диалоговая память экспортируется отдельно в `.mangaai`. Она помогает переносить пользовательские указания, справочные записи и историю диалога между установками. Это не обучающие веса и не ground-truth разметка.
 
 В supervised dataset включайте только аннотации, которые пользователь реально проверил и подтвердил. Импорт памяти не должен автоматически добавлять транскрипции, полигоны, speaker IDs или person IDs в тренировочный набор.
+
+
+## Ручная разметка из интерфейса Manga
+
+1. Откройте раздел обучения → «Облачка» и выберите нужную страницу.
+2. Увеличьте фрагмент, поставьте не менее трёх точек по контуру области, выберите тип, подтвердите точный русский текст и говорящего/персонажа из подтверждённой памяти.
+3. Нажмите «Подтвердить область». Только после этого аннотация получает user_annotation/confirmed.
+4. Нажмите «Экспорт набора разметки». Получится JSON pack с изображениями в base64 и аннотациями в координатах исходных страниц.
+5. Прогоните pack через importer и validator:
+
+```bash
+python training/import_human_annotations.py --input Manga-AI-annotations.json --output training/dataset/manifest.jsonl --image-root training/dataset
+node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl training/dataset
+```
+
+Импортёр распаковывает embedded PNG/JPEG/WebP в безопасные относительные пути. Для supervised training используйте только подтверждённые пользователем аннотации. Разделяйте книги/главы через split_group; страницы одной главы не должны попадать в разные splits. Не начинайте production training на одном маленьком наборе.
