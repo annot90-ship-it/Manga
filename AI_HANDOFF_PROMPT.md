@@ -662,3 +662,19 @@ C8: annotation pack → importer → manifest validator integration test; image 
 Следующий шаг C9: получить реальный CI с логами; выполнить lint + все node/python tests + Windows build; исправить точные ошибки; полностью атомарный archive restore с rollback тестами; расширить tools; проверить Qwen tool loop на Windows; затем визуальное обучение на подтверждённых независимых главных данных, held-out, checkpoint/ONNX/inference. Никаких user intermediate builds.
 
 Состояние: Manga AI всё ещё не готова как полностью автономная система. Qwen — текстовый LLM; visual model не обучена, checkpoint/ONNX/production inference отсутствуют. Не создавать version tag и не передавать промежуточные сборки.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C9 / внутренняя версия 1.9.9 (2026-12-22)
+
+Кодовый HEAD: d0b633db4620179549d0c46aea2f8169945d9c09, main.
+
+C9 добавляет агенту read-only доступ к textRules, frameTemplates, missedBubbles и ignoredRegions через get_ocr_corrections; подтверждённые training metadata доступны через get_training_examples. Добавлены тесты этих данных. Полный ход C1-C9 описан в конце AI_PROGRESS_LOG.md.
+
+Следующий шаг C10:
+- добиться реального CI с steps/logs на текущем HEAD; последнее доступное run 51060703914 — failure без logs/steps, rerun не подтвердил результат;
+- выполнить lint + все Node/Python tests + Windows installer build;
+- довести atomic .mangaai import/export;
+- добавить review missed bubble samples и безопасные tools для подтверждённых действий;
+- проверить Qwen agent loop на Windows; затем обучить visual model на нескольких независимых подтверждённых главах, held-out metrics, checkpoint/ONNX и production inference.
+
+Manga AI ещё не готова. Qwen — только языковой LLM; visual network не обучена и production inference отсутствует. Не создавать release tag и не передавать пользователю промежуточные сборки.
