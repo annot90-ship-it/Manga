@@ -175,7 +175,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[] };
       if (!response.ok || !data.answer) throw new Error(data.error || 'Модель не смогла сформировать ответ.');
       setMessages((current) => [...current, {
-        id: crypto.randomUUID(), role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\\n\\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
+        id: crypto.randomUUID(), role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\n\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
       }]);
       await refreshStatus();
     } catch (error) {
