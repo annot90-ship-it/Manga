@@ -1,3 +1,7 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C46 / v1.10.43
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.43`. C45 AI Tests run `51138680760` failed only in `tests/test_manga_ai_onnx_export_contract.py`: imported `KINDS as EXPORT_KINDS` but referenced undefined `KINDS`. C46 changes that assertion to `len(EXPORT_KINDS)`. TypeScript, OCR, 35 agent/archive tests and 12 dataset tests passed in C45. No production model, trainer, OCR/TTS or reader logic changed. Next: verify C46 AI Tests and Windows Installer; then continue adding the actual local training invocation and validated visual inference integration in the existing «Обучение» workspace. No trained checkpoint or full-page inference exists yet.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C45 / v1.10.42
 
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.42`. C45 aligns ONNX contract tests with shared trainer `KINDS` (now 9 visual region labels), adds `.mangaai` archive tests for `text_glyphs` and `ignore_region`, and verifies confirmed empty-transcript ignore-region samples count as trainable. C43 added the UI labels and trainer/schema/importer/validator support; C44 exposed active-page annotations to Manga AI chat and updated archive validation. CI status must be freshly checked; C43 Windows run was cancelled by a subsequent push and C43 AI tests were still running at last inspection. No production visual inference/checkpoint, OCR or TTS change. Next: verify C45 AI Tests and Windows build; then continue real visual inference integration and model training UI.

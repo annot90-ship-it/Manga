@@ -17,7 +17,7 @@ class MangaAIOnnxExportContractTests(unittest.TestCase):
         self.assertEqual(len(outputs), 5)
         mask, kind, text, speaker, person = outputs
         self.assertEqual(tuple(mask.shape), (2, 1, 256, 256))
-        self.assertEqual(tuple(kind.shape), (2, len(KINDS)))
+        self.assertEqual(tuple(kind.shape), (2, len(EXPORT_KINDS)))
         self.assertEqual(tuple(text.shape), (16, 2, len(model.text.bias)))
         self.assertEqual(tuple(speaker.shape), (2, 2))
         self.assertEqual(tuple(person.shape), (2, 3))

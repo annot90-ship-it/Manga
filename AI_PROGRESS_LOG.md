@@ -1,3 +1,7 @@
+## 2026-12-22 — C46 / ONNX contract test NameError fix / v1.10.43
+
+C45 AI Tests run 51138680760 завершился failure: TypeScript, OCR, 35 agent/archive tests и 12 dataset tests прошли; Python ONNX contract suite упал в `test_export_wrapper_returns_stable_named_output_shapes` из-за NameError: тест импортировал `KINDS as EXPORT_KINDS`, но проверял `len(KINDS)`. Исправлена одна строка на `len(EXPORT_KINDS)`. Production code/trainer/ONNX export logic не менялись. Version 1.10.42 → 1.10.43. Следующий шаг: проверить AI Tests и Windows Installer на C46 HEAD; после зелёного CI продолжить реальную интеграцию обучения и inference UI. Checkpoint и full-page inference по-прежнему отсутствуют; не заявлять обученную модель.
+
 ## 2026-12-22 — C45 / тесты новых visual classes и архива / v1.10.42
 
 Аудит после C43/C44 выявил устаревшую фикстуру в `test_manga_ai_onnx_export_contract.py`: она ожидала 7 классов, хотя общий `KINDS` теперь содержит 9. Размер головы проверяется относительно `len(KINDS)`. Добавлены archive test для `text_glyphs`/`ignore_region` и dataset-validator test, подтверждающий, что пустая транскрипция ignore-region является trainable visual label. Version 1.10.41 → 1.10.42.
