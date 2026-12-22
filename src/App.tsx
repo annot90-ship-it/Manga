@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  BrainCircuit,
   Folder,
   FolderHeart,
   FolderOpen,
@@ -18,6 +19,7 @@ import {
 import { BrowserWorkspace } from './components/BrowserWorkspace';
 import { BubbleTrainingWorkspace } from './components/BubbleTrainingWorkspace';
 import { LibraryExplorerView } from './components/LibraryExplorerView';
+import { MangaAIWorkspace } from './components/MangaAIWorkspace';
 import { ReaderWorkspace } from './components/ReaderWorkspace';
 import { SavedMediaView } from './components/SavedMediaView';
 import { SettingsView } from './components/SettingsView';
@@ -521,7 +523,7 @@ export function App() {
     (1024 * 1024)
   ).toFixed(1);
 
-  const showRightSidebar = activeTab !== 'browser' && activeTab !== 'bubbleTraining';
+  const showRightSidebar = activeTab !== 'browser' && activeTab !== 'bubbleTraining' && activeTab !== 'ai';
   const effectiveMobilePane =
     !showRightSidebar && mobilePane === 'right' ? 'main' : mobilePane;
 
@@ -710,6 +712,23 @@ export function App() {
               <span>Обучение распознаванию</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab !== 'ai') stopAllSpeech();
+                setActiveTab('ai');
+                setMobilePane('main');
+              }}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                activeTab === 'ai'
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                  : 'border-[#243044] bg-[#161E2E] text-[#E2E8F0] hover:border-[#3B82F6]/60 hover:bg-[#1E293B]'
+              }`}
+            >
+              <BrainCircuit className="h-4 w-4 shrink-0" />
+              <span>Manga AI · Помощник</span>
+            </button>
+
             {/* File Open + Add Manga Actions */}
             <div className="space-y-2">
               <button
@@ -808,6 +827,8 @@ export function App() {
               />
             </div>
           )}
+
+          {activeTab === 'ai' && <MangaAIWorkspace />}
 
           {activeTab === 'bubbleTraining' && (
             <BubbleTrainingWorkspace
