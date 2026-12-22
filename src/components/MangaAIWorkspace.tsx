@@ -283,7 +283,7 @@ export const MangaAIWorkspace: React.FC = () => {
             ) : (
               <button type="button" onClick={() => void installModel()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"><Download className="h-4 w-4" /> Установить модель (≈429 МБ)</button>
             )}
-            <p className="mt-3 text-[9px] leading-relaxed text-[#64748B]">Загрузка не стартует автоматически. После установки модель остаётся на компьютере и работает без интернета.</p>
+            <p className="mt-3 text-[9px] leading-relaxed text-[#64748B]">В официальном Windows-установщике модель уже включена. В dev-сборке или при восстановлении её можно установить вручную. После установки работает без интернета.</p>
           </section>
 
           <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
