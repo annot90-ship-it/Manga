@@ -497,3 +497,11 @@
 - **Изменённые файлы:** src/utils/ocrEngine.ts, tests/ocr-wrap.test.ts, package.json, .github/workflows/build.yml, CHANGELOG.md, AI_HANDOFF_PROMPT.md, AI_HANDOFF_OCR_BUBBLES.md.
 - **Откат:** вернуть коммит v1.1.10 целиком; предыдущая версия программы — v1.1.9.
 - **Проверки:** TypeScript и тест переноса запускаются в Windows workflow перед сборкой установщика. Финальный статус сборки и публикации релиза фиксируется после завершения GitHub Actions; до этого не считать программу готовой.
+
+
+## Manga AI — B3 (2026-12-22, приложение 1.8.0 без bump)
+
+- Увеличение локального preview crop до 4× без растяжения.
+- Обучающий preprocessing сохраняет aspect ratio crop и маски при вписывании в квадратный вход модели.
+- Обновлена документация workflow длинных узких страниц.
+- Это не обучение checkpoint и не production OCR switch.
