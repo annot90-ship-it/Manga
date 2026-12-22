@@ -841,6 +841,8 @@ export function App() {
               pageIndex={pageIndex}
               settings={settings}
               readerSnapshot={aiReaderSnapshot}
+              onAiContextChange={setAiReaderSnapshot}
+              onUpdatePageBubbles={handleUpdatePageBubbles}
             />
           )}
 
