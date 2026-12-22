@@ -35,6 +35,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'search_character_dialogues',
   'propose_character',
   'propose_dialogue',
+  'propose_missed_bubble',
   'propose_memory_note',
   'propose_text_correction',
 ] as const;
@@ -112,6 +113,18 @@ export function executeMangaAiAgentTool(
       dialogues: (structuredMemory?.dialogues || []).filter((item) => item.confirmed === true).slice(-100),
       needsReviewCount: (structuredMemory?.characters || []).filter((item) => item.confirmed !== true).length + (structuredMemory?.dialogues || []).filter((item) => item.confirmed !== true).length,
     } };
+  }
+  if (name === 'propose_missed_bubble') {
+    const text = typeof args.text === 'string' ? args.text.trim().slice(0, 1000) : '';
+    const pageId = context.readerSnapshot?.pageId || context.currentPage?.id || '';
+    if (!text || !pageId) return { result: { error: 'Для записи пропущенной реплики нужны текст и выбранная страница.' } };
+    const gender = args.gender === 'female' || args.gender === 'male' ? args.gender : 'neutral';
+    const action: MangaAiPendingAction = {
+      type: 'save_missed_bubble', text, gender,
+      pageKey: (context.series?.id || '') + ':' + pageId,
+      pageTitle: context.readerSnapshot?.pageTitle || context.currentPage?.title || '',
+    };
+    return { result: { requiresUserConfirmation: true, proposedAction: 'save_missed_bubble', text, pageTitle: action.pageTitle }, pendingAction: action };
   }
   if (name === 'propose_dialogue') {
     const text = typeof args.text === 'string' ? args.text.trim().slice(0, 4000) : '';
