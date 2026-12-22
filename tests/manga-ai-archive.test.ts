@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createMangaAiArchive,
+  validateMangaAiArchivePayload,
+  verifyMangaAiArchive,
+} from '../src/utils/mangaAiArchive';
+
+const payload = () => ({
+  format: 'manga-ai-memory',
+  version: 2,
+  memory: [{ id: 'm1', text: 'Проверенная заметка' }],
+  conversation: [{ id: 'c1', role: 'user', text: 'Кто говорит?' }],
+  structuredMemory: { characters: [], dialogues: [], confirmedExamples: [] },
+  ocrCorrections: { textRules: [], missedBubbles: [], frameTemplates: [], ignoredRegions: [], pageSnapshots: {} },
+  manualAnnotations: [{
+    id: 'a1', seriesId: 's1', pageId: 'p1', kind: 'speech_bubble',
+    polygon: [[0.1, 0.1], [0.8, 0.1], [0.8, 0.4]], text: 'Привет',
+  }],
+  actionLog: [],
+  ocrUndoHistory: [],
+  ocrRedoHistory: [],
+  agentSettings: { temperature: 0.15, maxTokens: 300, maxToolCalls: 3, memoryItems: 12 },
+});
+
+test('v2 archive checksum verifies and detects payload changes', async () => {
+  const archive = await createMangaAiArchive(payload());
+  assert.equal(validateMangaAiArchivePayload(archive), true);
+  assert.equal(await verifyMangaAiArchive(archive), true);
+  const altered = { ...archive, memory: [{ id: 'm1', text: 'Подмена' }] };
+  assert.equal(await verifyMangaAiArchive(altered), false);
+});
+
+test('v2 archive rejects manual annotation coordinates outside normalized page bounds', async () => {
+  const archive = await createMangaAiArchive({
+    ...payload(),
+    manualAnnotations: [{
+      id: 'a1', seriesId: 's1', pageId: 'p1', kind: 'face',
+      polygon: [[0, 0], [1.2, 0], [1, 1]], text: '',
+    }],
+  });
+  assert.equal(validateMangaAiArchivePayload(archive), false);
+});
+
+test('v2 archive rejects unknown undo snapshot kinds', async () => {
+  const archive = await createMangaAiArchive({
+    ...payload(),
+    actionLog: [{
+      id: 'log1', timestamp: 1, actionType: 'memory_note_add',
+      summary: 'test', status: 'confirmed', undoData: { kind: 'arbitrary_command', item: {} },
+    }],
+  });
+  assert.equal(validateMangaAiArchivePayload(archive), false);
+});
+
+test('legacy v1 archive remains import-compatible without v2 checksum', async () => {
+  const archive = { format: 'manga-ai-memory', version: 1, memory: [], conversation: [] };
+  assert.equal(validateMangaAiArchivePayload(archive), true);
+  assert.equal(await verifyMangaAiArchive(archive), true);
+});
