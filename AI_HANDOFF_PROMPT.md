@@ -1,3 +1,23 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.14.0: запуск чата и автоозвучка
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`. Версия приложения `1.14.0`.
+
+Пользователь разрешил изменения кода и новую Windows-сборку после ошибки на установленной v1.13.0: `Cannot find module 'shebang-regex'` в цепочке `cross-spawn`.
+
+### Изменения
+- `package.json`: прямой runtime dependency `shebang-regex ^3.0.0`, явное включение `node_modules/cross-spawn/**/*`, `node_modules/shebang-command/**/*`, `node_modules/shebang-regex/**/*` в Electron Builder files; версия 1.13.0 → 1.14.0.
+- `src/components/MangaAIWorkspace.tsx`: локальная настройка «Автоматически озвучивать ответы ИИ», default ON и сохранение в localStorage; ответы озвучиваются существующим Silero v5 RU через `speakSingleBlockAwaitable`, `loadVoiceProfiles`, профиль neutral/рассказчик. На размонтировании останавливается активная речь через `stopAllSpeech`.
+- `.github/workflows/build.yml`: smoke-test разрешения `cross-spawn` и `shebang-regex` после установки зависимостей, затем повторная проверка из собранного `release/win-unpacked/resources/app`.
+- Обновлены `CHANGELOG.md` и `AI_PROGRESS_LOG.md`.
+
+### Границы
+- Существующие OCR, agent/tool-calling, Silero engine, профили и TTS манги не переписывались.
+- Микрофонный STT не добавлен: в исходниках не обнаружен существующий локальный STT runtime. Не добавлять облачный Web Speech fallback и не заявлять, что голосовой ввод готов.
+- Автоозвучка включена по умолчанию; пользователь может отключить её справа в «Настройки ИИ». Текстовые ответы сохраняются в истории.
+
+### Следующий обязательный шаг
+Проверить последний GitHub Actions Windows workflow для main и Release v1.14.0: type-check, все тесты, NSIS installer, проверку модулей в `win-unpacked`, ZIP и два Release assets. Не сообщать о готовом установщике, пока run не завершён успешно и assets не подтверждены. При сбое читать конкретный лог и делать минимальную правку, не затрагивая OCR/TTS логику.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — публикация установщика v1.13.0
 
 Пользователь запросил готовый Windows installer для тестирования. Обнаружено, что workflow собирал EXE, но пропускал Release/ZIP/Actions artifact на обычном push в main из-за трёх условий `if: startsWith(github.ref, 'refs/tags/v')`.
