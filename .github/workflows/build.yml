@@ -46,6 +46,9 @@ jobs:
       - name: Test OCR line wraps and selection modes
         run: npm run test:ocr
 
+      - name: Test Manga AI dataset tools
+        run: npm run test:ai-dataset
+
       - name: Build Windows NSIS installer (.exe)
         run: npm run build:desktop
 
