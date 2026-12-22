@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+const [manifestArg, rootArg="."] = process.argv.slice(2);
+if (!manifestArg) { console.error("Usage: node scripts/validate-manga-ai-dataset.mjs <manifest.jsonl> [dataset-root]"); process.exit(2); }
+const root=path.resolve(rootArg), manifest=path.resolve(manifestArg), errors=[], ids=new Set();
+const stats={samples:0,confirmed:0,review:0,predictions:0,rejected:0,speakers:new Set(),people:new Set(),kinds:{}};
+const exists=p=>{try{return fs.statSync(p).isFile()}catch{return false}};
+for (const [i,raw] of fs.readFileSync(manifest,"utf8").split(/\r?\n/).entries()) {
+ const line=i+1; if(!raw.trim()||raw.trimStart().startsWith("#")) continue;
+ let r; try{r=JSON.parse(raw)}catch(e){errors.push("L"+line+": invalid JSON: "+e.message);continue}
+ stats.samples++; const fail=m=>errors.push("L"+line+": "+m);
+ if(r.schema_version!=="1.0.0") fail("schema_version must be 1.0.0");
+ for(const k of ["sample_id","page_id","image","split_group"]) if(typeof r[k]!=="string"||!r[k].trim()) fail(k+" is required");
+ if(ids.has(r.sample_id)) fail("duplicate sample_id "+r.sample_id); ids.add(r.sample_id);
+ if(typeof r.image==="string") {
+  if(path.isAbsolute(r.image)||r.image.split(/[\\/]/).includes("..")) fail("image path must be relative and remain inside dataset root");
+  else if(!exists(path.resolve(root,r.image))) fail("image not found: "+r.image);
+ }
+ const pts=r.region?.polygon;
+ if(!Array.isArray(pts)||pts.length<3||pts.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||v<0||v>1))) fail("region.polygon needs >=3 normalized [x,y] points");
+ const kinds=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"];
+ if(!kinds.includes(r.region?.kind)) fail("invalid region.kind");
+ if(typeof r.transcript?.text!=="string") fail("transcript.text must be a string");
+ if(!["confirmed","needs_review","prediction","rejected"].includes(r.transcript?.status)) fail("invalid transcript.status");
+ if(!["user_annotation","user_correction","imported_annotation","teacher_proposal"].includes(r.source?.kind)) fail("invalid source.kind");
+ if(typeof r.source?.confirmed_by_user!=="boolean") fail("source.confirmed_by_user must be boolean");
+ if(r.transcript?.status==="confirmed"&&r.source?.confirmed_by_user&&r.transcript.text.trim()) stats.confirmed++;
+ if(r.transcript?.status==="needs_review") stats.review++;
+ if(r.transcript?.status==="prediction") stats.predictions++;
+ if(r.transcript?.status==="rejected") stats.rejected++;
+ if(r.speaker?.status==="confirmed"&&r.speaker.id) stats.speakers.add(r.speaker.id);
+ if(r.person?.status==="confirmed"&&r.person.id) stats.people.add(r.person.id);
+ const k=r.region?.kind||"invalid"; stats.kinds[k]=(stats.kinds[k]||0)+1;
+}
+console.log(JSON.stringify({schema:"1.0.0",...stats,speakers:stats.speakers.size,people:stats.people.size,trainable:stats.confirmed>0},null,2));
+if(errors.length){console.error(errors.join("\n"));process.exit(1)}
+if(!stats.confirmed){console.error("Structurally valid, but no user-confirmed transcripts: NOT TRAINING READY.");process.exitCode=3}
