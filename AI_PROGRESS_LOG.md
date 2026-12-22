@@ -666,3 +666,18 @@ C17 refinement: when editing an existing annotation, preserve its original creat
 Коммиты: validator `3fe22088b6f1b11e57fac8623529379fc919ece0`; tests `75c7fbec2705ec01514dadd6c384c445432e5024`; version bump `e8fef997808d3f989ca90c55737734ac1579da15`. Production OCR/TTS не менялись.
 
 Ограничения: четыре страницы «Некроманта» составляют одну split_group и не могут самостоятельно обеспечить train/validation/test. Ручных подтверждённых аннотаций пока нет. Ни checkpoint, ни ONNX, ни held-out метрики не созданы. Следующий этап — проверить C18 CI и добавить воспроизводимый end-to-end тест `annotation pack → human importer → dataset validator`, включая сохранение group ID и неподтверждённого статуса teacher proposals. Не создавать фиктивные annotations.
+
+
+## 2026-12-22 — Этап C19: проверка целостности и структуры .mangaai / v1.10.15
+
+Аудит `src/utils/mangaAiArchive.ts` показал, что archive validator уже проверяет manual annotations, action log, OCR undo/redo и agent settings, но отдельного регрессионного тестового файла для архива не было. Добавлен `tests/manga-ai-archive.test.ts`:
+- успешная проверка checksum v2 и отказ при изменённом payload;
+- отказ при координатах полигона вне нормализованного диапазона [0,1];
+- отказ при неизвестном типе undoData;
+- совместимость legacy v1 без v2 checksum.
+
+`package.json` version 1.10.15; `test:ai-agent` теперь включает archive tests. Commit теста `56f01dc90092fd4f56d07a3d3b5406fe012ade31`; package/version `8f9f9c5ffbe12237e21660237299308ade6af1b2`.
+
+В репозитории уже присутствует Python round-trip test `test_annotation_pack_runs_through_dataset_validator`: synthetic pack → importer → validator. Он использует три независимые тестовые группы и не добавляет фиктивные реальные annotations в пользовательский dataset.
+
+CI C18 для предыдущего HEAD был отменён новым push до завершения NSIS build; не считать его успешным. Для C19 нужно проверить свежие AI и Windows runs. Ограничения visual AI прежние: реальные страницы не размечены, checkpoint/ONNX/held-out metrics отсутствуют. Не выпускать промежуточную сборку.
