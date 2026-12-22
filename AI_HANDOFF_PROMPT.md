@@ -856,3 +856,12 @@ C18 Windows run `51113231302` отменён при NSIS build из-за пос�
 Текущая версия C20 ещё не прошла CI/Windows build на момент создания этой записи. Последний AI test run для предыдущего HEAD завершился SUCCESS; последний Windows workflow был отменён до checkout, артефактов нет.
 
 Следующий шаг: проверить свежие AI и Windows workflows для C20. Затем продолжить end-to-end audit agent tool planner, confirm/execute, conversation/memory persistence, archive restore и training/export/inference path. Не объявлять visual AI обученной: подтверждённого multi-group dataset, checkpoint/ONNX и held-out metrics нет. Не выдавать промежуточную сборку.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C21 / запрет teacher proposals в обучающем наборе
+
+Репозиторий annot90-ship-it/Manga, main, версия 1.10.17. C21 закрывает обход dataset readiness gate: validator и trainer теперь запрещают source.kind=teacher_proposal при любых флагах подтверждения. Validator выдаёт ошибку для forged confirmed/confirmed_by_user teacher rows; trainer дополнительно пропускает такие rows. Добавлен regression test.
+
+C20 conversation import fix включён в этот HEAD: archive import сохраняет message IDs/timestamps и идемпотентно объединяет историю. AI CI C20 run 51116933336 SUCCESS. Windows run 51116933379 был pending; новый push supersedes it, поэтому сборку проверять на C21.
+
+Следующий шаг: проверить AI tests и Windows NSIS build для C21. Затем продолжить audit/export/evaluation pipeline. Не запускать обучение без подтверждённых annotations минимум из трёх независимых split_group. Не считать visual AI готовой без checkpoint, held-out evaluation и ONNX inference. Не выдавать промежуточную сборку.
