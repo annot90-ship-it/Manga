@@ -19,6 +19,7 @@ export interface MangaAiAgentContext {
 }
 export type MangaAiPendingAction =
   | { type: 'save_memory_note'; text: string }
+  | { type: 'save_character'; name: string; description: string }
   | { type: 'save_text_correction'; from: string; to: string };
 
 export const MANGA_AI_TOOL_NAMES = [
@@ -28,6 +29,8 @@ export const MANGA_AI_TOOL_NAMES = [
   'search_manga_pages',
   'search_ocr_text',
   'get_user_memory',
+  'get_character_memory',
+  'propose_character',
   'propose_memory_note',
   'propose_text_correction',
 ] as const;
@@ -37,6 +40,7 @@ export function executeMangaAiAgentTool(
   args: Record<string, unknown>,
   context: MangaAiAgentContext,
   memory: string[],
+  structuredMemory?: { characters?: Array<{ id: string; name: string; aliases?: string[]; description?: string; confirmed?: boolean }>; dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }> },
 ): { result: unknown; pendingAction?: MangaAiPendingAction } {
   const series = context.series || null;
   const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
@@ -77,6 +81,21 @@ export function executeMangaAiAgentTool(
     return { result: { pageTitle: context.readerSnapshot?.pageTitle || null, query, matchCount: hits.length, hits } };
   }
   if (name === 'get_user_memory') return { result: memory.slice(-20) };
+  if (name === 'get_character_memory') {
+    return { result: {
+      characters: (structuredMemory?.characters || []).slice(-100),
+      dialogues: (structuredMemory?.dialogues || []).slice(-100),
+    } };
+  }
+  if (name === 'propose_character') {
+    const nameValue = typeof args.name === 'string' ? args.name.trim().slice(0, 160) : '';
+    const description = typeof args.description === 'string' ? args.description.trim().slice(0, 1000) : '';
+    if (!nameValue) return { result: { error: 'Для карточки персонажа требуется имя.' } };
+    return {
+      result: { requiresUserConfirmation: true, proposedAction: 'save_character', name: nameValue, description },
+      pendingAction: { type: 'save_character', name: nameValue, description },
+    };
+  }
   if (name === 'propose_memory_note') {
     const text = typeof args.text === 'string' ? args.text.trim().slice(0, 1000) : '';
     if (!text) return { result: { error: 'Текст записи памяти пуст.' } };
