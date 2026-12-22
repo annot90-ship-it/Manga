@@ -823,3 +823,16 @@ C17: BubbleTrainingWorkspace позволяет открыть сохранён�
 Следующий шаг: CI C17. Затем проверить реальные страницы «Некромант» в app viewer (не делать вывод о содержимом по названиям файлов), проверить export → importer → validator на тестовом наборе с ручной разметкой, но не создавать фиктивные annotations. Все четыре страницы должны оставаться одной split_group. Для обучения нужны минимум три независимые split_group; не начинать training на четырёх страницах одной главы. Production OCR/TTS не менять.
 
 C17 refinement committed: annotation edits preserve the original createdAt and do not duplicate confirmedExamples; only new annotations append a confirmation example. Latest code commit: 3e5a389cfbb44d98da6f3219f97b634020fa7975. Run CI for latest main before further changes.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C18 / строгая проверка готовности датасета
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.10.14`. Последние коммиты: validator `3fe22088b6f1b11e57fac8623529379fc919ece0`; tests `75c7fbec2705ec01514dadd6c384c445432e5024`; version bump `e8fef997808d3f989ca90c55737734ac1579da15`.
+
+C17 AI tests run `51113231218` SUCCESS. Windows run `51113231302` на последней проверке был в NSIS build; итоговый статус проверить отдельно.
+
+C18 устраняет ложное `trainable: true`: валидатор теперь требует минимум три независимых split_group с подтверждёнными обучающими примерами. Face-only annotations считаются визуальными samples; неподтверждённые predictions не засчитываются. Exit code 3 и `NOT TRAINING READY`, если данных/групп недостаточно. Добавлены тесты для одной группы, трёх групп, face-only и split leakage.
+
+Не считать visual model готовой: dataset отсутствует/недостаточен, checkpoint/ONNX/held-out evaluation отсутствуют. Четыре страницы «Некроманта» — одна split_group. Production OCR/TTS не менялись.
+
+Следующий шаг: дождаться CI C18; затем реализовать end-to-end тест synthetic annotation pack → `training/import_human_annotations.py` → `scripts/validate-manga-ai-dataset.mjs`, проверив сохранение split_group и то, что teacher proposals остаются `prediction`. Тестовые fixture допустимы, но не записывать их как реальные обучающие данные. После этого аудитировать экспорт/импорт `.mangaai` на структурированную память и безопасное восстановление. Не выпускать промежуточную сборку пользователю.
