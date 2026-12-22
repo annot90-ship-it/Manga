@@ -954,3 +954,10 @@ Repo `annot90-ship-it/Manga`, main, version `1.10.28`. AI Tests run 184 on v1.10
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C32 / ONNX checkpoint metadata validation
 
 Repo `annot90-ship-it/Manga`, main, version `1.10.29`. C31 fixed Python metric test string syntax; latest AI/Windows CI runs still cancelled due successive pushes, so no fresh green CI/build. C32 audited trainer checkpoint ↔ ONNX exporter contract: exporter now validates required metadata, exact KINDS ordering, CHARS alphabet, architecture `MangaNet-shared-v1`, image_size divisible by 16 and strict state_dict load. Added unit tests for metadata and head output dimensions; CHANGELOG/progress updated. Production OCR/TTS unchanged. Next: verify CI on latest HEAD; inspect actual run result, fix only grounded failures. Actual ONNX parity requires approved trained checkpoint; no human-confirmed 3+ independent split_group annotations yet. No interim installer.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C33 / Python ML test dependencies in CI
+
+Repo `annot90-ship-it/Manga`, main, version `1.10.30`. Latest C32 AI Tests run 195 (run 51122634170, job 157872020982) failed at Python unittest import: `training.train_shared_model` imports numpy, and ONNX exporter test imports numpy/torch/onnx/onnxruntime; CI had no ML test dependencies. Earlier app typecheck, OCR, dataset and agent test suites passed. C33 adds pip install `numpy pillow torch onnx onnxruntime` before Python tests in `.github/workflows/ai-tests.yml`; package version bumped, changelog/progress updated. Model/trainer logic and production OCR/TTS unchanged.
+
+Check fresh AI run and Windows installer workflow for v1.10.30. Do not claim pass until completed. Then continue trainer/report schema, CTC decoder and ONNX contract audit. Confirmed human annotations across 3+ independent split_group and trained visual checkpoint still absent; no fabricated labels, no production visual integration, no intermediate installer. Final Windows build only after all requirements and checks are satisfied.
