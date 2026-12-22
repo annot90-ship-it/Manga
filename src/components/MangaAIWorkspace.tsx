@@ -5,6 +5,7 @@ import { renderPageToTiles } from '../utils/canvasCompositor';
 import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
+import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus } from '../utils/mangaAiActionLog';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
@@ -92,8 +93,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [statusText, setStatusText] = useState('');
   const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
   const [agentOcrRunning, setAgentOcrRunning] = useState(false);
-  const [ocrUndoHistory, setOcrUndoHistory] = useState<OcrBubbleSnapshot[]>([]);
-  const [ocrRedoHistory, setOcrRedoHistory] = useState<OcrBubbleSnapshot[]>([]);
+  const [ocrUndoHistory, setOcrUndoHistory] = useState<OcrBubbleSnapshot[]>(() => readList<OcrBubbleSnapshot>('manga-ai-ocr-undo-v1'));
+  const [ocrRedoHistory, setOcrRedoHistory] = useState<OcrBubbleSnapshot[]>(() => readList<OcrBubbleSnapshot>('manga-ai-ocr-redo-v1'));
+  const [actionLog, setActionLog] = useState<MangaAiActionLogEntry[]>(loadMangaAiActionLog);
+  const [showActionLog, setShowActionLog] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiSettings, setAiSettings] = useState<MangaAiAgentSettings>(readAgentSettings);
@@ -153,6 +156,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   useEffect(() => {
     saveMangaAiMemory(structuredMemory);
   }, [structuredMemory]);
+  useEffect(() => { saveMangaAiActionLog(actionLog); }, [actionLog]);
+  useEffect(() => { localStorage.setItem('manga-ai-ocr-undo-v1', JSON.stringify(ocrUndoHistory.slice(-10))); }, [ocrUndoHistory]);
+  useEffect(() => { localStorage.setItem('manga-ai-ocr-redo-v1', JSON.stringify(ocrRedoHistory.slice(-10))); }, [ocrRedoHistory]);
   useEffect(() => {
     localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
   }, [aiSettings]);
@@ -246,6 +252,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     }
   };
 
+  const recordAgentAction = (actionType: string, status: MangaAiActionStatus, summary: string, seriesId?: string, pageId?: string) => {
+    setActionLog((current) => appendMangaAiActionLog(current, {
+      id: crypto.randomUUID(), timestamp: Date.now(), actionType, status, summary, seriesId, pageId,
+    }));
+  };
+
   const saveMemory = (text: string) => {
     const value = text.trim();
     if (!value || memory.some((item) => item.text.toLowerCase() === value.toLowerCase())) return;
@@ -310,6 +322,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           bbox: block.bbox, confidence: block.confidence,
         })),
       });
+      recordAgentAction('run_ocr_page', 'confirmed', 'OCR: сохранено блоков — ' + bubbles.length, activeSeries.id, activePage.id);
       setStatusText('OCR завершён: ' + bubbles.length + ' блоков сохранено на странице. ' + result.warnings.length + ' предупреждений.');
     } catch (error) {
       setStatusText(error instanceof Error ? 'Ошибка OCR: ' + error.message : 'Не удалось выполнить OCR.');
@@ -326,6 +339,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     setOcrRedoHistory((current) => [...current, { ...previous, bubbles: currentPage?.bubbles || [] }].slice(-10));
     onUpdatePageBubbles(previous.seriesId, previous.pageId, previous.bubbles);
     setOcrUndoHistory((current) => current.slice(0, -1));
+    recordAgentAction('run_ocr_page', 'undone', 'Отменена последняя замена OCR', previous.seriesId, previous.pageId);
     setStatusText('Последняя замена OCR отменена.');
   };
 
@@ -337,6 +351,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     setOcrUndoHistory((current) => [...current, { ...next, bubbles: currentPage?.bubbles || [] }].slice(-10));
     onUpdatePageBubbles(next.seriesId, next.pageId, next.bubbles);
     setOcrRedoHistory((current) => current.slice(0, -1));
+    recordAgentAction('run_ocr_page', 'redone', 'Повторена отменённая замена OCR', next.seriesId, next.pageId);
     setStatusText('Последняя отменённая замена OCR восстановлена.');
   };
 
@@ -386,6 +401,18 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       recordMissedBubble({ text: pendingAction.text, gender: pendingAction.gender, pageKey: pendingAction.pageKey, pageTitle: pendingAction.pageTitle });
       setStatusText('Пропущенная реплика сохранена в OCR-память для последующего анализа. Веса модели не изменялись.');
     }
+    const confirmedAction = pendingAction;
+    const actionSummary = confirmedAction.type === 'save_memory_note' ? 'Сохранена заметка памяти'
+      : confirmedAction.type === 'save_text_correction' ? 'Добавлено правило OCR'
+      : confirmedAction.type === 'save_character' ? 'Создана карточка персонажа: ' + confirmedAction.name
+      : confirmedAction.type === 'save_dialogue' ? 'Сохранена реплика: ' + confirmedAction.text.slice(0, 100)
+      : confirmedAction.type === 'save_missed_bubble' ? 'Сохранена пропущенная реплика: ' + confirmedAction.text.slice(0, 100)
+      : confirmedAction.type === 'update_agent_settings' ? 'Изменены настройки агента'
+      : confirmedAction.type === 'navigate_to_page' ? 'Переход на страницу: ' + confirmedAction.pageTitle
+      : 'Запущен OCR';
+    recordAgentAction(confirmedAction.type, 'confirmed', actionSummary,
+      'seriesId' in confirmedAction ? confirmedAction.seriesId : undefined,
+      'pageId' in confirmedAction ? confirmedAction.pageId : undefined);
     setPendingAction(null);
   };
 
@@ -418,6 +445,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         ocrCorrections: loadCorrectionsDb(),
         manualAnnotations: readList<Record<string, unknown>>('manga-ai-manual-annotations-v1'),
         agentSettings: aiSettings,
+        actionLog,
+        ocrUndoHistory,
+        ocrRedoHistory,
       };
       const backup = await createMangaAiArchive(payload);
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -440,6 +470,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const data = JSON.parse(await file.text()) as {
         format?: string; version?: number; memory?: MemoryItem[]; conversation?: ChatMessage[];
         structuredMemory?: Partial<MangaAiMemoryDatabase>; ocrCorrections?: unknown; manualAnnotations?: Array<Record<string, unknown>>; agentSettings?: Partial<MangaAiAgentSettings>;
+        actionLog?: MangaAiActionLogEntry[]; ocrUndoHistory?: OcrBubbleSnapshot[]; ocrRedoHistory?: OcrBubbleSnapshot[];
         integrity?: { algorithm?: string; checksum?: string };
       };
       if (!validateMangaAiArchivePayload(data)) throw new Error('Структура архива повреждена или не поддерживается. Импорт отменён.');
@@ -479,6 +510,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (data.version === 2 && data.structuredMemory) {
         setStructuredMemory((current) => mergeMangaAiMemory(current, data.structuredMemory!));
       }
+      if (data.version === 2 && Array.isArray(data.actionLog)) setActionLog((current) => mergeMangaAiActionLog(current, data.actionLog));
+      if (data.version === 2 && Array.isArray(data.ocrUndoHistory)) setOcrUndoHistory((current) => [...current, ...data.ocrUndoHistory!].slice(-10));
+      if (data.version === 2 && Array.isArray(data.ocrRedoHistory)) setOcrRedoHistory((current) => [...current, ...data.ocrRedoHistory!].slice(-10));
       if (data.version === 2 && data.agentSettings) {
         setAiSettings({
           temperature: typeof data.agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, data.agentSettings.temperature)) : DEFAULT_AI_SETTINGS.temperature,
@@ -490,7 +524,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       setMessages((current) => [...current, ...importedChat.map((item) => ({
         id: crypto.randomUUID(), role: item.role, text: item.text.slice(0, 12000), createdAt: Date.now(),
       }))].slice(-80));
-      setStatusText(data.version === 2 ? 'Архив .mangaai проверен и объединён: заметки, история, персонажи, реплики, ручные полигоны, OCR-правила и настройки агента импортированы.' : 'Архив v1 импортирован. Для полной резервной копии используйте новый формат v2.');
+      setStatusText(data.version === 2 ? 'Архив .mangaai проверен и объединён: память, история, персонажи, реплики, ручные полигоны, OCR-правила, журнал действий, история отмены OCR и настройки агента импортированы.' : 'Архив v1 импортирован. Для полной резервной копии используйте новый формат v2.');
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось импортировать память.');
     } finally {
@@ -523,6 +557,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           </button>
           <button type="button" onClick={() => setShowMemory((value) => !value)} className="flex items-center gap-1.5 rounded-lg border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]">
             <Archive className="h-3.5 w-3.5" /> Память ({memory.length})
+          </button>
+          <button type="button" onClick={() => setShowActionLog((value) => !value)} className="flex items-center gap-1.5 rounded-lg border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]">
+            <Archive className="h-3.5 w-3.5" /> Журнал ({actionLog.length})
           </button>
         </div>
       </div>
@@ -577,7 +614,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
               </p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : pendingAction.type === 'update_agent_settings' ? 'Применить настройки' : pendingAction.type === 'navigate_to_page' ? 'Перейти на страницу' : 'Подтвердить и сохранить'}</button>
-                <button type="button" onClick={() => setPendingAction(null)} className="rounded-md border border-[#475569] px-3 py-1.5 text-[10px] text-[#CBD5E1]">Отклонить</button>
+                <button type="button" onClick={() => { recordAgentAction(pendingAction.type, 'rejected', 'Отклонено предложение: ' + pendingAction.type, 'seriesId' in pendingAction ? pendingAction.seriesId : undefined, 'pageId' in pendingAction ? pendingAction.pageId : undefined); setPendingAction(null); }} className="rounded-md border border-[#475569] px-3 py-1.5 text-[10px] text-[#CBD5E1]">Отклонить</button>
               </div>
             </div>
           )}
@@ -597,6 +634,27 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         </section>
 
         <aside className="min-h-0 space-y-3 overflow-y-auto">
+          {showActionLog && (
+            <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-white">Журнал Manga AI</div>
+                <span className="text-[9px] text-[#64748B]">последние {Math.min(50, actionLog.length)} из {actionLog.length}</span>
+              </div>
+              <p className="mt-1 text-[9px] text-[#94A3B8]">Подтверждения, отклонения, выполнение OCR, отмена и повтор. Журнал хранится локально и включается в .mangaai.</p>
+              <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+                {actionLog.slice(-50).reverse().map((entry) => (
+                  <div key={entry.id} className="rounded-md bg-[#080C12] px-2 py-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9px] font-medium text-[#E2E8F0]">{entry.summary}</span>
+                      <span className={'shrink-0 text-[8px] ' + (entry.status === 'confirmed' || entry.status === 'redone' ? 'text-emerald-300' : entry.status === 'rejected' ? 'text-amber-300' : 'text-sky-300')}>{entry.status === 'confirmed' ? 'выполнено' : entry.status === 'rejected' ? 'отклонено' : entry.status === 'undone' ? 'отменено' : 'повторено'}</span>
+                    </div>
+                    <div className="mt-0.5 text-[8px] text-[#64748B]">{new Date(entry.timestamp).toLocaleString()} · {entry.actionType}{entry.pageId ? ' · ' + entry.pageId : ''}</div>
+                  </div>
+                ))}
+                {actionLog.length === 0 && <p className="text-[10px] text-[#64748B]">Пока действий нет.</p>}
+              </div>
+            </section>
+          )}
           {showAiSettings && (
             <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
               <div className="text-xs font-semibold text-white">Настройки Manga AI</div>
