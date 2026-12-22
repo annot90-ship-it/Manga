@@ -387,7 +387,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     }));
     setStatusText('Последнее отменённое действие памяти повторено.');
   };
-\n  const confirmAgentAction = () => {
+
+  const confirmAgentAction = () => {
     if (!pendingAction || agentOcrRunning) return;
     let undoData: MangaAiUndoData | undefined;
     if (pendingAction.type === 'run_ocr_page') {
