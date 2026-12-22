@@ -101,8 +101,8 @@ async function getMangaAiModel(): Promise<any> {
   if (mangaAiModel) return mangaAiModel;
   if (!mangaAiModelLoad) {
     mangaAiModelLoad = (async () => {
-      const { getLlama } = await import('node-llama-cpp');
-      mangaAiRuntime = await getLlama({ gpu: false, maxThreads: 2, skipDownload: true, logLevel: 'error' });
+      const { getLlama, LlamaLogLevel } = await import('node-llama-cpp');
+      mangaAiRuntime = await getLlama({ gpu: false, maxThreads: 2, skipDownload: true, logLevel: LlamaLogLevel.error });
       mangaAiModel = await mangaAiRuntime.loadModel({ modelPath: MANGA_AI_MODEL_PATH });
       return mangaAiModel;
     })().finally(() => { mangaAiModelLoad = null; });
