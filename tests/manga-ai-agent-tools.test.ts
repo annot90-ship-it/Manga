@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { executeMangaAiAgentTool, MANGA_AI_TOOL_NAMES } from '../src/utils/mangaAiAgentTools';
+
+const context = {
+  series: {
+    id: 'series-1',
+    title: 'Путь некроманта',
+    direction: 'vertical',
+    pageCount: 2,
+    pages: [
+      { id: 'p1', index: 0, title: 'Начало', caption: 'Первая встреча', bubbles: [{ speaker: 'Артём', text: 'Я вернулся домой' }] },
+      { id: 'p2', index: 1, title: 'Сражение', caption: 'Лесная поляна', bubbles: [{ speaker: 'Система', text: 'Уровень повышен' }] },
+    ],
+  },
+  currentPage: { id: 'p1', index: 0, title: 'Начало', caption: 'Первая встреча', bubbles: [] },
+  readerSnapshot: {
+    pageTitle: 'Начало',
+    blocks: [{ id: 4, text: 'Я вернулся домой', frameKind: 'speech', confidence: 91, bbox: { x0: 1, y0: 2, x1: 3, y1: 4 } }],
+  },
+  settings: { ocrSelectionMode: 'combined' },
+};
+
+test('tool registry is explicit and includes only declared tools', () => {
+  assert.ok(MANGA_AI_TOOL_NAMES.includes('search_ocr_text'));
+  assert.equal(MANGA_AI_TOOL_NAMES.includes('delete_all_data' as never), false);
+});
+
+test('current page tool returns the actual supplied page', () => {
+  const result = executeMangaAiAgentTool('get_current_page_context', {}, context, []);
+  assert.deepEqual(result.result, context.currentPage);
+});
+
+test('page search returns grounded matching page and no unrelated page', () => {
+  const result = executeMangaAiAgentTool('search_manga_pages', { query: 'уровень повышен' }, context, []);
+  assert.equal((result.result as { matchCount: number }).matchCount, 1);
+  assert.equal((result.result as { hits: Array<{ id: string }> }).hits[0].id, 'p2');
+});
+
+test('OCR search returns the real OCR block and its geometry', () => {
+  const result = executeMangaAiAgentTool('search_ocr_text', { query: 'вернулся' }, context, []);
+  const hit = (result.result as { hits: Array<{ id: number; confidence: number }> }).hits[0];
+  assert.equal(hit.id, 4);
+  assert.equal(hit.confidence, 91);
+});
+
+test('memory and correction writes are proposals, never silently executed', () => {
+  const memory = executeMangaAiAgentTool('propose_memory_note', { text: 'Артём — главный герой' }, context, []);
+  assert.equal(memory.pendingAction?.type, 'save_memory_note');
+  const correction = executeMangaAiAgentTool('propose_text_correction', { from: 'уровен', to: 'уровень' }, context, []);
+  assert.equal(correction.pendingAction?.type, 'save_text_correction');
+});
+
+test('unknown tool is rejected', () => {
+  const result = executeMangaAiAgentTool('delete_all_data', {}, context, []);
+  assert.deepEqual(result.result, { error: 'Инструмент не разрешён.' });
+});
