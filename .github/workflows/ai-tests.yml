@@ -1,0 +1,49 @@
+name: Manga AI Tests
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: manga-ai-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Type-check application
+        run: npm run lint
+
+      - name: Test OCR line wraps and selection modes
+        run: npm run test:ocr
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Test Manga AI dataset and agent tools
+        run: |
+          npm run test:ai-dataset
+          npm run test:ai-agent
+          python -m py_compile training/import_human_annotations.py training/train_shared_model.py
+          python -m unittest discover -s tests -p "test_manga_ai_importer.py"
