@@ -694,3 +694,16 @@ CI C18 для предыдущего HEAD был отменён новым push 
 - Версия приложения повышена 1.10.15 → 1.10.16.
 
 Изменения не затрагивают OCR, TTS, обучение, Qwen runtime или production visual inference. Реальная visual AI по-прежнему не обучена; checkpoint/ONNX и held-out evaluation отсутствуют. Windows installer не подтверждён.
+
+
+## 2026-12-22 — Этап C21: запрет teacher proposals как ground truth / v1.10.17
+
+Повторный аудит обучения выявил обход C18 gate: validator и trainer доверяли паре transcript.status=confirmed + source.confirmed_by_user=true, но отдельно не запрещали source.kind=teacher_proposal. Импортёр штатно сбрасывает такое подтверждение, однако вручную изменённый/поступивший извне manifest мог ошибочно превратить teacher prediction в обучающую метку.
+
+Исправление:
+- Dataset validator теперь отклоняет teacher_proposal, если он помечен как confirmed или confirmed_by_user=true, и никогда не засчитывает его в trainable samples.
+- Trainer дополнительно исключает teacher_proposal из supervised rows даже при forged confirmation flags.
+- Добавлен regression test для поддельного подтверждения teacher proposal.
+- Версия приложения повышена 1.10.16 → 1.10.17.
+
+Это защита качества данных, не обучение модели. Четыре страницы «Некромант» остаются одной неразмеченной split_group; подтверждённых multi-group annotations, checkpoint/ONNX и held-out evaluation нет. Production OCR/TTS не менялись.
