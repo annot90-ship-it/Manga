@@ -319,3 +319,40 @@
 5. Реализовать persistent character appearance memory/face embeddings и визуальную модель/инференс; до этого нельзя утверждать, что агент распознаёт лица или видит страницу.
 6. Запустить настоящее обучение на размеченном датасете, held-out test, ONNX export и inference benchmarks на слабом CPU.
 7. Только после полного выполнения MASTER PROMPT создавать version tag и итоговый installer.
+
+
+## 2026-12-22 — Этап C5: доверие к памяти, настройкам backup и стабилизация agent loop
+
+- Агент получает только подтверждённые карточки персонажей и реплики как доверенные факты; непроверенные записи не попадают в ответы get_character_memory/search_character_dialogues. Для них возвращается только счётчик needsReview.
+- ID говорящего при сохранении реплики должен существовать среди подтверждённых карточек персонажей.
+- Настройки агента включены в .mangaai v2 и восстанавливаются при импорте: temperature, maxTokens, maxToolCalls, memoryItems.
+- Ограничены payload/контекст для CPU-модели: до 200 страниц в поисковом контексте, по 3 коротких пузыря на страницу, до 15 пузырей текущей страницы; память в запросе ограничена 20 записями, settings UI отражает предел.
+- Agent loop использует настройки maxTokens/temperature на каждом шаге, лимит tool calls настраиваемый; при достижении лимита агенту задаётся отдельный запрос на итог. За один ответ разрешено не более одного pending write proposal.
+- package.json version повышена до 1.9.4 (внутренняя dev-версия).
+
+Коммиты C5:
+- подтверждённая память only: 12a5efcf49088869df4eaec9ed1cd7e24261904b
+- confirmed character IDs in annotation editor: 32a5dd89b26d5ec16fe0f61ba5452804add36ae4
+- settings in .mangaai v2: 8dbd3b6259cbf2ad0ad0bba14b3afae8c1a384d8
+- memory trust test: 9724f8c50315465d98240a619d560701e2e72619
+- bounded page context: 90183b44ad726dcefa7ad463f2723d7d2dcf246c
+- bounded server memory: 312dc0604e9f540b1bc4fe000acb526f672475d9
+- server typed context/settings fix: de3ef6e35cada3bfec202c5ec09d2e2a761d1a63
+- server prompt behavior fix: 9bfbffcba5014edcd02632bc12632fc51c508b18
+- tool-limit completion fix: 921167e8af93ec5622e337a8d52506ad88c18fdb
+- package v1.9.4: b15eda7f06f91113caaa90d3ee1f94f477322ee7
+
+Проверки:
+- Для HEAD b15eda7f06f91113caaa90d3ee1f94f477322ee7 GitHub workflow run не возвращён. Последний доступный run 51059049001 завершился failure без steps/logs; rerun также завершился failure без steps/logs. Причина неизвестна. Никакие новые TypeScript, test, Python, Windows installer checks не объявлять успешными.
+- Более ранний C0.2 run 51055976650 завершился success и опубликовал старый v1.8.3. Он не содержит C1-C5 и не является итоговым AI.
+- Нет проверенного реального Qwen tool-call на Windows; нет visual checkpoint/ONNX, реального обучения и face embeddings.
+- Пользовательская сборка не выдавалась. Release gate: явный version tag; concurrency cancel-in-progress для новых workflow runs.
+
+Следующий этап C6:
+1. Получить рабочий запуск CI на актуальном HEAD; если workflow не стартует — проверить GitHub Actions permissions/runner quota вручную через UI, так как доступные connector logs не возвращают steps.
+2. Выполнить tsc и все node/python tests; исправить compile/runtime ошибки.
+3. Создать archive utility с отдельными тестами checksum/tamper/merge/v1 compatibility/size limits, обеспечить атомарное применение импорта.
+4. Подключить annotation pack к dataset manifest/validator end-to-end, добавить геометрические тесты и несколько split_group.
+5. Добавить агента к реальному чтению/адресным действиям OCR blocks, frame templates и confirmed training samples; все writes подтверждать.
+6. Создать/обучить visual model только на подтверждённых annotations; held-out metrics, checkpoint, ONNX export, production inference and CPU benchmark.
+7. Не выпускать пользователю до выполнения всего MASTER PROMPT.
