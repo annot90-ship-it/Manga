@@ -833,3 +833,9 @@
 - `binary_mask_iou` now converts tensor, NumPy and nested-list inputs to arrays before thresholding.
 - Corrected the CER test expectation: punctuation is retained by normalization and contributes to character error rate.
 - Corrected the whitespace fixture to contain a real newline rather than a literal backslash-n sequence. No production OCR/TTS behavior changed.
+
+
+## v1.10.33 — Strict CTC decoder class contract
+
+- Greedy CTC decoding now raises on class indices outside blank-plus-alphabet range instead of silently dropping them. This exposes alphabet/output-head mismatches during evaluation.
+- Added a regression test for an out-of-range decoder class. Normal blank removal and repeated-label collapse remain unchanged.
