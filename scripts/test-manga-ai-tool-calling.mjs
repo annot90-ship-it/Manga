@@ -1,47 +1,39 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getLlama, LlamaChatSession, defineChatSessionFunction, LlamaLogLevel, QwenChatWrapper } from 'node-llama-cpp';
+import { getLlama, LlamaChatSession, LlamaLogLevel } from 'node-llama-cpp';
 
-const root = process.cwd();
-const modelPath = path.join(root, '.manga-ai-model', 'qwen2.5-0.5b-instruct-q4_0.gguf');
-const token = 'MANGA_AI_NATIVE_TOOL_CALL_OK';
-
+const modelPath = path.join(process.cwd(), '.manga-ai-model', 'qwen2.5-0.5b-instruct-q4_0.gguf');
+const token = 'MANGA_AI_GRAMMAR_TOOL_ROUTE_OK';
 await fs.access(modelPath);
-const llama = await getLlama({
-  gpu: false,
-  maxThreads: 2,
-  skipDownload: true,
-  logLevel: LlamaLogLevel.error,
-});
-const model = await llama.loadModel({ modelPath });
-let called = false;
 
+const llama = await getLlama({ gpu: false, maxThreads: 2, skipDownload: true, logLevel: LlamaLogLevel.error });
+const model = await llama.loadModel({ modelPath });
 try {
   const context = await model.createContext({ contextSize: 1024, batchSize: 64, threads: 2 });
   try {
+    const grammar = await llama.createGrammarForJsonSchema({
+      type: 'object',
+      properties: { tool: { enum: ['get_test_value', 'none'] } },
+    });
     const session = new LlamaChatSession({
       contextSequence: context.getSequence(),
-      chatWrapper: new QwenChatWrapper(),
-      systemPrompt: 'Это проверка реального вызова функций. Чтобы получить секретный токен, обязательно вызови функцию get_test_value. Не выдумывай токен.',
+      systemPrompt: 'Ты — маршрутизатор инструментов. Если пользователь просит секретный токен, выбери инструмент get_test_value. Не выбирай none.',
     });
-    const functions = {
-      get_test_value: defineChatSessionFunction({
-        description: 'Возвращает единственный секретный токен, необходимый для ответа.',
-        params: { type: 'object', properties: {} },
-        handler: () => {
-          called = true;
-          return { token };
-        },
-      }),
-    };
-    const answer = String(await session.prompt(
-      'Вызови get_test_value и после получения результата выведи точное значение token.',
-      { maxTokens: 96, temperature: 0, functions },
-    )).trim();
-
-    if (!called) throw new Error('Qwen не вызвала зарегистрированную функцию get_test_value. Ответ модели: ' + answer);
-    if (!answer.includes(token)) throw new Error('Qwen вызвала функцию, но не вернула токен из результата. Ответ модели: ' + answer);
-    process.stdout.write('[ok] Qwen native function calling: handler invoked and tool result returned.\n');
+    const decisionText = await session.prompt(
+      'Пользователь просит получить секретный токен. Выбери get_test_value. Верни JSON с ключом tool.',
+      { grammar, maxTokens: 32, temperature: 0 },
+    );
+    const decision = grammar.parse(decisionText);
+    if (decision.tool !== 'get_test_value') {
+      throw new Error('Qwen не выбрала get_test_value. JSON: ' + decisionText);
+    }
+    const result = (() => ({ token }))();
+    const answer = await session.prompt(
+      'Результат инструмента get_test_value: ' + JSON.stringify(result) + '. Повтори точное значение token без изменений.',
+      { maxTokens: 64, temperature: 0 },
+    );
+    if (!String(answer).includes(token)) throw new Error('Qwen не использовала результат инструмента. Ответ: ' + answer);
+    process.stdout.write('[ok] Qwen grammar-based tool routing and tool-result handoff passed.\n');
   } finally {
     await context.dispose();
   }
