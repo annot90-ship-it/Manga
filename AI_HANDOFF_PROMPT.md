@@ -801,3 +801,14 @@ C15 / v1.10.11: добавлен `src/utils/mangaAiActionLog.ts`, журнал �
 
 
 C15 CI update: Ubuntu run 51109410824 на HEAD c3b39b1 SUCCESS (TypeScript, OCR, dataset, agent/memory/archive/action-log tests). Windows run 51109410849 пока in_progress на шаге Install Electron & Electron Builder; дождаться итогового Windows результата. Не публиковать v1.10.11 как пользовательский релиз.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C16 / безопасная отмена действий памяти
+
+Репозиторий: annot90-ship-it/Manga, ветка main. Предыдущий HEAD C15: c415cd7a058c261e4c61e685bcea55435de7fade, version 1.10.11. C15 Windows run 51109905482 SUCCESS; installer собран, release пропущен (push не по тегу).
+
+C16 — v1.10.12: добавлены allowlisted undoData для добавления memory note, character, dialogue и изменения agent settings; UI undo/redo применяет обратные операции по стабильным ID, redo не создаёт дубликаты. Журнал action log и .mangaai v2 сохраняют снимки. Добавлены unit tests и archive validation.
+
+Ограничения: undo удаления записей, OCR corrections, missed bubbles, импорта и изменения страницы не реализован. OCR undo остаётся отдельно. Production OCR/TTS не менялись. Не выдавать промежуточную сборку.
+
+Следующий шаг: проверить CI C16. При ошибках исправлять только по логам. После CI провести аудит archive round-trip с undoData и затем перейти к ручной разметке четырёх страниц «Некромант» и overlap tile viewer; не объявлять visual model обученной без подтверждённого датасета, training run, held-out metrics и ONNX inference.
