@@ -582,7 +582,9 @@ export function App() {
                 ? 'Браузер'
                 : activeTab === 'saved'
                   ? 'Архив'
-                  : 'Настройки'}
+                  : activeTab === 'ai'
+                    ? 'Manga AI'
+                    : 'Настройки'}
         </button>
         {showRightSidebar && (
           <button
