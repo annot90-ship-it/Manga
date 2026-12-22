@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.10.11",
+  "version": "1.10.12",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -100,4 +100,4 @@
   "allowScripts": {
     "node-llama-cpp": true
   }
-}
+}\n
