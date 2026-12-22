@@ -94,3 +94,15 @@ test('character dialogue search filters by confirmed speaker ID', () => {
   assert.equal((result.result as { matchCount: number }).matchCount, 1);
   assert.equal((result.result as { dialogues: Array<{ id: string }> }).dialogues[0].id, 'd1');
 });
+
+
+test('unconfirmed character and dialogue data are not returned as trusted facts', () => {
+  const structured = {
+    characters: [{ id: 'c2', name: 'Не проверен', confirmed: false }],
+    dialogues: [{ id: 'd2', text: 'Предположение', pageTitle: 'Черновик', speakerId: 'c2', confirmed: false }],
+  };
+  const read = executeMangaAiAgentTool('get_character_memory', {}, context, [], structured);
+  assert.equal((read.result as { characters: unknown[] }).characters.length, 0);
+  const search = executeMangaAiAgentTool('search_character_dialogues', { query: 'предположение' }, context, [], structured);
+  assert.equal((search.result as { matchCount: number }).matchCount, 0);
+});
