@@ -798,3 +798,6 @@ C14d: native function calling у Qwen2.5-0.5B runtime smoke test не прошё
 C15 / v1.10.11: добавлен `src/utils/mangaAiActionLog.ts`, журнал до 500 событий с append/dedupe/merge; MangaAIWorkspace записывает подтверждения/отклонения и OCR/undo/redo, показывает последние 50; OCR undo/redo сохраняются в localStorage; .mangaai v2 включает actionLog и оба стека snapshots, import merge/restore; archive validator проверяет структуру/лимиты; добавлены unit tests.
 
 Проверить CI v1.10.11. Ограничение C15: undo реально работает только для OCR; для других подтверждённых записей есть журнал без обратного действия. Следующий этап: безопасные точечные обратные действия для заметок, персонажей, реплик и OCR rules; tests на rollback и archive round-trip. Затем расширить сквозные tool scenarios. Визуальный checkpoint/ONNX и production visual inference отсутствуют; четыре страницы «Некроманта» ещё без ручной разметки. Не выпускать промежуточные сборки.
+
+
+C15 CI update: Ubuntu run 51109410824 на HEAD c3b39b1 SUCCESS (TypeScript, OCR, dataset, agent/memory/archive/action-log tests). Windows run 51109410849 пока in_progress на шаге Install Electron & Electron Builder; дождаться итогового Windows результата. Не публиковать v1.10.11 как пользовательский релиз.

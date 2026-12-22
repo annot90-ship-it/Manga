@@ -460,7 +460,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       link.download = 'Manga-AI-memory-' + new Date().toISOString().slice(0, 10) + '.mangaai';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-      setStatusText('Архив .mangaai v2 создан: память, персонажи, реплики, ручные полигоны, OCR-правила и история диалога включены. Исходные изображения и веса моделей не включены.');
+      setStatusText('Архив .mangaai v2 создан: память, персонажи, реплики, ручные полигоны, OCR-правила, журнал действий, история отмены OCR и диалог включены. Исходные изображения и веса моделей не включены.');
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось создать архив .mangaai.');
     }
