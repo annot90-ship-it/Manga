@@ -36,6 +36,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'propose_character',
   'propose_dialogue',
   'propose_missed_bubble',
+  'propose_run_ocr',
   'propose_memory_note',
   'propose_text_correction',
 ] as const;
@@ -113,6 +114,16 @@ export function executeMangaAiAgentTool(
       dialogues: (structuredMemory?.dialogues || []).filter((item) => item.confirmed === true).slice(-100),
       needsReviewCount: (structuredMemory?.characters || []).filter((item) => item.confirmed !== true).length + (structuredMemory?.dialogues || []).filter((item) => item.confirmed !== true).length,
     } };
+  }
+  if (name === 'propose_run_ocr') {
+    const pageId = context.currentPage?.id || context.readerSnapshot?.pageId || '';
+    const seriesId = context.series?.id || '';
+    if (!pageId || !seriesId) return { result: { error: 'Не выбрана текущая страница манги.' } };
+    const action: MangaAiPendingAction = {
+      type: 'run_ocr_page', seriesId, pageId,
+      pageTitle: context.currentPage?.title || context.readerSnapshot?.pageTitle || '',
+    };
+    return { result: { requiresUserConfirmation: true, proposedAction: 'run_ocr_page', pageTitle: action.pageTitle, warning: 'Текущие OCR-блоки страницы будут заменены результатом нового сканирования.' }, pendingAction: action };
   }
   if (name === 'propose_missed_bubble') {
     const text = typeof args.text === 'string' ? args.text.trim().slice(0, 1000) : '';
