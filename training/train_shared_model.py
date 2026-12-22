@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Shared-encoder multi-task baseline. Requires torch, numpy and Pillow."""
+import argparse,json,random
+from pathlib import Path
+import numpy as np
+from PIL import Image,ImageDraw
+import torch
+from torch import nn
+from torch.utils.data import Dataset,DataLoader
+
+KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
+CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
+CHAR={c:i+1 for i,c in enumerate(CHARS)}
+def load_rows(manifest,root):
+ rows=[]
+ for line in Path(manifest).read_text(encoding="utf-8").splitlines():
+  if not line.strip() or line.lstrip().startswith("#"): continue
+  r=json.loads(line)
+  if r.get("transcript",{}).get("status")!="confirmed" or not r.get("source",{}).get("confirmed_by_user"): continue
+  if r.get("transcript",{}).get("text","").strip():
+   r["_path"]=(Path(root)/r["image"]).resolve()
+   if not r["_path"].is_file(): raise FileNotFoundError(r["_path"])
+   rows.append(r)
+ return rows
+def split(rows,seed):
+ groups=sorted({r["split_group"] for r in rows})
+ if len(groups)<3: raise ValueError("Need at least 3 independent split_group values to prevent chapter/page leakage.")
+ random.Random(seed).shuffle(groups); n=len(groups); a=max(1,int(n*.8)); b=max(1,int(n*.1))
+ if a+b>=n: a=n-2;b=1
+ labels={g:("train" if i<a else "validation" if i<a+b else "test") for i,g in enumerate(groups)}
+ return {s:[r for r in rows if labels[r["split_group"]]==s] for s in ("train","validation","test")}
+class Samples(Dataset):
+ def __init__(self,rows,size,sp,pe): self.rows=rows;self.size=size;self.sp=sp;self.pe=pe
+ def __len__(self): return len(self.rows)
+ def __getitem__(self,i):
+  r=self.rows[i]; im=Image.open(r["_path"]).convert("RGB"); w,h=im.size; pts=r["region"]["polygon"]
+  xs=[p[0]*w for p in pts];ys=[p[1]*h for p in pts];x0=max(0,int(min(xs)));y0=max(0,int(min(ys)));x1=min(w,int(max(xs))+1);y1=min(h,int(max(ys))+1)
+  if x1<=x0 or y1<=y0: raise ValueError("Degenerate polygon: "+r["sample_id"])
+  crop=im.crop((x0,y0,x1,y1)).resize((self.size,self.size)); arr=np.asarray(crop,dtype=np.float32).transpose(2,0,1)/255
+  mask=Image.new("L",(w,h),0);ImageDraw.Draw(mask).polygon(list(zip(xs,ys)),fill=255)
+  mask=mask.crop((x0,y0,x1,y1)).resize((self.size,self.size))
+  text=[CHAR[c] for c in r["transcript"]["text"].lower() if c in CHAR]
+  s=r.get("speaker") or {};p=r.get("person") or {}
+  sid=self.sp.get(s.get("id"),-1) if s.get("status")=="confirmed" else -1
+  pid=self.pe.get(p.get("id"),-1) if p.get("status")=="confirmed" else -1
+  return torch.tensor(arr),torch.tensor(np.asarray(mask,dtype=np.float32)[None]/255),torch.tensor(KINDS.index(r["region"]["kind"])),torch.tensor(text),torch.tensor(sid),torch.tensor(pid)
+def collate(batch):
+ x,m,k,t,s,p=zip(*batch);lens=torch.tensor([len(v) for v in t]);return torch.stack(x),torch.stack(m),torch.stack(k),torch.cat(t),lens,torch.stack(s),torch.stack(p)
+class MangaNet(nn.Module):
+ def __init__(self,ns,npers):
+  super().__init__()
+  self.encoder=nn.Sequential(nn.Conv2d(3,24,3,2,1),nn.BatchNorm2d(24),nn.ReLU(),nn.Conv2d(24,48,3,2,1),nn.BatchNorm2d(48),nn.ReLU(),nn.Conv2d(48,96,3,2,1),nn.BatchNorm2d(96),nn.ReLU(),nn.Conv2d(96,128,3,2,1),nn.BatchNorm2d(128),nn.ReLU())
+  self.mask=nn.Conv2d(128,1,1);self.kind=nn.Linear(128,len(KINDS));self.text=nn.Linear(128,len(CHARS)+1)
+  self.speaker=nn.Linear(128,max(1,ns));self.person=nn.Linear(128,max(1,npers))
+ def forward(self,x):
+  f=self.encoder(x); pooled=f.mean((2,3));seq=f.mean(2).permute(2,0,1)
+  return {"mask":nn.functional.interpolate(self.mask(f),size=x.shape[-2:],mode="bilinear",align_corners=False),"kind":self.kind(pooled),"text":self.text(seq),"speaker":self.speaker(pooled),"person":self.person(pooled)}
+def main():
+ a=argparse.ArgumentParser();a.add_argument("--manifest",required=True);a.add_argument("--root",default=".");a.add_argument("--output",default="training/output");a.add_argument("--epochs",type=int,default=30);a.add_argument("--batch-size",type=int,default=4);a.add_argument("--size",type=int,default=256);a.add_argument("--seed",type=int,default=42);args=a.parse_args()
+ random.seed(args.seed);np.random.seed(args.seed);torch.manual_seed(args.seed)
+ rows=load_rows(args.manifest,args.root)
+ if len(rows)<3: raise SystemExit("Need at least 3 confirmed labeled regions.")
+ parts=split(rows,args.seed);sp=sorted({r["speaker"]["id"] for r in rows if r.get("speaker") and r["speaker"].get("status")=="confirmed" and r["speaker"].get("id")});pe=sorted({r["person"]["id"] for r in rows if r.get("person") and r["person"].get("status")=="confirmed" and r["person"].get("id")})
+ sm={v:i for i,v in enumerate(sp)};pm={v:i for i,v in enumerate(pe)};device="cuda" if torch.cuda.is_available() else "cpu"
+ loaders={k:DataLoader(Samples(v,args.size,sm,pm),batch_size=args.batch_size,shuffle=k=="train",num_workers=0,collate_fn=collate) for k,v in parts.items()}
+ model=MangaNet(len(sp),len(pe)).to(device);opt=torch.optim.AdamW(model.parameters(),lr=2e-4);ctc=nn.CTCLoss(blank=0,zero_infinity=True);ce=nn.CrossEntropyLoss();bce=nn.BCEWithLogitsLoss()
+ out=Path(args.output);out.mkdir(parents=True,exist_ok=True);best=float("inf");history=[]
+ for epoch in range(1,args.epochs+1):
+  for phase in ("train","validation"):
+   model.train(phase=="train");total=0;count=0
+   for x,mask,kind,text,lens,speaker,person in loaders[phase]:
+    x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
+    with torch.set_grad_enabled(phase=="train"):
+     y=model(x);loss=bce(y["mask"],mask)+ce(y["kind"],kind)
+     lp=y["text"].log_softmax(2);il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
+     loss=loss+ctc(lp,text,il,lens)
+     vs=speaker>=0;vp=person>=0
+     if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
+     if vp.any():loss=loss+ce(y["person"][vp],person[vp])
+     if phase=="train":opt.zero_grad();loss.backward();opt.step()
+    total+=loss.item()*x.size(0);count+=x.size(0)
+   avg=total/max(1,count);print("epoch",epoch,phase,"loss",round(avg,5))
+   if phase=="validation":
+    history.append({"epoch":epoch,"validation_loss":avg})
+    if avg<best:
+     best=avg;torch.save({"state_dict":model.state_dict(),"kind_labels":KINDS,"alphabet":CHARS,"speaker_ids":sp,"person_ids":pe,"image_size":args.size,"seed":args.seed,"epoch":epoch,"validation_loss":best,"architecture":"MangaNet-shared-v1"},out/"manga-ai-checkpoint.pt")
+ (out/"training-report.json").write_text(json.dumps({"seed":args.seed,"device":device,"samples":len(rows),"splits":{k:len(v) for k,v in parts.items()},"history":history,"best_validation_loss":best,"test_status":"NOT_EVALUATED"},ensure_ascii=False,indent=2),encoding="utf-8")
+ print("Checkpoint saved. Held-out test evaluation and ONNX export are still required.")
+if __name__=="__main__":main()
