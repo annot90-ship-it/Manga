@@ -210,7 +210,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           history: next.slice(-9, -1).map(({ role, text: itemText }) => ({ role, text: itemText })),
           memory: memory.slice(-80).map((item) => item.text),
           context: agentContext,
-          structuredMemory: { characters: structuredMemory.characters.slice(-100), dialogues: structuredMemory.dialogues.slice(-100) },
+          structuredMemory: { characters: structuredMemory.characters.slice(-100), dialogues: structuredMemory.dialogues.slice(-100), confirmedExamples: structuredMemory.confirmedExamples.slice(-100) },
+          ocrCorrections: (() => { const db = loadCorrectionsDb(); return { textRules: db.textRules.slice(-100).map((rule) => ({ from: rule.from, to: rule.to, gender: rule.gender, note: rule.note })), frameTemplates: db.frameTemplates.slice(-100).map((template) => ({ id: template.id, label: template.label, role: template.role, shape: template.shape })) }; })(),
           agentSettings: aiSettings,
         }),
       });
