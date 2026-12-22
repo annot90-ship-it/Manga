@@ -763,3 +763,16 @@ CI:
 Обязательный runtime test: Qwen2.5-0.5B-Instruct Q4_0 должен реально вызвать функции через node-llama-cpp. Документация API подтверждает интерфейс, но совместимость/качество tool choice этой конкретной модели ещё не подтверждены в приложении. Проверить read tools, search OCR, proposal write и confirmation gate. Не ослаблять guard.
 
 Следующий шаг: CI runs 51065215045/51065215166, затем Qwen runtime smoke test. После — полный цикл разметки страниц «Некромант», инструментальный audit log и review/undo, расширение долговременной памяти и .mangaai restore. Собственная visual model всё ещё не обучена; checkpoint/ONNX и production inference отсутствуют. Никакой пользовательской промежуточной сборки.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C14c / выбор источника обучения
+
+Текущий HEAD до этого handoff update: ac4fbba5d50b047c30d0613aefde3a8102ffdfbc, main, version 1.10.9.
+
+В `BubbleTrainingWorkspace` добавлен селектор серии. `App.tsx` передаёт onSelectSeries и сбрасывает Reader pageIndex. Теперь «Некромант» можно выбрать непосредственно в разделе обучения.
+
+Точные оригинальные пути в GitHub содержат два пробела после слова «некро»: `Некромант/некро  1.jpg`, `...  2.jpg`, `...  3.jpg`, `...  4.jpg`. Manifest и captions синхронизированы. Статические пути для приложения: `/training-sources/necromant/necromant-1.jpg` ... `-4.jpg`.
+
+Просмотр уже реализован: 1×/2×/3×, вертикальный crop, шаг 1350/1800 (25% overlap), aspect ratio preserved. Координаты аннотаций нормализуются относительно полной страницы. Не переписывать без дефекта.
+
+Следующий шаг: проверить CI runs для текущего HEAD, проверить селектор и загрузку четырёх страниц в Windows runtime; затем протестировать Qwen native function calling. CI run 51064953268 на более раннем C14a commit passed: type-check, OCR 28/28, dataset 2/2, agent/memory 21/21. Новый native function calling runtime не проверен. Визуальная модель не обучена; checkpoint/ONNX/production inference отсутствуют. Пользовательские сборки до полной готовности не выдавать.
