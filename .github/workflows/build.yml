@@ -30,7 +30,7 @@ jobs:
       - name: Install Electron & Electron Builder
         run: npm install --no-save --legacy-peer-deps electron@35.1.5 electron-builder@26.0.12
 
-      - name: Pre-fetch Russian Silero TTS and rus OCR models
+      - name: Pre-fetch Silero TTS, rus OCR and Manga AI local model
         run: npm run prefetch-models
 
       - name: Ensure custom dictionary file exists
@@ -94,7 +94,7 @@ jobs:
             Автоматическая сборка **Manga-Озвучка v${{ steps.pkg.outputs.version }}** для Windows x64.
             Включает:
             - установщик `Manga-Ozvuchka-Setup-v${{ steps.pkg.outputs.version }}.exe` и готовый архив `Manga-Ozvuchka-v${{ steps.pkg.outputs.version }}-Windows-x64.zip`;
-            - офлайн-озвучку **Silero v5 RU** и русский OCR (**Tesseract rus**);
+            - офлайн-озвучку **Silero v5 RU**, русский OCR (**Tesseract rus**) и локальную языковую модель **Manga AI / Qwen2.5-0.5B-Instruct Q4_0**;
             - встроенный словарь манги, справочник окон и ваши сохранённые правки.
             - подробный список изменений и отката см. в `CHANGELOG.md`.
           files: |
