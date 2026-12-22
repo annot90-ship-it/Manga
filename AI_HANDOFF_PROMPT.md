@@ -678,3 +678,14 @@ C9 добавляет агенту read-only доступ к textRules, frameTem
 - проверить Qwen agent loop на Windows; затем обучить visual model на нескольких независимых подтверждённых главах, held-out metrics, checkpoint/ONNX и production inference.
 
 Manga AI ещё не готова. Qwen — только языковой LLM; visual network не обучена и production inference отсутствует. Не создавать release tag и не передавать пользователю промежуточные сборки.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C10 / внутренняя версия 1.10.1 (2026-12-22)
+
+Кодовый HEAD: 42a135183a825407eb20bba7cbbd319d0371903a, main.
+
+C10: агент может предложить добавить пропущенную реплику через propose_missed_bubble; пользователь подтверждает, UI вызывает recordMissedBubble; агент затем читает sample через get_ocr_corrections. Добавлен отдельный Ubuntu AI Tests workflow, отделённый от Windows installer.
+
+Проблема: run 51061347558 (Windows) и run 51061347390 (Ubuntu) оба failure без steps/logs, доступные инструменты не раскрывают причину. Требуется открыть GitHub Actions UI или получить job logs с GitHub. Не делать выводов о причине без логов.
+
+Следующий шаг C11: восстановить реальный CI; lint/test:ocr/test:ai-dataset/test:ai-agent/Python importer integration; исправить точные ошибки; потом OCR block tools, archive atomicity, Qwen runtime test, visual training/evaluation/ONNX. Не выдавать промежуточные сборки и не создавать version tag.
