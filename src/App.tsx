@@ -832,7 +832,14 @@ export function App() {
             </div>
           )}
 
-          {activeTab === 'ai' && <MangaAIWorkspace />}
+          {activeTab === 'ai' && (
+            <MangaAIWorkspace
+              seriesList={seriesList}
+              selectedSeriesId={selectedSeriesId}
+              pageIndex={pageIndex}
+              settings={settings}
+            />
+          )}
 
           {activeTab === 'bubbleTraining' && (
             <BubbleTrainingWorkspace
