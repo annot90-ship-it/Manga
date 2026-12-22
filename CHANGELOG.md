@@ -819,3 +819,10 @@
 - CI failure on v1.10.29 showed the Python metric/ONNX tests import the shared trainer and exporter, but the workflow had no numpy, Pillow, PyTorch, ONNX or ONNX Runtime dependencies installed.
 - Added an explicit pip install step before the Python AI unit tests. This makes CI exercise the real training/export modules instead of failing during test import.
 - Version 1.10.29 → 1.10.30. Training/model logic, production OCR and TTS unchanged.
+
+
+## v1.10.31 — CTC repeated-label alignment guard
+
+- CTC feasibility validation now counts mandatory blank time steps between adjacent repeated transcript labels, not only raw transcript length.
+- Training, validation and held-out test pass flattened transcript targets into the guard; impossible samples now fail with their sample IDs instead of being silently zeroed by `zero_infinity=True`.
+- Added regression coverage for repeated-label sequences at the exact feasible and infeasible boundaries. Model architecture, production OCR and TTS unchanged.
