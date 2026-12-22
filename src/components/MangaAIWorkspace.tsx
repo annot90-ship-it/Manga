@@ -32,7 +32,8 @@ type PendingAgentAction =
   | { type: 'save_character'; name: string; description: string }
   | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string }
   | { type: 'save_missed_bubble'; text: string; gender: 'female' | 'male' | 'neutral'; pageKey: string; pageTitle: string }
-  | { type: 'run_ocr_page'; seriesId: string; pageId: string; pageTitle: string };
+  | { type: 'run_ocr_page'; seriesId: string; pageId: string; pageTitle: string }
+  | { type: 'update_agent_settings'; settings: MangaAiAgentSettings };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -131,6 +132,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       contrastMode: settings.contrastMode,
       ocrSelectionMode: settings.ocrSelectionMode,
       voiceMode: settings.voiceMode,
+      agentTemperature: aiSettings.temperature,
+      agentMaxTokens: aiSettings.maxTokens,
+      agentMaxToolCalls: aiSettings.maxToolCalls,
+      agentMemoryItems: aiSettings.memoryItems,
     },
   };
 
@@ -310,6 +315,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     if (!pendingAction || agentOcrRunning) return;
     if (pendingAction.type === 'run_ocr_page') {
       void runAgentOcr(pendingAction);
+    } else if (pendingAction.type === 'update_agent_settings') {
+      setAiSettings(pendingAction.settings);
+      setStatusText('Настройки Manga AI обновлены и сохранены.');
     } else if (pendingAction.type === 'save_memory_note') {
       saveMemory(pendingAction.text);
     } else if (pendingAction.type === 'save_text_correction') {
@@ -529,10 +537,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                         ? 'Сохранить реплику со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text
                         : pendingAction.type === 'save_missed_bubble'
                           ? 'Добавить пропущенную реплику в OCR-память со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text
-                          : 'Запустить локальный OCR на странице «' + pendingAction.pageTitle + '». Текущие OCR-блоки будут заменены.'}
+                          : pendingAction.type === 'run_ocr_page'
+                            ? 'Запустить локальный OCR на странице «' + pendingAction.pageTitle + '». Текущие OCR-блоки будут заменены.'
+                            : 'Изменить параметры агента: температура ' + pendingAction.settings.temperature + ', токены ' + pendingAction.settings.maxTokens + ', вызовы инструментов ' + pendingAction.settings.maxToolCalls + ', память ' + pendingAction.settings.memoryItems}
               </p>
               <div className="mt-2 flex gap-2">
-                <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : 'Подтвердить и сохранить'}</button>
+                <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : pendingAction.type === 'update_agent_settings' ? 'Применить настройки' : 'Подтвердить и сохранить'}</button>
                 <button type="button" onClick={() => setPendingAction(null)} className="rounded-md border border-[#475569] px-3 py-1.5 text-[10px] text-[#CBD5E1]">Отклонить</button>
               </div>
             </div>
