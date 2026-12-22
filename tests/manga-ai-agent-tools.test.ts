@@ -152,3 +152,12 @@ test('agent settings changes are proposals and are clamped to safe ranges', () =
     temperature: 0.8, maxTokens: 400, maxToolCalls: 5, memoryItems: 20,
   });
 });
+
+
+test('page navigation proposal is restricted to pages in the current series', () => {
+  const result = executeMangaAiAgentTool('propose_navigate_page', { pageId: 'p2' }, context, []);
+  assert.equal(result.pendingAction?.type, 'navigate_to_page');
+  assert.equal((result.pendingAction as { pageIndex: number }).pageIndex, 1);
+  const missing = executeMangaAiAgentTool('propose_navigate_page', { pageId: 'not-found' }, context, []);
+  assert.deepEqual(missing.result, { error: 'Указанная страница не найдена в текущей манге.' });
+});
