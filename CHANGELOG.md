@@ -782,3 +782,11 @@
 - AI Tests workflow now runs Python unit tests for held-out evaluation metrics and ONNX output contract in addition to existing importer tests.
 - Added py_compile coverage for evaluation_metrics.py and export_onnx_and_check_parity.py.
 - Version 1.10.23 → 1.10.24. This only expands CI validation; production app behavior, OCR/TTS and model architecture unchanged.
+
+
+## v1.10.25 — Reject impossible CTC target lengths
+
+- Added validation that transcript target length cannot exceed the model's available CTC sequence steps.
+- Trainer now raises a clear ValueError instead of allowing CTCLoss(zero_infinity=True) to silently zero text loss for impossible samples.
+- Added unit tests for accepted and rejected target lengths.
+- Version 1.10.24 → 1.10.25. Model architecture and production OCR/TTS unchanged.
