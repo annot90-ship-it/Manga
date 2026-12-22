@@ -18,7 +18,8 @@
     "test:contour": "tsx --test tests/adaptive-contour-and-dedupe.test.ts",
     "test:ocr": "npm run test:ocr-wrap && npm run test:ocr-selection && npm run test:contour",
     "test:ai-dataset": "node --test tests/manga-ai-dataset.test.mjs",
-    "test:ai-agent": "tsx --test tests/manga-ai-agent-tools.test.ts tests/manga-ai-memory-store.test.ts"
+    "test:ai-agent": "tsx --test tests/manga-ai-agent-tools.test.ts tests/manga-ai-memory-store.test.ts",
+    "test:manga-ai-toolcalling": "node scripts/test-manga-ai-tool-calling.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
