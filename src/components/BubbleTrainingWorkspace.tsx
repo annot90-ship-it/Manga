@@ -815,6 +815,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     try {
       const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
       const images: Array<{ id: string; file_name: string; width: number; height: number; split_group: string; data_url: string }> = [];
+      let totalImageBytes = 0;
       for (const pageId of pageIds) {
         const pageSeries = seriesList.find((series) => series.pages.some((item) => item.id === pageId));
         const page = pageSeries?.pages.find((item) => item.id === pageId);
@@ -822,6 +823,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         const response = await fetch(page.imageSrc);
         if (!response.ok) throw new Error('Не удалось получить изображение страницы ' + page.title);
         const blob = await response.blob();
+        totalImageBytes += blob.size;
+        if (totalImageBytes > 60 * 1024 * 1024) throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельными пакетами, чтобы не перегружать память компьютера.');
         const bitmap = await createImageBitmap(blob);
         const width = bitmap.width;
         const height = bitmap.height;
