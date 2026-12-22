@@ -367,23 +367,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     : 0;
   const activePage = activeSeries?.pages[safePageIdx] ?? null;
 
-  useEffect(() => {
-    if (!activeSeries || !activePage) return;
-    onAiContextChange({
-      seriesId: activeSeries.id,
-      seriesTitle: activeSeries.title,
-      pageId: activePage.id,
-      pageTitle: activePage.title,
-      blocks: (ocrResult?.groupedBlocks || []).slice(0, 250).map((block) => ({
-        id: block.id,
-        text: block.text,
-        frameKind: block.frameKind,
-        bbox: block.bbox,
-        confidence: block.confidence,
-      })),
-    });
-  }, [activeSeries?.id, activeSeries?.title, activePage?.id, activePage?.title, ocrResult?.groupedBlocks, onAiContextChange]);
-
   const [ocrLang, setOcrLang] = useState<OcrLanguage>(
     activeSeries?.defaultLang ?? settings.defaultOcrLang
   );
@@ -450,6 +433,23 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   } | null>(null);
 
   const [ocrResult, setOcrResult] = useState<OcrRunResult | null>(null);
+
+  useEffect(() => {
+    if (!activeSeries || !activePage) return;
+    onAiContextChange({
+      seriesId: activeSeries.id,
+      seriesTitle: activeSeries.title,
+      pageId: activePage.id,
+      pageTitle: activePage.title,
+      blocks: (ocrResult?.groupedBlocks || []).slice(0, 250).map((block) => ({
+        id: block.id,
+        text: block.text,
+        frameKind: block.frameKind,
+        bbox: block.bbox,
+        confidence: block.confidence,
+      })),
+    });
+  }, [activeSeries?.id, activeSeries?.title, activePage?.id, activePage?.title, ocrResult?.groupedBlocks, onAiContextChange]);
   const ocrResultRef = useRef<OcrRunResult | null>(null);
   ocrResultRef.current = ocrResult;
   const [speakingBlockId, setSpeakingBlockId] = useState<number | null>(null);
