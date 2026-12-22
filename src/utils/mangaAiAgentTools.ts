@@ -30,6 +30,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'search_ocr_text',
   'get_user_memory',
   'get_character_memory',
+  'search_character_dialogues',
   'propose_character',
   'propose_dialogue',
   'propose_memory_note',
@@ -82,6 +83,16 @@ export function executeMangaAiAgentTool(
     return { result: { pageTitle: context.readerSnapshot?.pageTitle || null, query, matchCount: hits.length, hits } };
   }
   if (name === 'get_user_memory') return { result: memory.slice(-20) };
+  if (name === 'search_character_dialogues') {
+    const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
+    const characterId = typeof args.characterId === 'string' ? args.characterId : '';
+    if (!query && !characterId) return { result: { error: 'Укажите текст поиска или ID персонажа.' } };
+    const dialogues = (structuredMemory?.dialogues || []).filter((item) =>
+      (!query || item.text.toLocaleLowerCase('ru').includes(query)) &&
+      (!characterId || item.speakerId === characterId)
+    ).slice(-30);
+    return { result: { matchCount: dialogues.length, dialogues } };
+  }
   if (name === 'get_character_memory') {
     return { result: {
       characters: (structuredMemory?.characters || []).slice(-100),
