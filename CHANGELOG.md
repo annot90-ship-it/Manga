@@ -812,3 +812,10 @@
 - Loads checkpoint weights with strict state-dict matching to fail fast on head/encoder shape mismatch.
 - Added contract tests for trainer metadata and CTC/kind output head sizes.
 - Version 1.10.28 → 1.10.29. No production OCR/TTS integration; real checkpoint export/parity still requires an actual trained checkpoint.
+
+
+## v1.10.30 — Install Python ML dependencies in AI CI
+
+- CI failure on v1.10.29 showed the Python metric/ONNX tests import the shared trainer and exporter, but the workflow had no numpy, Pillow, PyTorch, ONNX or ONNX Runtime dependencies installed.
+- Added an explicit pip install step before the Python AI unit tests. This makes CI exercise the real training/export modules instead of failing during test import.
+- Version 1.10.29 → 1.10.30. Training/model logic, production OCR and TTS unchanged.
