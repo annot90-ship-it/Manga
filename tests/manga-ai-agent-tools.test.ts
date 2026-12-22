@@ -80,3 +80,17 @@ test('dialogue proposal is tied to the current page and waits for confirmation',
   assert.equal(result.pendingAction?.type, 'save_dialogue');
   assert.equal((result.pendingAction as { pageId: string }).pageId, 'p1');
 });
+
+
+test('character dialogue search filters by confirmed speaker ID', () => {
+  const structured = {
+    characters: [{ id: 'c1', name: 'Артём' }],
+    dialogues: [
+      { id: 'd1', text: 'Я вернулся домой', pageTitle: 'Начало', speakerId: 'c1', confirmed: true },
+      { id: 'd2', text: 'Уровень повышен', pageTitle: 'Система', speakerId: null, confirmed: true },
+    ],
+  };
+  const result = executeMangaAiAgentTool('search_character_dialogues', { characterId: 'c1' }, context, [], structured);
+  assert.equal((result.result as { matchCount: number }).matchCount, 1);
+  assert.equal((result.result as { dialogues: Array<{ id: string }> }).dialogues[0].id, 'd1');
+});
