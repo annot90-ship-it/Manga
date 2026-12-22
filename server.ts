@@ -10,7 +10,9 @@ import fsp from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const currentFilename =
@@ -45,6 +47,69 @@ const SILERO_MODEL_URLS: Record<string, string> = {
 };
 
 const inFlightModelDownloads = new Map<string, Promise<void>>();
+
+const MANGA_AI_DIR = path.join(MODEL_DATA_DIR, 'manga-ai');
+const MANGA_AI_MODEL_FILE = 'qwen2.5-0.5b-instruct-q4_0.gguf';
+const MANGA_AI_MODEL_PATH = path.join(MANGA_AI_DIR, MANGA_AI_MODEL_FILE);
+const MANGA_AI_MODEL_URL = 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf';
+const MANGA_AI_MODEL_SHA256 = '7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed';
+const MANGA_AI_MODEL_BYTES = 429 * 1024 * 1024;
+let mangaAiDownload: Promise<void> | null = null;
+let mangaAiDownloadState = { downloading: false, downloadedBytes: 0, totalBytes: MANGA_AI_MODEL_BYTES, error: '' };
+let mangaAiRuntime: any = null;
+let mangaAiModel: any = null;
+let mangaAiModelLoad: Promise<any> | null = null;
+let mangaAiChatBusy = false;
+
+async function downloadMangaAiModel(): Promise<void> {
+  await fsp.mkdir(MANGA_AI_DIR, { recursive: true });
+  mangaAiDownloadState = { downloading: true, downloadedBytes: 0, totalBytes: MANGA_AI_MODEL_BYTES, error: '' };
+  const tmpPath = MANGA_AI_MODEL_PATH + '.part';
+  try {
+    const response = await fetch(MANGA_AI_MODEL_URL, { redirect: 'follow' });
+    if (!response.ok || !response.body) throw new Error(`Не удалось загрузить Manga AI (HTTP ${response.status}).`);
+    const total = Number(response.headers.get('content-length')) || MANGA_AI_MODEL_BYTES;
+    mangaAiDownloadState.totalBytes = total;
+    const hash = createHash('sha256');
+    const progress = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        hash.update(chunk);
+        mangaAiDownloadState.downloadedBytes += chunk.length;
+        callback(null, chunk);
+      },
+    });
+    await pipeline(
+      Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream),
+      progress,
+      fs.createWriteStream(tmpPath)
+    );
+    const actualHash = hash.digest('hex');
+    if (actualHash !== MANGA_AI_MODEL_SHA256) {
+      throw new Error('Контрольная сумма модели не совпала. Файл повреждён и не будет установлен.');
+    }
+    await fsp.rename(tmpPath, MANGA_AI_MODEL_PATH);
+    mangaAiDownloadState.downloading = false;
+  } catch (error) {
+    await fsp.rm(tmpPath, { force: true }).catch(() => {});
+    mangaAiDownloadState.downloading = false;
+    mangaAiDownloadState.error = error instanceof Error ? error.message : String(error);
+    throw error;
+  }
+}
+
+async function getMangaAiModel(): Promise<any> {
+  if (mangaAiModel) return mangaAiModel;
+  if (!mangaAiModelLoad) {
+    mangaAiModelLoad = (async () => {
+      const { getLlama } = await import('node-llama-cpp');
+      mangaAiRuntime = await getLlama({ gpu: 'auto', maxThreads: 2, skipDownload: true, logLevel: 'error' });
+      mangaAiModel = await mangaAiRuntime.loadModel({ modelPath: MANGA_AI_MODEL_PATH });
+      return mangaAiModel;
+    })().finally(() => { mangaAiModelLoad = null; });
+  }
+  return mangaAiModelLoad;
+}
+
 
 async function ensureLocalModelFile(filePath: string): Promise<void> {
   try {
@@ -532,6 +597,104 @@ async function startServer() {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to save gender rules',
       });
+    }
+  });
+
+
+  // Manga AI: explicit local model installation, status and offline chat.
+  app.get('/api/manga-ai/status', async (_req: Request, res: Response) => {
+    let installed = false;
+    try {
+      const stat = await fsp.stat(MANGA_AI_MODEL_PATH);
+      installed = stat.isFile() && stat.size > 100 * 1024 * 1024;
+    } catch { /* model not installed */ }
+    res.json({
+      installed,
+      loading: Boolean(mangaAiModelLoad),
+      downloading: mangaAiDownloadState.downloading,
+      downloadedBytes: mangaAiDownloadState.downloadedBytes,
+      totalBytes: mangaAiDownloadState.totalBytes,
+      error: mangaAiDownloadState.error || undefined,
+      model: 'Qwen2.5-0.5B-Instruct-Q4_0',
+    });
+  });
+
+  app.post('/api/manga-ai/install', async (_req: Request, res: Response) => {
+    if (mangaAiDownloadState.downloading) {
+      res.json({ ok: true, message: 'Загрузка модели уже выполняется.' });
+      return;
+    }
+    try {
+      const stat = await fsp.stat(MANGA_AI_MODEL_PATH);
+      if (stat.size > 100 * 1024 * 1024) {
+        res.json({ ok: true, message: 'Локальная модель уже установлена.' });
+        return;
+      }
+    } catch { /* start explicit download */ }
+    if (!mangaAiDownload) {
+      mangaAiDownload = downloadMangaAiModel().finally(() => { mangaAiDownload = null; });
+    }
+    void mangaAiDownload.catch(() => {});
+    res.status(202).json({ ok: true, message: 'Начата загрузка модели. Она выполняется только по вашему нажатию.' });
+  });
+
+  app.post('/api/manga-ai/chat', async (req: Request, res: Response) => {
+    const body = req.body as {
+      message?: unknown;
+      history?: Array<{ role?: unknown; text?: unknown }>;
+      memory?: unknown[];
+    };
+    const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 4000) : '';
+    if (!message) {
+      res.status(400).json({ error: 'Введите сообщение.' });
+      return;
+    }
+    if (mangaAiChatBusy) {
+      res.status(409).json({ error: 'Manga AI уже формирует ответ. Дождитесь завершения.' });
+      return;
+    }
+    try {
+      const stat = await fsp.stat(MANGA_AI_MODEL_PATH);
+      if (stat.size < 100 * 1024 * 1024) {
+        res.status(409).json({ error: 'Локальная модель ещё не установлена. Откройте Manga AI и нажмите «Установить модель».' });
+        return;
+      }
+      mangaAiChatBusy = true;
+      const model = await getMangaAiModel();
+      const context = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
+      try {
+        const { LlamaChatSession } = await import('node-llama-cpp');
+        const memory = Array.isArray(body.memory)
+          ? body.memory.filter((item): item is string => typeof item === 'string').slice(-40).map((item) => item.slice(0, 500))
+          : [];
+        const history = Array.isArray(body.history)
+          ? body.history.slice(-8).filter((item) =>
+              item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
+            ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 1200)}`).join('\n')
+          : '';
+        const systemPrompt = [
+          'Ты — Manga AI, локальный русскоязычный помощник внутри программы Manga.',
+          'Отвечай на русском языке, кратко и точно. Учитывай переданную долговременную память как предпочтения и подтверждённые факты пользователя.',
+          'Не утверждай, что обучил нейросеть, просмотрел изображение, изменил файлы или выполнил действие, если это не произошло.',
+          'Если вопрос касается текущего состояния программы или её файлов и данных недостаточно, прямо сообщи об ограничении.',
+          'Ты являешься компактной стартовой языковой моделью; не выдавай себя за специализированную обученную модель распознавания изображений.',
+          memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
+        ].filter(Boolean).join('\n\n');
+        const session = new LlamaChatSession({
+          contextSequence: context.getSequence(),
+          systemPrompt,
+        });
+        const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'НОВОЕ СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ:\n' + message;
+        const answer = await session.prompt(prompt, { maxTokens: 240, temperature: 0.35 });
+        res.json({ answer: String(answer).trim() });
+      } finally {
+        await context.dispose();
+      }
+    } catch (error) {
+      const messageText = error instanceof Error ? error.message : 'Не удалось выполнить локальный запрос.';
+      res.status(500).json({ error: messageText });
+    } finally {
+      mangaAiChatBusy = false;
     }
   });
 
