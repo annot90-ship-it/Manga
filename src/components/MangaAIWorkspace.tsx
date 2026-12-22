@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
 import { importCorrectionsJsonText, loadCorrectionsDb, recordTextCorrection } from '../utils/ocrCorrectionsStore';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
-import { createMangaAiArchive, verifyMangaAiArchive } from '../utils/mangaAiArchive';
+import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
@@ -326,9 +326,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         structuredMemory?: Partial<MangaAiMemoryDatabase>; ocrCorrections?: unknown; manualAnnotations?: Array<Record<string, unknown>>; agentSettings?: Partial<MangaAiAgentSettings>;
         integrity?: { algorithm?: string; checksum?: string };
       };
-      if (data.format !== BACKUP_FORMAT || ![1, 2].includes(data.version || 0) || !Array.isArray(data.memory) || !Array.isArray(data.conversation)) {
-        throw new Error('Формат файла не распознан или версия архива не поддерживается.');
-      }
+      if (!validateMangaAiArchivePayload(data)) throw new Error('Структура архива повреждена или не поддерживается. Импорт отменён.');
       if (!(await verifyMangaAiArchive(data))) throw new Error('Контрольная сумма архива не совпадает или формат повреждён. Импорт отменён.');
       const importedMemory = data.memory.filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
       const importedChat = data.conversation.filter((item) =>
