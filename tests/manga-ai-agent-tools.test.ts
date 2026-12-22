@@ -55,3 +55,15 @@ test('unknown tool is rejected', () => {
   const result = executeMangaAiAgentTool('delete_all_data', {}, context, []);
   assert.deepEqual(result.result, { error: 'Инструмент не разрешён.' });
 });
+
+
+test('character memory tool exposes confirmed records and proposal waits for confirmation', () => {
+  const structured = {
+    characters: [{ id: 'c1', name: 'Артём', aliases: ['Герой'], description: 'Главный герой', confirmed: true }],
+    dialogues: [{ id: 'd1', text: 'Я вернулся', pageTitle: 'Начало', speakerId: 'c1', confirmed: true }],
+  };
+  const read = executeMangaAiAgentTool('get_character_memory', {}, context, [], structured);
+  assert.equal((read.result as { characters: Array<{ id: string }> }).characters[0].id, 'c1');
+  const proposed = executeMangaAiAgentTool('propose_character', { name: 'Лия', description: 'Подтверждённая карточка' }, context, [], structured);
+  assert.equal(proposed.pendingAction?.type, 'save_character');
+});
