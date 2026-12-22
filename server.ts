@@ -747,7 +747,7 @@ async function startServer() {
           defineChatSessionFunction({
             description: spec.description,
             params: spec.params as any,
-            handler: (args: Record<string, unknown>) => {
+            handler: (args: any) => {
               if (toolsUsed.length >= maxToolCalls) return { error: 'Достигнут лимит вызовов инструментов на один ответ.' };
               if (pendingAction && writeTools.has(name)) return { error: 'За один ответ можно предложить только одно изменение. Заверши текущий запрос.' };
               const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
