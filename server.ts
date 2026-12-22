@@ -50,7 +50,7 @@ const inFlightModelDownloads = new Map<string, Promise<void>>();
 
 const MANGA_AI_DIR = path.join(MODEL_DATA_DIR, 'manga-ai');
 const MANGA_AI_MODEL_FILE = 'qwen2.5-0.5b-instruct-q4_0.gguf';
-const MANGA_AI_MODEL_PATH = process.env.MANGAREADER_MANGA_AI_MODEL_PATH || path.join(MANGA_AI_DIR, MANGA_AI_MODEL_FILE);
+const MANGA_AI_MODEL_PATH = process.env.MANGAREADER_MANGA_AI_MODEL_PATH || (process.env.NODE_ENV === 'production' ? path.join(MANGA_AI_DIR, MANGA_AI_MODEL_FILE) : path.join(currentDirname, '.manga-ai-model', MANGA_AI_MODEL_FILE));
 const MANGA_AI_MODEL_URL = 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf';
 const MANGA_AI_MODEL_SHA256 = '7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed';
 const MANGA_AI_MODEL_BYTES = 429 * 1024 * 1024;
