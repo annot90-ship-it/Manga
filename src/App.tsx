@@ -516,7 +516,9 @@ export function App() {
             ? 'Браузерный режим'
             : activeTab === 'saved'
               ? `Сохранённые (${savedItems.length})`
-              : 'Настройки';
+              : activeTab === 'ai'
+                ? 'Manga AI · локальный помощник'
+                : 'Настройки';
 
   const totalSavedMb = (
     savedItems.reduce((acc, i) => acc + i.sizeBytes, 0) /
