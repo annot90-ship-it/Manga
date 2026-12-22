@@ -1,6 +1,6 @@
 import unittest
 
-from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text\nfrom training.train_shared_model import encode_transcript, CHAR
+from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_counts, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text\nfrom training.train_shared_model import encode_transcript, CHAR
 
 
 class MangaAIEvaluationMetricsTests(unittest.TestCase):
@@ -8,7 +8,7 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         self.assertEqual(edit_distance("кот", "кит"), 1)
         self.assertEqual(character_error_rate("Привет, мир!", "привет мир"), 1 / 12)
 
-    def test_text_normalization_and_empty_reference(self):
+    def test_cer_counts_support_corpus_weighting(self):\n        errors_a, chars_a = character_error_counts(\"а\", \"б\")\n        errors_b, chars_b = character_error_counts(\"длинная строка\", \"длинная строка\")\n        self.assertEqual((errors_a + errors_b) / (chars_a + chars_b), 1 / 14)\n\n    def test_text_normalization_and_empty_reference(self):
         self.assertEqual(normalize_text("  ДВЕ   строки\n текста "), "две строки текста")
         self.assertEqual(character_error_rate("", ""), 0.0)
         self.assertEqual(character_error_rate("", "лишнее"), 1.0)
