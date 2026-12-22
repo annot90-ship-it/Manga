@@ -40,6 +40,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Install Python training test dependencies
+        run: python -m pip install numpy pillow torch onnx onnxruntime
+
       - name: Test Manga AI dataset and agent tools
         run: |
           npm run test:ai-dataset
