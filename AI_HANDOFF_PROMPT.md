@@ -912,3 +912,12 @@ Repo `annot90-ship-it/Manga`, main, version 1.10.22. C24 ONNX exporter/parity ha
 C25 commits: trainer `c0ff368`; test `af00406`; version `0d704ed`; changelog `a1e9bb4`; README `43b05f1`; progress/handoff to be checked after updates. Latest HEAD expected progress/handoff.
 
 C24.1 Windows run 51119963250 cancelled by newer push before build; AI run superseded/cancelled. Check fresh C25 CI results, do not describe cancellation as failure or success. Continue audit CER aggregation, checkpoint metadata and ONNX alphabet consistency. No confirmed annotations from 3+ independent split_group or trained checkpoint. No fake labels, no production visual OCR integration, keep existing OCR/TTS unchanged, no intermediate build for user testing.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C26 / corpus-weighted CER
+
+Repo `annot90-ship-it/Manga`, main, version 1.10.23. C25 rejects unsupported transcript characters rather than silently dropping them (`encode_transcript`), with sample_id error and test. C26 fixes CER aggregation: helper `character_error_counts` returns edits/reference chars; trainer reports corpus-weighted CER = total edits / total normalized reference chars, plus raw `character_errors`, `reference_characters`. Added regression test, README and changelog; version bumped.
+
+C26 commit chain: metrics helper `a33ba09`; trainer `c3d3660`; tests `61fc6ba` then denominator correction `d500ed2`; version `3ddc37b`; changelog `9b7f58a`; README `9ca0f30`; progress/handoff commits to verify.
+
+Check fresh AI and Windows workflows on latest C26 HEAD; previous runs frequently cancelled/superseded by immediate docs pushes. Don't claim pass until run completed; don't issue installer until artifact verified. Next: inspect evaluation report schema/empty transcript edge behavior, checkpoint alphabet and ONNX export parity metadata. No human-confirmed 3+ split_group dataset or trained checkpoint yet. No fake training labels, no production visual OCR integration, keep production OCR/TTS unchanged, no partial build for user testing.
