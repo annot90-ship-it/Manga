@@ -764,3 +764,10 @@ C25 AI/Windows workflows отменялись при последователь�
 Проверил `.github/workflows/ai-tests.yml`: workflow запускал py_compile для importer/trainer и unittest importer, но новые evaluation metrics и ONNX contract tests не выполнялись. Добавлены py_compile для `training/evaluation_metrics.py` и `training/export_onnx_and_check_parity.py`, а также unittest discovery для `test_manga_ai_evaluation_metrics.py` и `test_manga_ai_onnx_export_contract.py`. Версия 1.10.23 → 1.10.24, CHANGELOG обновлён. Это CI-only изменение; production OCR/TTS и архитектура модели не менялись.
 
 Следующий шаг: дождаться workflow C27 и устранить только подтверждённые тестами ошибки. Затем review report edge cases, ONNX parity inputs/checkpoint metadata and dataset split constraints. Не объявлять model trained/production ready без реальных подтверждённых annotations из 3+ независимых split_group. Не выдавать промежуточный installer.
+
+
+## 2026-12-22 — Этап C28: CTC target length guard / v1.10.25
+
+Аудит trainer выявил: при `CTCLoss(zero_infinity=True)` target text длиннее доступной временной последовательности мог silently дать нулевой text loss. MangaNet downsample ×16, поэтому для image_size=256 text branch выдаёт 16 time steps. Добавлена `validate_ctc_lengths()` и вызов перед CTC loss на train/validation и held-out test. Превышение приводит к ValueError, а не пропуску text learning. Добавлен test для valid/invalid target lengths. README/CHANGELOG/package version обновлены 1.10.24 → 1.10.25. Архитектура и production OCR/TTS не менялись.
+
+C27 AI/Windows workflow runs cancelled due newer pushes (not actual failed tests). C28 CI needs checking. Следующий шаг: проверить output sequence length against ONNX parity contract; уточнить validation error labels currently indexes per batch; optionally improve error to include sample IDs if carried through collate, but do not expand refactor. Затем checkpoint/report schema and ONNX metadata. No approved confirmed annotations or trained checkpoint; don't integrate visual model or provide interim build.
