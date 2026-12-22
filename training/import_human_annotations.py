@@ -73,7 +73,7 @@ def main():
         confirmed=ann.get("confirmed_by_user") is True and source_kind in {"user_annotation","user_correction","imported_annotation"}
         text=ann.get("text","")
         if not isinstance(text,str): raise SystemExit(f"Annotation {aid}: text must be a string")
-        status="confirmed" if confirmed and text.strip() else ("prediction" if source_kind=="teacher_proposal" else "needs_review")
+        status="confirmed" if confirmed and (text.strip() or kind=="face") else ("prediction" if source_kind=="teacher_proposal" else "needs_review")
         row={"schema_version":"1.0.0","sample_id":str(aid),"page_id":str(iid),
              "image":im["file_name"],"split_group":im["split_group"],
              "region":{"kind":kind,"polygon":norm_poly(ann.get("polygon"),w,h,f"annotation {aid}")},
