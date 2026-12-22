@@ -62,3 +62,13 @@ test('mangaai v2 schema rejects malformed polygons and corrections payloads', ()
   const brokenCorrections = { ...valid, ocrCorrections: { textRules: [] } };
   assert.equal(validateMangaAiArchivePayload(brokenCorrections), false);
 });
+
+test('mangaai v2 validates optional action journal and persistent OCR undo snapshots', () => {
+  const valid = { format: 'manga-ai-memory', version: 2, memory: [], conversation: [],
+    actionLog: [{ id: 'a1', timestamp: 1, actionType: 'run_ocr_page', status: 'confirmed', summary: 'OCR' }],
+    ocrUndoHistory: [{ seriesId: 's1', pageId: 'p1', bubbles: [] }], ocrRedoHistory: [] };
+  assert.equal(validateMangaAiArchivePayload(valid), true);
+  const invalid = structuredClone(valid);
+  (invalid.actionLog[0] as { status: string }).status = 'unknown';
+  assert.equal(validateMangaAiArchivePayload(invalid), false);
+});

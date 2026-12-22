@@ -69,6 +69,26 @@ export function validateMangaAiArchivePayload(value: unknown): boolean {
       if (typeof annotation.text !== 'string') return false;
     }
   }
+  if (archive.actionLog !== undefined) {
+    if (!Array.isArray(archive.actionLog) || archive.actionLog.length > 500) return false;
+    for (const item of archive.actionLog) {
+      if (!item || typeof item !== 'object') return false;
+      const entry = item as Record<string, unknown>;
+      if (typeof entry.id !== 'string' || typeof entry.timestamp !== 'number' ||
+          typeof entry.actionType !== 'string' || typeof entry.summary !== 'string' ||
+          !['confirmed', 'rejected', 'undone', 'redone'].includes(String(entry.status))) return false;
+    }
+  }
+  for (const key of ['ocrUndoHistory', 'ocrRedoHistory']) {
+    if (archive[key] !== undefined) {
+      if (!Array.isArray(archive[key]) || archive[key].length > 10) return false;
+      for (const item of archive[key] as unknown[]) {
+        if (!item || typeof item !== 'object') return false;
+        const snapshot = item as Record<string, unknown>;
+        if (typeof snapshot.seriesId !== 'string' || typeof snapshot.pageId !== 'string' || !Array.isArray(snapshot.bubbles)) return false;
+      }
+    }
+  }
   if (archive.agentSettings !== undefined) {
     if (!archive.agentSettings || typeof archive.agentSettings !== 'object') return false;
     const settings = archive.agentSettings as Record<string, unknown>;

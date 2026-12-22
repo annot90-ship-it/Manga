@@ -789,3 +789,12 @@ C14d: native function calling у Qwen2.5-0.5B runtime smoke test не прошё
 Проверки на HEAD a82c1e48: Ubuntu run 51067169397 success; Windows run 51067169643 — Qwen tool selection/result handoff smoke test passed, type-check/OCR/dataset tests passed, NSIS build ещё выполнялся на момент обновления. Новая версия 1.10.10 расширяет smoke test проверкой аргумента query; проверить её новый CI.
 
 Следующий шаг: CI version 1.10.10; если smoke test проходит, добавить/проверить сценарии с реальными Manga AI tools и параметрами. Затем аудит action log/undo, импорт/экспорт .mangaai, annotation flow и визуальная модель. Не заявлять полную автономность, пока не завершены визуальный тракт, обучение и интеграция. Не отдавать промежуточную сборку.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C15 / журнал действий и persistent OCR undo
+
+Исходный HEAD: 113a38f0754e7069d4c9e331aca19f186e93c134, main, v1.10.10. Windows CI run 51068041639 SUCCESS: Qwen grammar planner smoke test, type-check, OCR tests, dataset tests, Windows NSIS .exe и ZIP созданы; Release не опубликован (нет release tag). Пользовательскую сборку не выдавать.
+
+C15 / v1.10.11: добавлен `src/utils/mangaAiActionLog.ts`, журнал до 500 событий с append/dedupe/merge; MangaAIWorkspace записывает подтверждения/отклонения и OCR/undo/redo, показывает последние 50; OCR undo/redo сохраняются в localStorage; .mangaai v2 включает actionLog и оба стека snapshots, import merge/restore; archive validator проверяет структуру/лимиты; добавлены unit tests.
+
+Проверить CI v1.10.11. Ограничение C15: undo реально работает только для OCR; для других подтверждённых записей есть журнал без обратного действия. Следующий этап: безопасные точечные обратные действия для заметок, персонажей, реплик и OCR rules; tests на rollback и archive round-trip. Затем расширить сквозные tool scenarios. Визуальный checkpoint/ONNX и production visual inference отсутствуют; четыре страницы «Некроманта» ещё без ручной разметки. Не выпускать промежуточные сборки.
