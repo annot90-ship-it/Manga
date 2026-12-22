@@ -93,3 +93,16 @@ After selecting and reloading the best checkpoint by validation loss, the traine
 - speaker_accuracy and person_accuracy: accuracy only over rows with confirmed IDs; report null when that task has no labeled test samples, alongside its sample count.
 
 Metrics are saved as held_out_metrics in the checkpoint and training-report.json; status is EVALUATED_WITH_TASK_METRICS. They are raw held-out metrics, not a production readiness claim. A tiny dataset, absent labels, and the current baseline architecture can produce misleadingly weak or incomplete scores. ONNX export/parity, application inference tests and real confirmed annotations remain required.
+
+
+## ONNX export and PyTorch parity (C24)
+
+The compact baseline can be exported for a technical runtime check using:
+
+```bash
+python training/export_onnx_and_check_parity.py --checkpoint training/output/manga-ai-checkpoint.pt --output training/output/manga-ai-model.onnx
+```
+
+The exporter loads the checkpoint's saved speaker/person label counts and image size, wraps the model's five outputs in a fixed tensor tuple, exports ONNX opset 17, runs ONNX checker, then compares CPU ONNX Runtime with PyTorch for zero input (batch 1) and seeded random input (batch 2). It checks output shapes and numerical parity using configurable atol/rtol. A successful run creates a sibling parity JSON report.
+
+This script is not run by the app build and does not provide model weights. ONNX export/parity has not yet been executed on a trained checkpoint because no approved multi-group annotation set or trained checkpoint exists. The unit test checks the output contract only. Parity passing would verify graph/runtime agreement, not visual OCR accuracy or production readiness. Keep visual model out of production OCR until human-confirmed dataset, training, held-out quality thresholds and application regression checks pass.
