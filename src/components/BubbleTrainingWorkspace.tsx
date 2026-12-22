@@ -352,6 +352,12 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [correctedText, setCorrectedText] = useState('');
   const [contourPolygon, setContourPolygon] = useState<Array<{ x: number; y: number }> | undefined>();
   const [correctionsDb, setCorrectionsDb] = useState(() => loadCorrectionsDb());
+  const [trainingPageSource, setTrainingPageSource] = useState<CanvasTileSet | null>(null);
+  const [trainingPagePreview, setTrainingPagePreview] = useState('');
+  const [trainingPageY, setTrainingPageY] = useState(0);
+  const [trainingZoom, setTrainingZoom] = useState(3);
+  const [trainingPageLoading, setTrainingPageLoading] = useState(false);
+
   const scanAbortRef = useRef<AbortController | null>(null);
   const selectedSourceRef = useRef<{ pageId: string; source: CanvasTileSet } | null>(null);
 
@@ -368,6 +374,45 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   useEffect(() => {
     return () => scanAbortRef.current?.abort();
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const page = activeSeries?.pages[0];
+    setTrainingPageSource(null);
+    setTrainingPagePreview('');
+    setTrainingPageY(0);
+    if (!page || section !== 'clouds') return;
+    setTrainingPageLoading(true);
+    void renderPageToTiles(page, 'rus', settings.contrastMode)
+      .then((source) => {
+        if (!cancelled) setTrainingPageSource(source);
+      })
+      .catch(() => {
+        if (!cancelled) setTrainingPagePreview('');
+      })
+      .finally(() => {
+        if (!cancelled) setTrainingPageLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeSeries?.id, activeSeries?.pages[0]?.id, section, settings.contrastMode]);
+
+  useEffect(() => {
+    if (!trainingPageSource) return;
+    const cropHeight = Math.max(320, Math.round(1800 / trainingZoom));
+    const y0 = Math.max(0, Math.min(
+      Math.max(0, trainingPageSource.totalHeight - cropHeight),
+      trainingPageY
+    ));
+    const canvas = makeCropCanvas(trainingPageSource, {
+      x0: 0,
+      y0,
+      x1: trainingPageSource.width,
+      y1: Math.min(trainingPageSource.totalHeight, y0 + cropHeight),
+    }, 1800);
+    setTrainingPagePreview(canvas.toDataURL('image/webp', 0.88));
+  }, [trainingPageSource, trainingPageY, trainingZoom]);
+
+
 
   useEffect(() => {
     scanAbortRef.current?.abort();
@@ -718,6 +763,39 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#243044]">
             <div className="h-full rounded-full bg-[#3B82F6] transition-[width]" style={{ width: scanProgress + '%' }} />
           </div>
+        </div>
+      )}
+
+      {activeSeries?.pages[0] && (
+        <div className="shrink-0 rounded-xl border border-[#31506F] bg-[#0F1B2A] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-white">Увеличительный просмотр исходной страницы</div>
+              <p className="mt-1 text-[10px] text-[#94A3B8]">Страница не растягивается. Показывается последовательный фрагмент исходника с перекрытием соседних участков.</p>
+            </div>
+            <div className="flex items-center gap-1">
+              {[1, 2, 3].map((zoom) => (
+                <button key={zoom} type="button" onClick={() => { setTrainingZoom(zoom); setTrainingPageY(0); }} className={'rounded-md px-2.5 py-1.5 text-[10px] font-semibold ' + (trainingZoom === zoom ? 'bg-[#2563EB] text-white' : 'bg-[#1E293B] text-[#CBD5E1]')}>
+                  {zoom}×
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <button type="button" disabled={!trainingPageSource || trainingPageY <= 0} onClick={() => setTrainingPageY((value) => Math.max(0, value - Math.round(1350 / trainingZoom)))} className="rounded-md border border-[#334155] px-3 py-2 text-xs text-white disabled:opacity-40">↑ Предыдущий участок</button>
+            <span className="font-mono-tabular text-[10px] text-[#CBD5E1]">{trainingPageSource ? Math.round(trainingPageY / Math.max(1, trainingPageSource.totalHeight) * 100) + '% страницы' : 'Загрузка…'}</span>
+            <button type="button" disabled={!trainingPageSource || trainingPageY + Math.round(1800 / trainingZoom) >= trainingPageSource.totalHeight} onClick={() => setTrainingPageY((value) => Math.min(Math.max(0, (trainingPageSource?.totalHeight ?? 0) - Math.round(1800 / trainingZoom)), value + Math.round(1350 / trainingZoom)))} className="rounded-md border border-[#334155] px-3 py-2 text-xs text-white disabled:opacity-40">Следующий участок ↓</button>
+          </div>
+          <div className="mt-2 flex min-h-[240px] max-h-[68vh] items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2">
+            {trainingPageLoading ? (
+              <span className="text-xs text-[#94A3B8]">Подготовка исходной страницы без изменения пропорций…</span>
+            ) : trainingPagePreview ? (
+              <img src={trainingPagePreview} alt="Увеличенный фрагмент исходной страницы" className="max-h-[64vh] max-w-full object-contain" />
+            ) : (
+              <span className="text-xs text-[#FCA5A5]">Не удалось подготовить увеличенный фрагмент.</span>
+            )}
+          </div>
+          <p className="mt-2 text-[9px] leading-relaxed text-[#94A3B8]">Шаг прокрутки — 75% высоты фрагмента: соседние участки перекрываются на 25%. Масштабирование выполняется только при просмотре; исходное изображение и координаты не меняются.</p>
         </div>
       )}
 
