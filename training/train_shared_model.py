@@ -64,9 +64,9 @@ class Samples(Dataset):
   s=r.get("speaker") or {};p=r.get("person") or {}
   sid=self.sp.get(s.get("id"),-1) if s.get("status")=="confirmed" else -1
   pid=self.pe.get(p.get("id"),-1) if p.get("status")=="confirmed" else -1
-  return torch.tensor(arr),torch.tensor(np.asarray(mask,dtype=np.float32)[None]/255),torch.tensor(KINDS.index(r["region"]["kind"])),torch.tensor(text,dtype=torch.long),torch.tensor(sid),torch.tensor(pid)
+  return torch.tensor(arr),torch.tensor(np.asarray(mask,dtype=np.float32)[None]/255),torch.tensor(KINDS.index(r["region"]["kind"])),torch.tensor(text,dtype=torch.long),torch.tensor(sid),torch.tensor(pid),r["sample_id"]
 def collate(batch):
- x,m,k,t,s,p=zip(*batch);lens=torch.tensor([len(v) for v in t]);return torch.stack(x),torch.stack(m),torch.stack(k),torch.cat(t),lens,torch.stack(s),torch.stack(p)
+ x,m,k,t,s,p,ids=zip(*batch);lens=torch.tensor([len(v) for v in t]);return torch.stack(x),torch.stack(m),torch.stack(k),torch.cat(t),lens,torch.stack(s),torch.stack(p),list(ids)
 class MangaNet(nn.Module):
  def __init__(self,ns,npers):
   super().__init__()
@@ -89,11 +89,11 @@ def main():
  for epoch in range(1,args.epochs+1):
   for phase in ("train","validation"):
    model.train(phase=="train");total=0;count=0
-   for x,mask,kind,text,lens,speaker,person in loaders[phase]:
+   for x,mask,kind,text,lens,speaker,person,sample_ids in loaders[phase]:
     x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
     with torch.set_grad_enabled(phase=="train"):
      y=model(x);loss=bce(y["mask"],mask)+ce(y["kind"],kind)
-     lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0));il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
+     lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0),sample_ids);il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
      loss=loss+ctc(lp,text,il,lens)
      vs=speaker>=0;vp=person>=0
      if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
@@ -108,10 +108,10 @@ def main():
  model.load_state_dict(torch.load(out/"manga-ai-checkpoint.pt",map_location=device,weights_only=False)["state_dict"]);model.eval()
  test_total=0;test_count=0;cer_errors_total=0;cer_characters_total=0;cer_count=0;mask_iou_total=0;kind_correct=0;kind_count=0;speaker_correct=0;speaker_count=0;person_correct=0;person_count=0
  with torch.no_grad():
-  for x,mask,kind,text,lens,speaker,person in loaders["test"]:
+  for x,mask,kind,text,lens,speaker,person,sample_ids in loaders["test"]:
    x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
    y=model(x);loss=bce(y["mask"],mask)+ce(y["kind"],kind)
-   lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0));il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
+   lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0),sample_ids);il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
    loss=loss+ctc(lp,text,il,lens)
    vs=speaker>=0;vp=person>=0
    if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
