@@ -528,3 +528,21 @@ CI:
 4. Добавить безопасное undo/restore для замены OCR bubbles при запуске агентного OCR.
 5. Расширить навигацию/редактирование с undo, tool audit log.
 6. Затем real visual model training/held-out/ONNX/inference; до этого система не является завершённым автономным visual Manga AI.
+
+
+## 2026-12-22 — Этап C13: undo/redo для агентного OCR и подтверждённые действия
+
+- После выполнения propose_run_ocr сохраняется снимок предыдущих BubbleOverlay. Добавлены Undo/Redo для последних 10 OCR замен на уровне MangaAIWorkspace; undo/redo применяют сохранённые bubbles обратно через App callback.
+- Сохраняется предупреждение о замене текущих OCR blocks до выполнения.
+- package.json version: 1.10.6 (внутренняя dev-версия).
+
+Коммиты:
+- OCR undo/redo: 016948462ab13c467be21c2623bb0daef13749da
+- package 1.10.6: dab98e4a6fe64533b587d1109770ebb14272ecc2
+
+Проверки:
+- Последний проверяемый Ubuntu run 51062805039 завершился failure без steps/logs; job log отсутствует. Windows run 51062805012 также failure без logs.
+- Новый код C12/C13 не проверен реальным TypeScript build или Windows runtime.
+- Не выдавать сборку пользователю.
+
+Следующий этап C14: добиться работающего CI/получить реальные логи; проверить compile/test; ручной OCR smoke test и Undo/Redo; добавить журнал действий агента и проверку действий; затем завершить визуальную модель (dataset, training, held-out, checkpoint, ONNX, production inference).
