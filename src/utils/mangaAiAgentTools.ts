@@ -37,6 +37,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'propose_dialogue',
   'propose_missed_bubble',
   'propose_run_ocr',
+  'propose_agent_settings',
   'propose_memory_note',
   'propose_text_correction',
 ] as const;
@@ -114,6 +115,23 @@ export function executeMangaAiAgentTool(
       dialogues: (structuredMemory?.dialogues || []).filter((item) => item.confirmed === true).slice(-100),
       needsReviewCount: (structuredMemory?.characters || []).filter((item) => item.confirmed !== true).length + (structuredMemory?.dialogues || []).filter((item) => item.confirmed !== true).length,
     } };
+  }
+  if (name === 'propose_agent_settings') {
+    const current = context.settings || {};
+    const getNumber = (key: string, argKey: string, min: number, max: number, fallback: number) => {
+      const proposed = args[argKey];
+      const existing = current[key];
+      const value = typeof proposed === 'number' ? proposed : typeof existing === 'number' ? existing : fallback;
+      return Math.round(Math.max(min, Math.min(max, value)) * (argKey === 'temperature' ? 100 : 1)) / (argKey === 'temperature' ? 100 : 1);
+    };
+    const settings = {
+      temperature: getNumber('agentTemperature', 'temperature', 0.05, 0.8, 0.15),
+      maxTokens: getNumber('agentMaxTokens', 'maxTokens', 120, 400, 300),
+      maxToolCalls: getNumber('agentMaxToolCalls', 'maxToolCalls', 1, 5, 3),
+      memoryItems: getNumber('agentMemoryItems', 'memoryItems', 4, 20, 12),
+    };
+    const action: MangaAiPendingAction = { type: 'update_agent_settings', settings };
+    return { result: { requiresUserConfirmation: true, proposedAction: 'update_agent_settings', settings }, pendingAction: action };
   }
   if (name === 'propose_run_ocr') {
     const pageId = context.currentPage?.id || context.readerSnapshot?.pageId || '';
