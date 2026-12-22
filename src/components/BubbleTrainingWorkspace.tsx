@@ -853,7 +853,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           polygon: item.polygon.map(([x, y]) => [x * image.width, y * image.height]),
           text: item.text, confirmed_by_user: true, source_kind: 'user_annotation',
           source_reference: 'Manga UI manual annotation',
-          speaker: item.speakerKind === 'character' && item.speakerId ? { kind: 'character', id: item.speakerId, status: 'confirmed' } : { kind: item.speakerKind, id: null, status: item.speakerKind === 'unknown' ? 'unknown' : 'confirmed' },
+          speaker: item.speakerKind === 'character' && item.speakerId ? { kind: 'character', id: item.speakerId, status: 'confirmed' } : { kind: item.speakerKind || (item.speakerId ? 'character' : 'unknown'), id: null, status: (item.speakerKind || (item.speakerId ? 'character' : 'unknown')) === 'unknown' ? 'unknown' : 'confirmed' },
           person: item.personId ? { id: item.personId, status: 'confirmed', age_category: 'unknown' } : { id: null, status: 'unknown', age_category: 'unknown' },
         }];
       });
