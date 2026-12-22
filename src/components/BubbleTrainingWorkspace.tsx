@@ -66,6 +66,34 @@ type WorkspaceSection =
   | 'extras';
 
 type DetectedGeometry = 'speech' | 'spiky' | 'rect_box' | null;
+type ManualAnnotationKind = 'speech_bubble' | 'spiky_bubble' | 'narrator_panel' | 'system_panel' | 'free_text' | 'face' | 'unknown';
+interface ManualAnnotation {
+  id: string;
+  seriesId: string;
+  pageId: string;
+  pageTitle: string;
+  kind: ManualAnnotationKind;
+  polygon: Array<[number, number]>;
+  text: string;
+  speakerId: string;
+  personId: string;
+  createdAt: number;
+}
+const MANUAL_ANNOTATIONS_KEY = 'manga-ai-manual-annotations-v1';
+function readManualAnnotations(): ManualAnnotation[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(MANUAL_ANNOTATIONS_KEY) || '[]');
+    return Array.isArray(value) ? value as ManualAnnotation[] : [];
+  } catch { return []; }
+}
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Не удалось прочитать изображение.'));
+    reader.onerror = () => reject(new Error('Ошибка чтения изображения.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 interface ScannedWindow {
   id: string;
@@ -355,6 +383,14 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [trainingPageSource, setTrainingPageSource] = useState<CanvasTileSet | null>(null);
   const [trainingPagePreview, setTrainingPagePreview] = useState('');
   const [trainingPageY, setTrainingPageY] = useState(0);
+  const [trainingPageIndex, setTrainingPageIndex] = useState(0);
+  const [annotationKind, setAnnotationKind] = useState<ManualAnnotationKind>('speech_bubble');
+  const [annotationText, setAnnotationText] = useState('');
+  const [annotationSpeakerId, setAnnotationSpeakerId] = useState('');
+  const [annotationPersonId, setAnnotationPersonId] = useState('');
+  const [annotationPoints, setAnnotationPoints] = useState<Array<[number, number]>>([]);
+  const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>(readManualAnnotations);
+  const [annotationStatus, setAnnotationStatus] = useState('Выберите страницу, поставьте минимум три точки по контуру и сохраните подтверждённую разметку.');
   const [trainingZoom, setTrainingZoom] = useState(3);
   const [trainingPageLoading, setTrainingPageLoading] = useState(false);
 
@@ -377,7 +413,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
 
   useEffect(() => {
     let cancelled = false;
-    const page = activeSeries?.pages[0];
+    const page = activeSeries?.pages[trainingPageIndex];
     setTrainingPageSource(null);
     setTrainingPagePreview('');
     setTrainingPageY(0);
@@ -394,15 +430,30 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         if (!cancelled) setTrainingPageLoading(false);
       });
     return () => { cancelled = true; };
-  }, [activeSeries?.id, activeSeries?.pages[0]?.id, section, settings.contrastMode]);
+  }, [activeSeries?.id, activeSeries?.pages[trainingPageIndex]?.id, trainingPageIndex, section, settings.contrastMode]);
+
+  useEffect(() => {
+    localStorage.setItem(MANUAL_ANNOTATIONS_KEY, JSON.stringify(manualAnnotations.slice(-5000)));
+  }, [manualAnnotations]);
+
+  useEffect(() => {
+    setTrainingPageIndex(0);
+    setTrainingPageY(0);
+    setAnnotationPoints([]);
+  }, [activeSeries?.id]);
+
+  const trainingCropHeight = Math.max(320, Math.round(1800 / trainingZoom));
+  const trainingCropY = trainingPageSource ? Math.max(0, Math.min(
+    Math.max(0, trainingPageSource.totalHeight - trainingCropHeight), trainingPageY
+  )) : 0;
+  const trainingCropActualHeight = trainingPageSource
+    ? Math.min(trainingCropHeight, trainingPageSource.totalHeight - trainingCropY)
+    : trainingCropHeight;
 
   useEffect(() => {
     if (!trainingPageSource) return;
-    const cropHeight = Math.max(320, Math.round(1800 / trainingZoom));
-    const y0 = Math.max(0, Math.min(
-      Math.max(0, trainingPageSource.totalHeight - cropHeight),
-      trainingPageY
-    ));
+    const cropHeight = trainingCropHeight;
+    const y0 = trainingCropY;
     const canvas = makeCropCanvas(trainingPageSource, {
       x0: 0,
       y0,
@@ -410,7 +461,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       y1: Math.min(trainingPageSource.totalHeight, y0 + cropHeight),
     }, 1800);
     setTrainingPagePreview(canvas.toDataURL('image/webp', 0.88));
-  }, [trainingPageSource, trainingPageY, trainingZoom]);
+  }, [trainingPageSource, trainingPageY, trainingZoom, trainingCropHeight, trainingCropY]);
 
 
 
@@ -711,6 +762,93 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setRecognitionStatus('Исправленный вариант перенесён в обучение текста и словарь OCR.');
   };
 
+  const addAnnotationPoint = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!trainingPageSource) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    setAnnotationPoints((current) => [...current, [
+      x,
+      (trainingCropY + y * trainingCropActualHeight) / trainingPageSource.totalHeight,
+    ]]);
+  };
+
+  const saveManualAnnotation = () => {
+    const page = activeSeries?.pages[trainingPageIndex];
+    if (!activeSeries || !page || annotationPoints.length < 3) {
+      setAnnotationStatus('Для сохранения области нужно минимум три точки контура.');
+      return;
+    }
+    if (annotationKind !== 'face' && !annotationText.trim()) {
+      setAnnotationStatus('Для текстовой области введите подтверждённую русскую транскрипцию.');
+      return;
+    }
+    const now = Date.now();
+    setManualAnnotations((current) => [...current, {
+      id: crypto.randomUUID(), seriesId: activeSeries.id, pageId: page.id, pageTitle: page.title,
+      kind: annotationKind, polygon: annotationPoints, text: annotationText.trim(),
+      speakerId: annotationSpeakerId.trim(), personId: annotationPersonId.trim(), createdAt: now,
+    }]);
+    setAnnotationPoints([]);
+    setAnnotationText('');
+    setAnnotationStatus('Разметка сохранена локально как подтверждённая пользователем. Весы модели не изменялись.');
+  };
+
+  const exportManualAnnotations = async () => {
+    if (!manualAnnotations.length) {
+      setAnnotationStatus('Пока нет сохранённых ручных аннотаций.');
+      return;
+    }
+    try {
+      const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
+      const images = [];
+      for (const pageId of pageIds) {
+        const pageSeries = seriesList.find((series) => series.pages.some((item) => item.id === pageId));
+        const page = pageSeries?.pages.find((item) => item.id === pageId);
+        if (!page || !pageSeries) continue;
+        const response = await fetch(page.imageSrc);
+        if (!response.ok) throw new Error('Не удалось получить изображение страницы ' + page.title);
+        const blob = await response.blob();
+        const bitmap = await createImageBitmap(blob);
+        const width = bitmap.width;
+        const height = bitmap.height;
+        bitmap.close();
+        const mime = blob.type === 'image/jpeg' ? 'image/jpeg' : blob.type === 'image/webp' ? 'image/webp' : 'image/png';
+        const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+        images.push({
+          id: page.id,
+          file_name: 'pages/' + page.id.replace(/[^a-zA-Z0-9_-]/g, '_') + '.' + extension,
+          width, height, split_group: pageSeries.id, data_url: await blobToDataUrl(blob),
+        });
+      }
+      const imageById = new Map(images.map((item) => [item.id, item]));
+      const annotations = manualAnnotations.flatMap((item) => {
+        const image = imageById.get(item.pageId);
+        if (!image) return [];
+        return [{
+          id: item.id, image_id: item.pageId, kind: item.kind,
+          polygon: item.polygon.map(([x, y]) => [x * image.width, y * image.height]),
+          text: item.text, confirmed_by_user: true, source_kind: 'user_annotation',
+          source_reference: 'Manga UI manual annotation',
+          speaker: item.speakerId ? { kind: 'character', id: item.speakerId, status: 'confirmed' } : { kind: 'unknown', id: null, status: 'unknown' },
+          person: item.personId ? { id: item.personId, status: 'confirmed', age_category: 'unknown' } : { id: null, status: 'unknown', age_category: 'unknown' },
+        }];
+      });
+      const pack = { format: 'manga-ai-annotation-pack', version: 1, exportedAt: new Date().toISOString(), images, annotations };
+      const blob = new Blob([JSON.stringify(pack)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Manga-AI-annotations-' + new Date().toISOString().slice(0, 10) + '.json';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setAnnotationStatus('Экспортировано: ' + images.length + ' изображений и ' + annotations.length + ' подтверждённых областей. Импортёр сохранит изображения и сформирует JSONL.');
+    } catch (error) {
+      setAnnotationStatus(error instanceof Error ? error.message : 'Не удалось экспортировать аннотации.');
+    }
+  };
+
   const updateMargin = (side: keyof FrameGeometryMarginsPx, value: number) => {
     setGeometryMargins((current) => ({ ...current, [side]: value }));
     setContourPolygon(undefined);
@@ -766,14 +904,17 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         </div>
       )}
 
-      {activeSeries?.pages[0] && (
+      {activeSeries?.pages[trainingPageIndex] && (
         <div className="shrink-0 rounded-xl border border-[#31506F] bg-[#0F1B2A] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-white">Увеличительный просмотр исходной страницы</div>
+              <div className="text-xs font-semibold text-white">Увеличительный просмотр и ручная разметка</div>
               <p className="mt-1 text-[10px] text-[#94A3B8]">Страница не растягивается. Показывается последовательный фрагмент исходника с перекрытием соседних участков.</p>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={trainingPageIndex} onChange={(event) => { setTrainingPageIndex(Number(event.target.value)); setTrainingPageY(0); setAnnotationPoints([]); }} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-1.5 text-[10px] text-white">
+                {activeSeries?.pages.map((page, index) => <option key={page.id} value={index}>Страница {index + 1}: {page.title}</option>)}
+              </select>
               {[1, 2, 3].map((zoom) => (
                 <button key={zoom} type="button" onClick={() => { setTrainingZoom(zoom); setTrainingPageY(0); }} className={'rounded-md px-2.5 py-1.5 text-[10px] font-semibold ' + (trainingZoom === zoom ? 'bg-[#2563EB] text-white' : 'bg-[#1E293B] text-[#CBD5E1]')}>
                   {zoom}×
@@ -789,13 +930,53 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           <div className="mt-2 flex min-h-[240px] max-h-[68vh] items-center justify-center overflow-hidden rounded-lg bg-[#080C12] p-2">
             {trainingPageLoading ? (
               <span className="text-xs text-[#94A3B8]">Подготовка исходной страницы без изменения пропорций…</span>
-            ) : trainingPagePreview ? (
-              <img src={trainingPagePreview} alt="Увеличенный фрагмент исходной страницы" className="max-h-[64vh] max-w-full object-contain" />
+            ) : trainingPagePreview && trainingPageSource ? (
+              <div className="relative inline-block max-h-[64vh] max-w-full">
+                <img src={trainingPagePreview} alt="Увеличенный фрагмент исходной страницы" className="block max-h-[64vh] max-w-full object-contain" />
+                <svg
+                  viewBox={`0 0 ${trainingPageSource.width} ${trainingCropActualHeight}`}
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 h-full w-full cursor-crosshair"
+                  onClick={addAnnotationPoint}
+                >
+                  {annotationPoints.length > 0 && (
+                    <>
+                      <polyline
+                        points={annotationPoints.map(([x, y]) => `${x * trainingPageSource.width},${y * trainingPageSource.totalHeight - trainingCropY}`).join(' ')}
+                        fill="none" stroke="#22D3EE" strokeWidth={Math.max(2, trainingPageSource.width / 500)}
+                      />
+                      {annotationPoints.map(([x, y], index) => <circle key={index} cx={x * trainingPageSource.width} cy={y * trainingPageSource.totalHeight - trainingCropY} r={Math.max(4, trainingPageSource.width / 180)} fill="#F59E0B" />)}
+                    </>
+                  )}
+                </svg>
+              </div>
             ) : (
               <span className="text-xs text-[#FCA5A5]">Не удалось подготовить увеличенный фрагмент.</span>
             )}
           </div>
-          <p className="mt-2 text-[9px] leading-relaxed text-[#94A3B8]">Шаг прокрутки — 75% высоты фрагмента: соседние участки перекрываются на 25%. Масштабирование выполняется только при просмотре; исходное изображение и координаты не меняются.</p>
+          <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+            <select value={annotationKind} onChange={(event) => setAnnotationKind(event.target.value as ManualAnnotationKind)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white">
+              <option value="speech_bubble">Обычное облачко</option><option value="spiky_bubble">Шипастое облачко</option><option value="narrator_panel">Рассказчик</option><option value="system_panel">Системное окно</option><option value="free_text">Свободный текст</option><option value="face">Лицо персонажа</option><option value="unknown">Неизвестная область</option>
+            </select>
+            <input value={annotationSpeakerId} onChange={(event) => setAnnotationSpeakerId(event.target.value)} placeholder="ID говорящего (если известен)" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
+            <textarea value={annotationText} onChange={(event) => setAnnotationText(event.target.value)} rows={2} placeholder="Точная русская транскрипция без догадок" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
+            <input value={annotationPersonId} onChange={(event) => setAnnotationPersonId(event.target.value)} placeholder="ID изображённого персонажа (если подтверждён)" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setAnnotationPoints((current) => current.slice(0, -1))} disabled={!annotationPoints.length} className="rounded-md border border-[#334155] px-3 py-1.5 text-[10px] text-white disabled:opacity-40">Убрать точку</button>
+            <button type="button" onClick={() => setAnnotationPoints([])} disabled={!annotationPoints.length} className="rounded-md border border-[#334155] px-3 py-1.5 text-[10px] text-white disabled:opacity-40">Очистить контур</button>
+            <button type="button" onClick={saveManualAnnotation} disabled={annotationPoints.length < 3} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">Подтвердить область</button>
+            <button type="button" onClick={() => void exportManualAnnotations()} disabled={!manualAnnotations.length} className="rounded-md border border-[#0F766E] px-3 py-1.5 text-[10px] text-[#99F6E4] disabled:opacity-40">Экспорт набора разметки</button>
+          </div>
+          <p className="mt-2 text-[9px] leading-relaxed text-[#94A3B8]">Точки ставятся по увеличенному фрагменту, но сохраняются в нормализованных координатах исходной страницы. Шаг прокрутки — 75% высоты фрагмента: перекрытие соседних участков 25%. {annotationStatus}</p>
+          <div className="mt-2 max-h-24 space-y-1 overflow-y-auto">
+            {manualAnnotations.filter((item) => item.seriesId === activeSeries?.id).slice(-12).map((item) => (
+              <div key={item.id} className="flex items-center justify-between gap-2 rounded-md bg-[#080C12] px-2 py-1 text-[9px] text-[#CBD5E1]">
+                <span className="truncate">Стр. {activeSeries?.pages.findIndex((page) => page.id === item.pageId) + 1} · {item.kind} · {item.text || 'область лица'}</span>
+                <button type="button" onClick={() => setManualAnnotations((current) => current.filter((entry) => entry.id !== item.id))} className="text-[#FCA5A5]">Удалить</button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
