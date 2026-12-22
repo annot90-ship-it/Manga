@@ -54,6 +54,7 @@ interface BubbleTrainingWorkspaceProps {
   selectedSeriesId: string;
   settings: AppSettings;
   onUpdateSettings: (next: AppSettings) => void;
+  onSelectSeries: (seriesId: string) => void;
   onOpenClassicTraining: () => void;
 }
 
@@ -355,6 +356,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   selectedSeriesId,
   settings,
   onUpdateSettings,
+  onSelectSeries,
   onOpenClassicTraining,
 }) => {
   const activeSeries =
@@ -892,6 +894,16 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <select
+            value={activeSeries?.id || ''}
+            onChange={(event) => onSelectSeries(event.target.value)}
+            className="max-w-[220px] rounded-lg border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"
+            aria-label="Выбрать мангу для обучения"
+          >
+            {seriesList.map((series) => (
+              <option key={series.id} value={series.id}>{series.title} · {series.pages.length} стр.</option>
+            ))}
+          </select>
           {isScanning ? (
             <button
               type="button"

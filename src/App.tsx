@@ -853,6 +853,7 @@ export function App() {
               selectedSeriesId={selectedSeriesId}
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
+              onSelectSeries={(id) => { setSelectedSeriesId(id); setPageIndex(0); }}
               onOpenClassicTraining={() => setActiveTab('training')}
             />
           )}
