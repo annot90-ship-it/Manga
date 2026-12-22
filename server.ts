@@ -666,6 +666,7 @@ async function startServer() {
           pages?: Array<{ id?: string; index?: number; title?: string; caption?: string; bubbles?: Array<{ speaker?: string; text?: string }> }>;
         } | null;
         currentPage?: { id?: string; index?: number; title?: string; caption?: string; bubbles?: Array<{ speaker?: string; text?: string }> } | null;
+        readerSnapshot?: { seriesId?: string; seriesTitle?: string; pageId?: string; pageTitle?: string; blocks?: Array<{ id?: number; text?: string; frameKind?: string; confidence?: number; bbox?: { x0: number; y0: number; x1: number; y1: number } }> } | null;
         settings?: Record<string, unknown>;
       };
     };
@@ -702,7 +703,8 @@ async function startServer() {
         const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
         const currentPage = safeContext.currentPage && typeof safeContext.currentPage === 'object' ? safeContext.currentPage : null;
         const settings = safeContext.settings && typeof safeContext.settings === 'object' ? safeContext.settings : {};
-        const toolNames = ['get_current_page_context', 'get_current_settings', 'get_manga_overview', 'search_manga_pages', 'get_user_memory'];
+        const readerSnapshot = safeContext.readerSnapshot && typeof safeContext.readerSnapshot === 'object' ? safeContext.readerSnapshot : null;
+        const toolNames = ['get_current_page_context', 'get_current_settings', 'get_manga_overview', 'search_manga_pages', 'search_ocr_text', 'get_user_memory'];
         const executeTool = (name: string, args: Record<string, unknown>) => {
           if (name === 'get_current_page_context') {
             return currentPage || { available: false, message: 'Страница не выбрана.' };
@@ -728,6 +730,14 @@ async function startServer() {
             }).slice(0, 10);
             return { query, matchCount: hits.length, hits };
           }
+          if (name === 'search_ocr_text') {
+            const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
+            if (!query) return { error: 'Для поиска требуется непустой query.' };
+            const blocks = Array.isArray(readerSnapshot?.blocks) ? readerSnapshot.blocks : [];
+            const hits = blocks.filter((block) => typeof block.text === 'string' && block.text.toLocaleLowerCase('ru').includes(query))
+              .slice(0, 20).map((block) => ({ id: block.id, text: block.text, frameKind: block.frameKind, confidence: block.confidence, bbox: block.bbox }));
+            return { pageTitle: readerSnapshot?.pageTitle || null, query, matchCount: hits.length, hits };
+          }
           if (name === 'get_user_memory') return memory.slice(-20);
           return { error: 'Инструмент не разрешён.' };
         };
@@ -735,11 +745,11 @@ async function startServer() {
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
           'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
           'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
-          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), get_user_memory. Не придумывай другие инструменты.',
+          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory. Не придумывай другие инструменты.',
           'После получения результата инструмента используй только его фактические данные. Максимум 3 вызова инструментов за ответ.',
           'Не утверждай, что изменил страницу, обучил веса, распознал изображение или выполнил запись: доступные сейчас инструменты только читают переданный контекст.',
           'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
-          'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: series ? { id: series.id, title: series.title, pageCount: series.pageCount } : null, currentPage, settings }),
+          'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: series ? { id: series.id, title: series.title, pageCount: series.pageCount } : null, currentPage, readerSnapshot: readerSnapshot ? { seriesTitle: readerSnapshot.seriesTitle, pageTitle: readerSnapshot.pageTitle, blockCount: readerSnapshot.blocks?.length || 0 } : null, settings }),
           memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
         ].filter(Boolean).join('\n\n');
         const session = new LlamaChatSession({
