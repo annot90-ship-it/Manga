@@ -928,3 +928,12 @@ Check fresh AI and Windows workflows on latest C26 HEAD; previous runs frequentl
 Repo `annot90-ship-it/Manga`, main, version 1.10.24. C26 fixed corpus-weighted CER. C27 updates `.github/workflows/ai-tests.yml`: py_compile now includes evaluation_metrics.py and ONNX exporter; Python unittest discovery runs `test_manga_ai_evaluation_metrics.py` and `test_manga_ai_onnx_export_contract.py` alongside importer tests. This ensures the new metrics/import compatibility/CTC alphabet checks and ONNX output shape contract are actually exercised by CI. Version bumped and changelog updated; production OCR/TTS unchanged.
 
 C27 workflow commit `2d76caa`; version `cfc405f`; changelog `41207c4`; progress/handoff commits should be verified. Check fresh AI CI and Windows installer workflow after C27. Previous rapid push runs were cancelled as superseded; no confirmed C26/C25 CI pass claimed. Next: fix CI failures if any; inspect report edge cases, ONNX parity/checkpoint metadata and dataset split constraints. No verified annotations across 3+ independent split_group or trained visual checkpoint. Do not fake labels, integrate visual AI into production OCR, or issue intermediate installer.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C28 / CTC target length guard
+
+Repo `annot90-ship-it/Manga`, main, version 1.10.25. C27 wired new Python evaluation metrics and ONNX output contract unit tests into `.github/workflows/ai-tests.yml`, added py_compile coverage for metrics/exporter. C28 fixes impossible CTC target labels: model output width is image_size/16 after four stride-2 conv layers; trainer calls `validate_ctc_lengths()` before CTC loss on train/validation and held-out test, rejecting labels longer than available steps instead of silent zero loss under `zero_infinity=True`. Added tests; README/CHANGELOG/version bumped.
+
+C28 commits: trainer `dc14724`; test `fbdeb44`; version `1046da3`; changelog `1e190b2`; README `5381305`; progress/handoff commits should be checked. CI runs are frequently cancelled because rapid subsequent pushes trigger concurrency cancel-in-progress. Check latest AI/Windows workflows; distinguish cancelled from failure/success.
+
+Next: verify CTC output time length and ONNX parity contract; check whether errors should report sample IDs rather than per-batch indices, then checkpoint/report schema and ONNX metadata. No human-confirmed dataset across 3+ independent split_group or trained checkpoint. No fabricated labels; no visual AI production integration; production OCR/TTS unchanged; do not give interim build.
