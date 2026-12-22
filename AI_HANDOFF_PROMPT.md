@@ -1,3 +1,13 @@
+## СВЕЖЕЕ ОБНОВЛЕНИЕ — этап B1: единая схема данных и shared model baseline (2026-12-22)
+
+Последний HEAD после добавления файлов этапа: `70e6f4d5e963221d62fef9b5203cac81154db9c9`. Прочитать свежую запись в `AI_PROGRESS_LOG.md`.
+
+Добавлены: `schemas/manga-ai-sample.schema.json`, `scripts/validate-manga-ai-dataset.mjs`, `training/train_shared_model.py`, `training/README.md`. Один общий visual encoder с головами region mask, region kind, Russian CTC text, speaker и person. Supervised OCR принимает только подтверждённые пользователем непустые транскрипции. Split делается по `split_group`, нужно минимум три независимые группы.
+
+Это обучаемый baseline, не готовая модель. Датасет в репозитории пока не найден, checkpoint/метрики/ONNX отсутствуют. Текущий production OCR и TTS не тронуты; приложение остаётся v1.8.0. Следующий шаг — синтаксические/CI проверки, импорт реальных подтверждённых annotations, аудит датасета, затем GPU training и held-out test. Не подключать baseline к ReaderWorkspace до прохождения тестов и регрессионного сравнения.
+
+---
+
 ## СВЕЖИЙ АУДИТ ПЕРЕД РЕАЛИЗАЦИЕЙ ЕДИНОЙ MANGA AI — 2026-12-22
 
 Обязательно прочитать `AI_PROGRESS_LOG.md`: там зафиксирован фактический аудит HEAD `c46246e`, состав текущих OCR/AI модулей, найденные и отсутствующие веса, данные, тесты, состояние сборки и точный следующий шаг.
