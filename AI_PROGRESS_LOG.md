@@ -236,3 +236,36 @@
 - Поэтому это C1, а не готовый автономный агент. Не выдавать пользователю сборку.
 
 Следующий этап C2: добавить долговременную структурированную базу памяти Manga AI (не только localStorage notes), устойчивые карточки персонажей/реплик и версионированный .mangaai backup, включающий OCR corrections, character memory, confirmed samples, manifest, hashes, merge/restore. Затем расширять инструменты агента на подтверждённые действия приложения и AI settings. После этого — закончить ручную разметку и реальную visual model training/evaluation/inference. Не выпускать пользовательскую сборку до выполнения всех критериев MASTER PROMPT.
+
+
+## 2026-12-22 — Этап C2: структурированная память и архив .mangaai v2
+
+Реализовано:
+- Добавлен src/utils/mangaAiMemoryStore.ts: локальная структурированная БД Manga AI с устойчивыми ID карточек персонажей, алиасами/описаниями, репликами, привязкой к seriesId/pageId и отдельными записями confirmedExamples. Нормализация ограничивает размеры и типы полей; merge объединяет по ID и схлопывает совпадающие имена персонажей.
+- Агент получил инструменты get_character_memory, propose_character и propose_dialogue. Предложения карточек и реплик сохраняются только после явного подтверждения пользователя в UI.
+- UI позволяет просматривать/добавлять подтверждённые карточки персонажей и сохраняет подтверждённые реплики с ID серии/страницы и ссылкой на карточку говорящего.
+- .mangaai экспортирован в версию 2: chat, unstructured notes, structuredMemory, OCR corrections DB. Добавлена SHA-256 integrity checksum; импорт v2 проверяет checksum до применения данных. Импорт v1 сохранён для совместимости. Импорт объединяет память и OCR rules, не удаляя текущие данные.
+- Payload структурированной памяти ограничен последними 100 карточками/репликами на запрос агента; OCR snapshot отправляется только если совпадает с текущей активной страницей.
+- Добавлены тесты merge/normalization памяти и подтверждаемых предложений агента. package.json version: 1.8.9 (внутренняя dev-версия).
+
+Ключевые коммиты C2:
+- memory store: 684472ea1abe34e38f10c4fbe68e28a03d02f783
+- agent character memory tools: 82abdd93787efa43913ac1a7e1e9d461cd7ef0c4
+- structured memory UI: 12afbc0d9a4fbe886aa957175173faf184257424
+- memory store tests: c9de303c18e291f6f7d43a74124b9342d41cf473
+- character tool tests: 5c349aaf3cae4d6931af5b9808a786579c3e22c5
+- dialogue proposal tools: cdde618e57c6515eb23b11b9420c480ef4cdb283
+- dialogue confirmation UI: ee391ee9c8aa988ca8e0da23318a9f3236c260c3
+- dialogue tool tests: f028ecb13fd13b6133b163efdf5ac8e4b931886f
+- archive v2/checksum/merge: 9958f695c9fb83920d32abfa05f30141ca86a4bb
+- active-page OCR guard: 530e6832e0d6fe27c97d418f33968fa118089a36
+
+Ограничения:
+- confirmedExamples пока являются структурированными ссылками/статусами, а не полноценным импортом изображений/полигонов в training JSONL; фактический train pipeline ещё требует отдельного связующего этапа.
+- Нет визуальных embeddings/checkpoint/ONNX и автоматического face matching; карточки персонажей пока подтверждаются вручную/через предложение агента.
+- Dialogue memory пока добавляет подтверждённые записи, но автоматическое сопоставление реплик из всей главы и полная база speaker graph не реализованы.
+- Архив v2 не включает веса языковой/визуальной модели и не переносит сами исходные файлы манги. Это перенос памяти и OCR correction DB.
+- Проверки GitHub Actions для последнего HEAD ещё не подтверждены. Не заявлять compile/tests/installer success.
+- Не выпускать пользователю промежуточную сборку.
+
+Следующий шаг C3: связать подтверждённые OCR/character/dialogue records с существующим training annotation JSONL без ложной маркировки predictions; построить контролируемый editor workflow для polygon/text/speaker/person labels и export dataset; добавить тесты архива checksum/merge. Параллельно расширить agent toolset на безопасное чтение OCR correction rules и адресное редактирование только через confirmation. Далее — визуальный training/evaluation/inference; пока нет подтверждённого набора, нельзя заявлять visual AI готовым.
