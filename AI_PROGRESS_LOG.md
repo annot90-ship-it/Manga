@@ -626,3 +626,12 @@ HEAD до этапа: ac4fbba5d50b047c30d0613aefde3a8102ffdfbc, main, package ve
 
 
 Проверка C15: Ubuntu CI run 51109410824 на HEAD c3b39b1 завершился SUCCESS: TypeScript, OCR tests, dataset tests, agent tools, memory/archive и action-log tests. Windows run 51109410849 на том же HEAD ещё выполняет установку Electron и далее должен пройти Qwen runtime test и NSIS build; окончательный статус пока не подтверждён.
+
+
+## 2026-12-22 — Этап C16: ограниченная отмена/повтор действий памяти
+
+Исходный HEAD: c415cd7a058c261e4c61e685bcea55435de7fade, version 1.10.11. C15 Windows CI run 51109905482 завершился SUCCESS: Qwen grammar tool-routing smoke test, type-check, OCR tests, dataset tests и NSIS installer build прошли. Release steps были skipped, так как push был не по тегу; артефактов в Actions нет.
+
+C16 / v1.10.12 добавляет allowlisted undo snapshots для подтверждённых добавлений заметок, карточек персонажей и реплик, а также смены настроек агента. Undo удаляет только объект по стабильному ID; redo возвращает исходный объект с проверкой на дубликат. Снимки остаются в журнале действий и архиве .mangaai v2. Добавлены UI-команды отмены/повтора и проверки структуры.
+
+Ограничения: не добавлена отмена удаления уже существующих записей, OCR corrections, missed bubbles, импорта архива и изменения страниц. OCR undo/redo остаётся отдельным механизмом. Не заявлять универсальную отмену. CI для v1.10.12 ещё не выполнен.
