@@ -790,3 +790,10 @@
 - Trainer now raises a clear ValueError instead of allowing CTCLoss(zero_infinity=True) to silently zero text loss for impossible samples.
 - Added unit tests for accepted and rejected target lengths.
 - Version 1.10.24 → 1.10.25. Model architecture and production OCR/TTS unchanged.
+
+
+## v1.10.27 — Fix trainer import syntax in CI
+
+- Corrected `training/train_shared_model.py` where the C29 import fallback was accidentally committed with literal `\\n` escape sequences, causing Python SyntaxError during CI `py_compile`.
+- Restored valid multiline `try/except ModuleNotFoundError` import syntax; no training logic, model architecture, production OCR or TTS changed.
+- Version 1.10.26 → 1.10.27. CI rerun is required to confirm the fix.
