@@ -23,7 +23,8 @@ for(const [i,raw] of fs.readFileSync(manifestArg,"utf8").split(/\r?\n/).entries(
  if(!["confirmed","needs_review","prediction","rejected"].includes(r.transcript?.status))fail("invalid transcript.status");
  if(!["user_annotation","user_correction","imported_annotation","teacher_proposal"].includes(r.source?.kind))fail("invalid source.kind");
  if(typeof r.source?.confirmed_by_user!=="boolean")fail("source.confirmed_by_user must be boolean");
- const userConfirmed=r.transcript?.status==="confirmed"&&r.source?.confirmed_by_user;
+ if(r.source?.kind==="teacher_proposal"&&(r.transcript?.status==="confirmed"||r.source?.confirmed_by_user===true))fail("teacher_proposal cannot be marked as user-confirmed ground truth");
+ const userConfirmed=r.transcript?.status==="confirmed"&&r.source?.confirmed_by_user===true&&r.source?.kind!=="teacher_proposal";
  if(userConfirmed&&r.transcript.text.trim())stats.confirmed++;
  if(userConfirmed&&(r.transcript.text.trim()||r.region?.kind==="face")){
   stats.trainableSamples++;
