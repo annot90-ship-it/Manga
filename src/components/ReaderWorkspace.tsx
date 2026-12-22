@@ -163,7 +163,18 @@ import {
   type CatalogModalTab,
 } from './DictionaryAndWindowsModal';
 import { WindowShapePreview } from './WindowShapePreview';
-import { joinHyphenatedWraps, type SpeakerGender } from '../utils/voiceAi';
+import {
+  analyzeDialogueLine,
+  joinHyphenatedWraps,
+  type SpeakerGender,
+} from '../utils/voiceAi';
+import {
+  VISUAL_SEG_META,
+  filterTextRegionsByIgnoreMask,
+  mapVisualClassToFrameKind,
+  runVisualSegmentationOnCanvas,
+  type VisualRegionDetection,
+} from '../utils/visualModelInference';
 import type { VoiceProfilesMap } from '../utils/voiceProfiles';
 
 interface ReaderWorkspaceProps {
@@ -433,6 +444,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   } | null>(null);
 
   const [ocrResult, setOcrResult] = useState<OcrRunResult | null>(null);
+  const [visualModelRegions, setVisualModelRegions] = useState<VisualRegionDetection[]>([]);
 
   useEffect(() => {
     if (!activeSeries || !activePage) return;
@@ -691,6 +703,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       readBlockKeysRef.current.clear();
       setReadMemoryCount(0);
       setOcrResult(null);
+      setVisualModelRegions([]);
       setScanStatus('Готово к распознаванию');
     } else if (fullPageOcrRef.current?.result) {
       const count = fullPageOcrRef.current.result.groupedBlocks.length;
@@ -1192,31 +1205,145 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               setScanProgress(0.25);
               setScanStatus('Захват текста с экрана...');
             }
-
             const activeDbForOcr = loadCorrectionsDb();
-            const stripRes = await runComicOcr({
-              canvas: tileSet,
-              page,
-              lang,
-              direction: dir,
-              mode: settingsRef.current.pipelineMode,
-              selectionMode: 'combined',
-              regionY: { y0, y1 },
-              userWords: getUserLearnedWordSet(activeDbForOcr),
-              frameTemplates: activeDbForOcr.frameTemplates,
-              signal,
-              onProgress: (st, pct) => {
-                if (!background) {
-                  setScanStatus(st);
-                  setScanProgress(pct);
-                } else if (liveReadingRef.current) {
-                  const normalizedProgress = pct > 1 ? pct / 100 : pct;
-                  setPlaybackStatus(
-                    `${st} · ${Math.round(Math.max(0, Math.min(1, normalizedProgress)) * 100)}%`
-                  );
+            let stripRes: OcrRunResult;
+            if (settingsRef.current.detectionEngine === 'onnx_segmentation') {
+              if (!background) {
+                setScanStatus('Офлайн ONNX-сегментация полосы...');
+              }
+              const segRes = await runVisualSegmentationOnCanvas({
+                sourceWidth: tileSet.width,
+                sourceHeight: tileSet.totalHeight,
+                rangeY: { y0, y1 },
+                drawRegionTo: (sx, sy, sw, sh, ctx, dx, dy, dw, dh) =>
+                  drawTileSetRegion(tileSet, sx, sy, sw, sh, ctx, dx, dy, dw, dh),
+                signal,
+              });
+              if (segRes.ok) {
+                const segRegionsInBand = segRes.regions;
+                setVisualModelRegions((prev) => {
+                  const kept = prev.filter((r) => r.bbox.y1 < y0 || r.bbox.y0 > y1);
+                  return [...kept, ...segRegionsInBand];
+                });
+                const textTargets = filterTextRegionsByIgnoreMask(segRegionsInBand).sort(
+                  (a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0
+                );
+                const userWords = getUserLearnedWordSet(activeDbForOcr);
+                const onnxBlocks: OcrGroupedBlock[] = [];
+                const onnxLines: OcrLineBox[] = [];
+                let previousGender: SpeakerGender = 'male';
+                for (let idx = 0; idx < textTargets.length; idx++) {
+                  if (signal?.aborted) break;
+                  const target = textTargets[idx];
+                  if (!background) {
+                    setScanStatus(`ONNX: распознавание области ${idx + 1}/${textTargets.length}...`);
+                  }
+                  const crop = await runOcrOnSingleCropWithMeta(tileSet, target.bbox, lang, userWords, {
+                    expandPx: 2,
+                  });
+                  const cleanText = crop.text.trim();
+                  if (!cleanText) continue;
+                  const frameKind = mapVisualClassToFrameKind(target.kind);
+                  const isNarrationBox =
+                    target.kind === 'narrator_panel' || target.kind === 'system_panel';
+                  const voice = analyzeDialogueLine({
+                    text: cleanText,
+                    mode: settingsRef.current.pipelineMode,
+                    previousGender,
+                    isNarrationBox,
+                    frameKind,
+                  });
+                  previousGender = voice.gender;
+                  const id = idx + 1;
+                  onnxBlocks.push({
+                    id,
+                    text: cleanText,
+                    gender: voice.gender,
+                    emotion: voice.emotion,
+                    genderReason: `ONNX (${VISUAL_SEG_META[target.kind].label}) · ${voice.reason}`,
+                    aiConfidence: Math.round(target.score * 100),
+                    confidence: Math.round(target.score * 100),
+                    frameKind,
+                    bbox: target.bbox,
+                    contourPolygon: crop.contourPolygon,
+                  });
+                  onnxLines.push({
+                    id: `onnx-${target.id}`,
+                    order: id,
+                    bubbleGroup: id,
+                    text: cleanText,
+                    confidence: Math.round(target.score * 100),
+                    bbox: target.bbox,
+                    inferredGender: voice.gender,
+                  });
                 }
-              },
-            });
+                stripRes = {
+                  lines: onnxLines,
+                  groupedBlocks: onnxBlocks,
+                  elapsedMs: segRes.elapsedMs,
+                  warnings: [],
+                  modeUsed: settingsRef.current.pipelineMode,
+                };
+              } else {
+                const warnMsg = segRes.modelMissing
+                  ? 'Локальная ONNX-модель ещё не импортирована — использован запасной классический OCR.'
+                  : segRes.error || 'Ошибка ONNX-модели — использован запасной классический OCR.';
+                if (!background) {
+                  setScanStatus(warnMsg);
+                }
+                const fallback = await runComicOcr({
+                  canvas: tileSet,
+                  page,
+                  lang,
+                  direction: dir,
+                  mode: settingsRef.current.pipelineMode,
+                  selectionMode: 'combined',
+                  regionY: { y0, y1 },
+                  userWords: getUserLearnedWordSet(activeDbForOcr),
+                  frameTemplates: activeDbForOcr.frameTemplates,
+                  signal,
+                  onProgress: (st, pct) => {
+                    if (!background) {
+                      setScanStatus(st);
+                      setScanProgress(pct);
+                    } else if (liveReadingRef.current) {
+                      const normalizedProgress = pct > 1 ? pct / 100 : pct;
+                      setPlaybackStatus(
+                        `${st} · ${Math.round(Math.max(0, Math.min(1, normalizedProgress)) * 100)}%`
+                      );
+                    }
+                  },
+                });
+                stripRes = {
+                  ...fallback,
+                  warnings: [warnMsg, ...fallback.warnings],
+                };
+              }
+            } else {
+              stripRes = await runComicOcr({
+                canvas: tileSet,
+                page,
+                lang,
+                direction: dir,
+                mode: settingsRef.current.pipelineMode,
+                selectionMode: 'combined',
+                regionY: { y0, y1 },
+                userWords: getUserLearnedWordSet(activeDbForOcr),
+                frameTemplates: activeDbForOcr.frameTemplates,
+                signal,
+                onProgress: (st, pct) => {
+                  if (!background) {
+                    setScanStatus(st);
+                    setScanProgress(pct);
+                  } else if (liveReadingRef.current) {
+                    const normalizedProgress = pct > 1 ? pct / 100 : pct;
+                    setPlaybackStatus(
+                      `${st} · ${Math.round(Math.max(0, Math.min(1, normalizedProgress)) * 100)}%`
+                    );
+                  }
+                },
+              });
+            }
 
             if (signal?.aborted) break;
 
@@ -4925,6 +5052,50 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                   );
                 });
               })()}
+
+              {/* Offline ONNX Visual Segmentation Overlay */}
+              {settings.showVisualModelOverlay &&
+                settings.detectionEngine === 'onnx_segmentation' &&
+                visualModelRegions.length > 0 &&
+                canvasDims.w > 0 &&
+                canvasDims.h > 0 && (
+                  <svg
+                    viewBox={`0 0 ${canvasDims.w} ${canvasDims.h}`}
+                    preserveAspectRatio="none"
+                    className="pointer-events-none absolute inset-0 h-full w-full"
+                  >
+                    {visualModelRegions.map((reg) => {
+                      const meta = VISUAL_SEG_META[reg.kind];
+                      const w = Math.max(8, reg.bbox.x1 - reg.bbox.x0);
+                      const h = Math.max(8, reg.bbox.y1 - reg.bbox.y0);
+                      const isIgnored = reg.kind === 'ignore_region';
+                      return (
+                        <g key={reg.id}>
+                          <rect
+                            x={reg.bbox.x0}
+                            y={reg.bbox.y0}
+                            width={w}
+                            height={h}
+                            rx={4}
+                            fill={isIgnored ? 'rgba(239,68,68,0.16)' : 'rgba(56,189,248,0.08)'}
+                            stroke={meta.color}
+                            strokeWidth={isIgnored ? 2 : 1.75}
+                            strokeDasharray={isIgnored ? '6 4' : undefined}
+                          />
+                          <text
+                            x={reg.bbox.x0 + 4}
+                            y={Math.max(12, reg.bbox.y0 + 12)}
+                            fill={meta.color}
+                            fontSize={11}
+                            fontWeight={600}
+                          >
+                            {meta.label} ({Math.round(reg.score * 100)}%)
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
 
               {/* Reader Mode SVG Highlight Overlay (non-interactive) */}
               {!isTrainingMode &&

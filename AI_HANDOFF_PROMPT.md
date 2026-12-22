@@ -1,3 +1,40 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C49 / офлайн ONNX-сегментация и аугментации реализованы / v1.11.0
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.11.0`.
+
+### Что сделано в C49 (все 4 пункта плана C48 реализованы)
+1. **`training/train_shared_model.py`, `training/export_onnx_and_check_parity.py`, `tests/test_manga_ai_onnx_export_contract.py`:**
+   - Добавлена компактная U-Net модель `MangaSegNet-v1` (10 классов: `background` + 9 `KINDS`), тайловый датасет `PageTileSegDataset` (перекрытие 25%, без искажения пропорций) и режим `--mode segmentation` (сохраняя `--mode shared` по умолчанию).
+   - Добавлены аугментации (только на `train`): зеркало H/V, повороты 90°/180°/270° и ±15°, масштаб и умеренное растяжение/сжатие по осям, яркость/контраст/резкость/лёгкий шум (`--augment`).
+   - Экспортёр поддерживает `MangaSegNet-v1` → ONNX opset 17 с динамическим batch, `onnx.checker` и CPU parity `.parity.json`.
+   - Добавлены contract-тесты `ExportSegOutputs` и аугментаций.
+2. **`server.ts`, `package.json`:**
+   - Добавлены эндпоинты `/api/visual-model/status`, `/api/visual-model/file`, `POST /api/visual-model/import` (проверка `.onnx`, ≤80 МБ, protobuf header `0x08`, SHA-256, атомарная запись) и `DELETE /api/visual-model`.
+   - `/api/models/status` теперь показывает `ort.wasm.min.mjs` и `visual-model.onnx` (imported/bundled/missing).
+   - `/api/manga-ai/training/start` поддерживает `mode` (`segmentation` | `shared`) и `augment`.
+   - `package.json`: версия `1.10.44` → `1.11.0`; `public/models/**/*` добавлен в `build.files`.
+3. **`src/utils/visualModelInference.ts`, `src/types/manga.ts`, `src/utils/appSettings.ts`:**
+   - Создан 100% офлайн инференс на встроенном `onnxruntime-web` (`/ort/`, без CDN): тайлы без искажения пропорций, softmax-порог, connected components, слияние пересекающихся областей и фильтр `filterTextRegionsByIgnoreMask`.
+   - В `AppSettings` добавлены `detectionEngine` (`'classic_ocr' | 'onnx_segmentation'`, по умолчанию `'classic_ocr'`) и `showVisualModelOverlay` (`true`).
+4. **`src/components/ReaderWorkspace.tsx`, `src/components/BubbleTrainingWorkspace.tsx`:**
+   - В читалке при `detectionEngine === 'onnx_segmentation'` сначала запускается локальная ONNX-модель, затем в Tesseract передаются только текстовые области (исключая `ignore_region`), рисуется опциональный SVG-оверлей классов. Если `.onnx` не загружен — показывается честное предупреждение и срабатывает запасной классический OCR. Silero v5 RU TTS не тронут.
+   - Во вкладке «Обучение → Модель ИИ» добавлены «Офлайн-готовность программы», «Визуальная ONNX-модель» (импорт с диска, удаление, переключатель движка, оверлей, кнопка «Проверить на текущей странице») и выбор режима обучения с аугментациями.
+
+### Проверенные тесты в этой среде
+- `compile_applet` (Vite build): **PASS**
+- `lint_applet` (`tsc --noEmit`): **PASS**
+- `npm run test:ocr`: **PASS**
+- `npm run test:ai-dataset`: **PASS (7/7)**
+- `npm run test:ai-agent`: **PASS (35/35)**
+- `python3 -m py_compile` (`train_shared_model.py`, `export_onnx_and_check_parity.py`, `test_manga_ai_onnx_export_contract.py`): **PASS**
+- **NEEDS CI (ML-зависимости отсутствуют в Web-контейнере):** запуск `tests/test_manga_ai_onnx_export_contract.py` с `torch`/`onnx`/`onnxruntime`.
+
+### Что НЕ сделано и точный следующий шаг
+- **Обученных весов `.onnx` пока нет** и подтверждённого корпуса с `split_group >= 3` **пока нет**.
+- Следующий шаг: (1) прогнать GitHub Actions AI Tests на `v1.11.0` для проверки Python ML-тестов; (2) собрать подтверждённый датасет минимум из 3 независимых глав/групп (удобно добавить импорт/экспорт готового annotation pack JSON прямо из UI «Обучение»); (3) обучить `MangaSegNet-v1 --augment` на GPU (например, Google Colab), экспортировать `.onnx`, проверить parity и импортировать файл с диска в «Обучение → Модель ИИ»; (4) для полной офлайн-сборки Windows упаковать 3 файла Silero + готовый `visual-model.onnx` в `extraResources` / `public/models/`.
+
+---
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C48 / план 100% офлайн визуальной сегментации и аугментаций / v1.10.44
 
 Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.10.44` (код UI/обучения в этом шаге ещё не менялся; обновлены только документация/промт/история после согласования требований + мелкие фиксы запуска в Web-среде).

@@ -20,6 +20,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   highlightBubbleInVideo: false,
   readingMode: 'read_and_voice',
   ocrSelectionMode: 'combined',
+  detectionEngine: 'classic_ocr',
+  showVisualModelOverlay: true,
   autoReadLines: false,
   showSubtitles: false,
   highlightCurrentLine: false,
@@ -56,6 +58,14 @@ export function loadAppSettings(): AppSettings {
         parsed.ocrSelectionMode === 'combined'
           ? parsed.ocrSelectionMode
           : DEFAULT_APP_SETTINGS.ocrSelectionMode,
+      detectionEngine:
+        parsed.detectionEngine === 'onnx_segmentation'
+          ? 'onnx_segmentation'
+          : 'classic_ocr',
+      showVisualModelOverlay:
+        typeof parsed.showVisualModelOverlay === 'boolean'
+          ? parsed.showVisualModelOverlay
+          : true,
       burnSubtitlesInVideo: needsCleanVideoReset ? false : Boolean(parsed.burnSubtitlesInVideo),
       highlightBubbleInVideo: needsCleanVideoReset ? false : Boolean(parsed.highlightBubbleInVideo),
       showSubtitles: needsCleanVideoReset ? false : Boolean(parsed.showSubtitles),

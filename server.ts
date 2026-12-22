@@ -865,11 +865,249 @@ async function startServer() {
     }
   });
 
+  const VISUAL_MODELS_DIR = path.join(MANGA_AI_DIR, 'visual-models');
+  const VISUAL_MODEL_FILE = path.join(VISUAL_MODELS_DIR, 'visual-model.onnx');
+  const VISUAL_MODEL_META = path.join(VISUAL_MODELS_DIR, 'visual-model.meta.json');
+  const BUNDLED_VISUAL_MODEL_PATHS = [
+    path.join(currentDirname, 'public', 'models', 'visual-model.onnx'),
+    path.join(currentDirname, 'dist', 'models', 'visual-model.onnx'),
+  ];
+  const VISUAL_SEG_CLASSES = [
+    'background',
+    'speech_bubble',
+    'spiky_bubble',
+    'narrator_panel',
+    'system_panel',
+    'free_text',
+    'text_glyphs',
+    'face',
+    'ignore_region',
+    'unknown',
+  ];
+
+  async function resolveVisualModel(): Promise<{
+    available: boolean;
+    source: 'imported' | 'bundled' | 'none';
+    filePath: string | null;
+    filename: string | null;
+    sizeBytes: number;
+    sizeMb: number;
+    sha256: string | null;
+    inputSize: number;
+    updatedAt: number | null;
+    originalName: string | null;
+  }> {
+    const readMeta = async () => {
+      try {
+        const raw = await fsp.readFile(VISUAL_MODEL_META, 'utf-8');
+        return JSON.parse(raw) as {
+          originalName?: string;
+          sha256?: string;
+          inputSize?: number;
+          updatedAt?: number;
+        };
+      } catch {
+        return {};
+      }
+    };
+    try {
+      const stat = await fsp.stat(VISUAL_MODEL_FILE);
+      if (stat.isFile() && stat.size > 1024) {
+        const meta = await readMeta();
+        return {
+          available: true,
+          source: 'imported',
+          filePath: VISUAL_MODEL_FILE,
+          filename: 'visual-model.onnx',
+          sizeBytes: stat.size,
+          sizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
+          sha256: typeof meta.sha256 === 'string' ? meta.sha256 : null,
+          inputSize:
+            typeof meta.inputSize === 'number' && meta.inputSize >= 64 && meta.inputSize % 16 === 0
+              ? meta.inputSize
+              : 256,
+          updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : stat.mtimeMs,
+          originalName: typeof meta.originalName === 'string' ? meta.originalName : 'visual-model.onnx',
+        };
+      }
+    } catch {
+      /* not imported yet */
+    }
+    for (const candidate of BUNDLED_VISUAL_MODEL_PATHS) {
+      try {
+        const stat = await fsp.stat(candidate);
+        if (stat.isFile() && stat.size > 1024) {
+          return {
+            available: true,
+            source: 'bundled',
+            filePath: candidate,
+            filename: path.basename(candidate),
+            sizeBytes: stat.size,
+            sizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
+            sha256: null,
+            inputSize: 256,
+            updatedAt: stat.mtimeMs,
+            originalName: path.basename(candidate),
+          };
+        }
+      } catch {
+        /* continue */
+      }
+    }
+    return {
+      available: false,
+      source: 'none',
+      filePath: null,
+      filename: null,
+      sizeBytes: 0,
+      sizeMb: 0,
+      sha256: null,
+      inputSize: 256,
+      updatedAt: null,
+      originalName: null,
+    };
+  }
+
+  app.get('/api/visual-model/status', async (_req: Request, res: Response) => {
+    const info = await resolveVisualModel();
+    res.json({
+      available: info.available,
+      source: info.source,
+      filename: info.filename,
+      originalName: info.originalName,
+      sizeBytes: info.sizeBytes,
+      sizeMb: info.sizeMb,
+      sha256: info.sha256,
+      inputSize: info.inputSize,
+      updatedAt: info.updatedAt,
+      classLabels: VISUAL_SEG_CLASSES,
+    });
+  });
+
+  app.get('/api/visual-model/file', async (_req: Request, res: Response) => {
+    const info = await resolveVisualModel();
+    if (!info.available || !info.filePath) {
+      res.status(404).json({ error: 'Локальная визуальная модель (.onnx) ещё не импортирована.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Length', String(info.sizeBytes));
+    fs.createReadStream(info.filePath).pipe(res);
+  });
+
+  app.post(
+    '/api/visual-model/import',
+    express.raw({
+      type: ['application/octet-stream', 'application/x-onnx'],
+      limit: '80mb',
+    }),
+    async (req: Request, res: Response) => {
+      try {
+        const buffer = req.body;
+        if (!Buffer.isBuffer(buffer) || buffer.length < 1024) {
+          res.status(400).json({ error: 'Файл пустой или слишком мал для модели ONNX (минимум 1 КБ).' });
+          return;
+        }
+        if (buffer.length > 80 * 1024 * 1024) {
+          res.status(413).json({ error: 'Файл модели превышает допустимый лимит (80 МБ).' });
+          return;
+        }
+        const rawName = typeof req.headers['x-model-filename'] === 'string'
+          ? decodeURIComponent(req.headers['x-model-filename'])
+          : 'visual-model.onnx';
+        const safeName = path.basename(rawName).replace(/[^a-zA-Zа-яА-ЯёЁ0-9._-]/g, '_').slice(0, 120) || 'visual-model.onnx';
+        if (!safeName.toLowerCase().endsWith('.onnx')) {
+          res.status(400).json({ error: 'Поддерживаются только файлы с расширением .onnx.' });
+          return;
+        }
+        const rawSize = Number(req.headers['x-model-input-size']);
+        const inputSize =
+          Number.isFinite(rawSize) && [128, 192, 256, 320, 384, 512].includes(Math.round(rawSize))
+            ? Math.round(rawSize)
+            : 256;
+
+        // Basic protobuf wire sanity check (ONNX ModelProto starts with ir_version field 0x08)
+        if (buffer[0] !== 0x08) {
+          res.status(400).json({ error: 'Файл не похож на корректную ONNX-модель (ожидается заголовок protobuf ModelProto).' });
+          return;
+        }
+
+        const sha256 = createHash('sha256').update(buffer).digest('hex');
+        await fsp.mkdir(VISUAL_MODELS_DIR, { recursive: true });
+        const tmpFile = `${VISUAL_MODEL_FILE}.tmp`;
+        const tmpMeta = `${VISUAL_MODEL_META}.tmp`;
+        const updatedAt = Date.now();
+        await fsp.writeFile(tmpFile, buffer);
+        await fsp.rename(tmpFile, VISUAL_MODEL_FILE);
+        await fsp.writeFile(
+          tmpMeta,
+          JSON.stringify(
+            {
+              originalName: safeName,
+              sha256,
+              inputSize,
+              sizeBytes: buffer.length,
+              updatedAt,
+            },
+            null,
+            2
+          ),
+          'utf-8'
+        );
+        await fsp.rename(tmpMeta, VISUAL_MODEL_META);
+
+        res.json({
+          ok: true,
+          available: true,
+          source: 'imported',
+          filename: 'visual-model.onnx',
+          originalName: safeName,
+          sizeBytes: buffer.length,
+          sizeMb: Number((buffer.length / (1024 * 1024)).toFixed(2)),
+          sha256,
+          inputSize,
+          updatedAt,
+        });
+      } catch (err: unknown) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Не удалось сохранить файл модели ONNX.',
+        });
+      }
+    }
+  );
+
+  app.delete('/api/visual-model', async (_req: Request, res: Response) => {
+    try {
+      await fsp.rm(VISUAL_MODEL_FILE, { force: true });
+      await fsp.rm(VISUAL_MODEL_META, { force: true });
+      const info = await resolveVisualModel();
+      res.json({
+        ok: true,
+        available: info.available,
+        source: info.source,
+      });
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Не удалось удалить файл модели.',
+      });
+    }
+  });
+
   app.get('/api/manga-ai/training/status', async (_req: Request, res: Response) => {
-    let manifestExists = false, checkpointExists = false;
+    let manifestExists = false, checkpointExists = false, segCheckpointExists = false;
     try { manifestExists = (await fsp.stat(MANGA_AI_MANIFEST_PATH)).isFile(); } catch { /* no dataset */ }
     try { checkpointExists = (await fsp.stat(path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt'))).isFile(); } catch { /* no checkpoint */ }
-    res.json({ ...mangaAiTrainingState, manifestExists, checkpointExists, manifestPath: MANGA_AI_MANIFEST_PATH, checkpointPath: path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt') });
+    try { segCheckpointExists = (await fsp.stat(path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-seg-checkpoint.pt'))).isFile(); } catch { /* no seg checkpoint */ }
+    res.json({
+      ...mangaAiTrainingState,
+      manifestExists,
+      checkpointExists,
+      segCheckpointExists,
+      manifestPath: MANGA_AI_MANIFEST_PATH,
+      checkpointPath: path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt'),
+      segCheckpointPath: path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-seg-checkpoint.pt'),
+    });
   });
   app.post('/api/manga-ai/training/start', async (req: Request, res: Response) => {
     if (mangaAiTrainingState.running) { res.status(409).json({ error: 'Обучение уже выполняется.' }); return; }
@@ -882,17 +1120,30 @@ async function startServer() {
     };
     const epochs = bounded('epochs', 10, 1, 100), batchSize = bounded('batchSize', 1, 1, 4);
     const imageSize = [128, 192, 256].includes(Number(body.imageSize)) ? Number(body.imageSize) : 128;
+    const mode = body.mode === 'segmentation' ? 'segmentation' : 'shared';
+    const augment = body.augment !== false;
     const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
     await fsp.mkdir(MANGA_AI_TRAINING_OUTPUT, { recursive: true });
     mangaAiTrainingState = { running: true, startedAt: Date.now(), finishedAt: null, exitCode: null, error: '', output: '' };
+    const spawnArgs = [
+      path.join(currentDirname, 'training', 'train_shared_model.py'),
+      '--manifest', MANGA_AI_MANIFEST_PATH,
+      '--root', MANGA_AI_DATASET_ROOT,
+      '--output', MANGA_AI_TRAINING_OUTPUT,
+      '--mode', mode,
+      '--epochs', String(epochs),
+      '--batch-size', String(batchSize),
+      '--size', String(imageSize),
+    ];
+    if (augment) spawnArgs.push('--augment');
     try {
-      const child = spawn(python, [path.join(currentDirname, 'training', 'train_shared_model.py'), '--manifest', MANGA_AI_MANIFEST_PATH, '--root', MANGA_AI_DATASET_ROOT, '--output', MANGA_AI_TRAINING_OUTPUT, '--epochs', String(epochs), '--batch-size', String(batchSize), '--size', String(imageSize)], { cwd: currentDirname, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(python, spawnArgs, { cwd: currentDirname, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       mangaAiTrainingProcess = child;
       child.stdout?.on('data', (chunk: Buffer) => appendMangaAiTrainingOutput(chunk.toString('utf8')));
       child.stderr?.on('data', (chunk: Buffer) => appendMangaAiTrainingOutput(chunk.toString('utf8')));
       child.on('error', error => { mangaAiTrainingState.running = false; mangaAiTrainingState.finishedAt = Date.now(); mangaAiTrainingState.error = error.message; appendMangaAiTrainingOutput('\n' + error.message); mangaAiTrainingProcess = null; });
       child.on('close', code => { mangaAiTrainingState.running = false; mangaAiTrainingState.finishedAt = Date.now(); mangaAiTrainingState.exitCode = code; if (code !== 0) mangaAiTrainingState.error = 'Процесс обучения завершился с ошибкой (код ' + code + ').'; appendMangaAiTrainingOutput('\nПроцесс обучения завершён. Код: ' + code + '\n'); mangaAiTrainingProcess = null; });
-      res.status(202).json({ ok: true, epochs, batchSize, imageSize });
+      res.status(202).json({ ok: true, mode, augment, epochs, batchSize, imageSize });
     } catch (error) {
       mangaAiTrainingState.running = false; mangaAiTrainingState.finishedAt = Date.now(); mangaAiTrainingState.error = error instanceof Error ? error.message : String(error); res.status(500).json({ error: mangaAiTrainingState.error });
     }
@@ -902,7 +1153,7 @@ async function startServer() {
     mangaAiTrainingProcess.kill(); res.json({ ok: true, message: 'Команда остановки отправлена.' });
   });
 
-  // Model readiness endpoint showing pre-installed voices & OCR dictionaries
+  // Model readiness endpoint showing pre-installed voices, OCR dictionaries & offline visual ONNX model
   app.get('/api/models/status', async (_req: Request, res: Response) => {
     const checkFile = async (dir: string, file: string, label: string, group: string) => {
       const fullPath = path.join(dir, file);
@@ -927,6 +1178,8 @@ async function startServer() {
     };
 
     const tessDir = resolveStaticDir('tessdata');
+    const ortDir = resolveStaticDir('ort');
+    const visualInfo = await resolveVisualModel();
 
     const items = await Promise.all([
       checkFile(SILERO_MODELS_DIR, 'acoustic_v5_ru.onnx', 'Silero v5 RU (акустическая сеть)', 'Озвучка (Silero)'),
@@ -935,7 +1188,21 @@ async function startServer() {
       checkFile(SILERO_MODELS_DIR, 'ngrams.json', 'Silero словарь ударений', 'Озвучка (Silero)'),
       checkFile(SILERO_MODELS_DIR, 'exceptions.json', 'Silero исключения', 'Озвучка (Silero)'),
       checkFile(tessDir, 'rus.traineddata.gz', 'Tesseract OCR — Русский', 'Распознавание (OCR)'),
+      checkFile(ortDir, 'ort.wasm.min.mjs', 'ONNX Runtime Web (офлайн WASM)', 'Визуальная модель (ONNX)'),
     ]);
+
+    items.push({
+      id: 'visual-model.onnx',
+      label:
+        visualInfo.source === 'imported'
+          ? `Визуальная модель (${visualInfo.originalName || 'импортирована'})`
+          : visualInfo.source === 'bundled'
+            ? 'Визуальная модель (встроенная)'
+            : 'Визуальная модель сегментации (.onnx)',
+      group: 'Визуальная модель (ONNX)',
+      ready: visualInfo.available,
+      sizeMb: visualInfo.sizeMb,
+    });
 
     res.json({ items });
   });

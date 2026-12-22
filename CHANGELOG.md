@@ -1,3 +1,22 @@
+## v1.11.0 — офлайн ONNX-сегментация (MangaSegNet-v1), аугментации и импорт модели
+
+- **Обучение и аугментации (`training/train_shared_model.py`, `training/export_onnx_and_check_parity.py`):**
+  - Добавлена компактная U-Net-подобная модель сегментации `MangaSegNet-v1` (10 классов: `background` + 9 классов `KINDS`) с тайловой нарезкой без искажения пропорций и перекрытием 25%.
+  - Добавлены геометрические и фотометрические аугментации (только на `train`-сплит): горизонтальное/вертикальное отражение (зеркало), повороты 90°/180°/270° и малые углы ±15°, масштаб и растяжение/сжатие по осям, сдвиг яркости/контраста/резкости и лёгкий шум.
+  - Экспортёр `export_onnx_and_check_parity.py` теперь поддерживает экспорт `MangaSegNet-v1` в ONNX opset 17 с проверкой `onnx.checker` и CPU-parity отчётом `.parity.json`.
+  - В `tests/test_manga_ai_onnx_export_contract.py` добавлены тесты обёртки `ExportSegOutputs` и аугментаций.
+- **100% офлайн хранение и импорт `.onnx` (`server.ts`, `package.json`):**
+  - Добавлены локальные API `/api/visual-model/status`, `/api/visual-model/file`, `POST /api/visual-model/import` (проверка расширения `.onnx`, лимита 80 МБ, заголовка protobuf ModelProto, SHA-256 и атомарная запись) и `DELETE /api/visual-model`.
+  - Расширен `/api/models/status` проверками `ORT WASM` и визуальной `.onnx`-модели.
+  - `/api/manga-ai/training/start` теперь принимает `mode` (`segmentation` | `shared`) и `augment` (`true` | `false`).
+  - В `package.json` добавлен `public/models/**/*` в `build.files`.
+- **Офлайн-запуск в браузере и UI (`src/utils/visualModelInference.ts`, `src/components/ReaderWorkspace.tsx`, `src/components/BubbleTrainingWorkspace.tsx`):**
+  - Реализован локальный модуль инференса на встроенном `onnxruntime-web` (`/ort/`, без CDN и интернета) с тайлами без искажений, softmax-порогом, выделением связных областей и исключением `ignore_region`.
+  - В читалке добавлен режим `detectionEngine: 'classic_ocr' | 'onnx_segmentation'` и оверлей найденных областей (`showVisualModelOverlay`). При активной модели в Tesseract передаются только текстовые области; при отсутствии `.onnx` читалка честно предупреждает и использует запасной классический OCR.
+  - Во вкладке «Обучение → Модель ИИ» добавлены карточки «Офлайн-готовность программы», «Визуальная ONNX-модель» (импорт с диска, удаление, проверка на текущей странице) и выбор режима обучения с аугментациями.
+  - Существующая озвучка Silero v5 RU не изменялась.
+- **Ограничения:** обученных весов `.onnx` и корпуса с `split_group >= 3` в репозитории пока нет; Python ML-тесты (`torch`/`onnx`/`onnxruntime`) не запускались локально из-за отсутствия ML-зависимостей в Web-контейнере.
+
 ## v1.10.44 — управление локальным обучением
 
 - В существующую вкладку обучения добавлена панель управления multi-task trainer: эпохи, batch size, размер изображения, запуск/остановка, статус и журнал.

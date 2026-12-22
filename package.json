@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.10.44",
+  "version": "1.11.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -60,6 +60,7 @@
       "electron/preload.cjs",
       "package.json",
       "public/ort/**/*",
+      "public/models/**/*",
       "public/tessdata/**/*",
       "public/ocr-corrections.json",
       "public/custom-dictionary.txt",

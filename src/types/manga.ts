@@ -165,6 +165,7 @@ export interface LibraryFileItem {
 
 export type ReadingMode = 'read_and_voice' | 'read_only';
 export type OcrSelectionMode = 'bubbles' | 'rectangles' | 'combined' | 'all_rectangles';
+export type DetectionEngineMode = 'classic_ocr' | 'onnx_segmentation';
 export type VideoQualityPreset =
   | '720p'
   | '1080p'
@@ -190,6 +191,8 @@ export interface AppSettings {
   highlightBubbleInVideo: boolean;
   readingMode: ReadingMode;
   ocrSelectionMode: OcrSelectionMode;
+  detectionEngine: DetectionEngineMode;
+  showVisualModelOverlay: boolean;
   autoReadLines: boolean;
   showSubtitles: boolean;
   highlightCurrentLine: boolean;

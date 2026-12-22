@@ -17,8 +17,16 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { AppSettings, ComicSeries, OcrGroupedBlock } from '../types/manga';
+import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } from '../types/manga';
 import { loadMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
+import {
+  VISUAL_SEG_META,
+  fetchVisualModelStatus,
+  resetVisualModelSession,
+  runVisualSegmentationOnCanvas,
+  type VisualModelStatus,
+  type VisualSegmentationResult,
+} from '../utils/visualModelInference';
 import {
   drawTileSetRegion,
   renderPageToTiles,
@@ -406,31 +414,175 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [aiTrainingEpochs, setAiTrainingEpochs] = useState(10);
   const [aiTrainingBatchSize, setAiTrainingBatchSize] = useState(1);
   const [aiTrainingImageSize, setAiTrainingImageSize] = useState(128);
+  const [aiTrainingMode, setAiTrainingMode] = useState<'segmentation' | 'shared'>('segmentation');
+  const [aiTrainingAugment, setAiTrainingAugment] = useState(true);
   const [aiTrainingBusy, setAiTrainingBusy] = useState(false);
   const [aiTrainingMessage, setAiTrainingMessage] = useState('');
+
+  const [offlineItems, setOfflineItems] = useState<ModelReadinessItem[]>([]);
+  const [visualModelStatus, setVisualModelStatus] = useState<VisualModelStatus | null>(null);
+  const [visualImportInputSize, setVisualImportInputSize] = useState<number>(256);
+  const [visualModelBusy, setVisualModelBusy] = useState(false);
+  const [visualModelMessage, setVisualModelMessage] = useState('');
+  const [visualTestResult, setVisualTestResult] = useState<VisualSegmentationResult | null>(null);
+  const onnxFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshOfflineStatus = async () => {
+    try {
+      const [modelsResp, visualStatus] = await Promise.all([
+        fetch('/api/models/status', { cache: 'no-store' }),
+        fetchVisualModelStatus(),
+      ]);
+      if (modelsResp.ok) {
+        const data = (await modelsResp.json()) as { items?: ModelReadinessItem[] };
+        setOfflineItems(Array.isArray(data.items) ? data.items : []);
+      }
+      setVisualModelStatus(visualStatus);
+    } catch {
+      // Keep previous status if local server is restarting
+    }
+  };
 
   useEffect(() => {
     if (section !== 'training') return;
     let cancelled = false;
     const refresh = async () => {
-      try { const response = await fetch('/api/manga-ai/training/status'); const data = await response.json(); if (!cancelled && response.ok) setAiTrainingStatus(data); }
-      catch { if (!cancelled) setAiTrainingMessage('Нет связи с локальным модулем обучения.'); }
+      try {
+        const response = await fetch('/api/manga-ai/training/status');
+        const data = await response.json();
+        if (!cancelled && response.ok) setAiTrainingStatus(data);
+      } catch {
+        if (!cancelled) setAiTrainingMessage('Нет связи с локальным модулем обучения.');
+      }
     };
-    void refresh(); const timer = window.setInterval(() => { void refresh(); }, 2000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    void refresh();
+    void refreshOfflineStatus();
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [section]);
-  const startAiTraining = async () => {
-    setAiTrainingBusy(true); setAiTrainingMessage('');
+
+  const handleImportOnnxFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setVisualModelBusy(true);
+    setVisualModelMessage('');
     try {
-      const response = await fetch('/api/manga-ai/training/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ epochs: aiTrainingEpochs, batchSize: aiTrainingBatchSize, imageSize: aiTrainingImageSize }) });
-      const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось запустить обучение.');
-      setAiTrainingMessage('Обучение запущено.');
-    } catch (error) { setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка запуска обучения.'); }
-    finally { setAiTrainingBusy(false); }
+      const bytes = await file.arrayBuffer();
+      const resp = await fetch('/api/visual-model/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Model-Filename': encodeURIComponent(file.name),
+          'X-Model-Input-Size': String(visualImportInputSize),
+        },
+        body: bytes,
+      });
+      const data = (await resp.json()) as { error?: string; originalName?: string; sizeMb?: number };
+      if (!resp.ok) throw new Error(data.error || 'Не удалось импортировать .onnx-модель.');
+      resetVisualModelSession();
+      setVisualModelMessage(`Модель «${data.originalName || file.name}» (${data.sizeMb ?? 0} МБ) сохранена локально.`);
+      await refreshOfflineStatus();
+    } catch (err) {
+      setVisualModelMessage(err instanceof Error ? err.message : 'Ошибка импорта файла .onnx.');
+    } finally {
+      setVisualModelBusy(false);
+    }
+  };
+
+  const handleDeleteVisualModel = async () => {
+    setVisualModelBusy(true);
+    setVisualModelMessage('');
+    try {
+      const resp = await fetch('/api/visual-model', { method: 'DELETE' });
+      const data = (await resp.json()) as { error?: string };
+      if (!resp.ok) throw new Error(data.error || 'Не удалось удалить модель.');
+      resetVisualModelSession();
+      setVisualTestResult(null);
+      setVisualModelMessage('Импортированная визуальная модель удалена.');
+      if (settings.detectionEngine === 'onnx_segmentation') {
+        onUpdateSettings({ ...settings, detectionEngine: 'classic_ocr' });
+      }
+      await refreshOfflineStatus();
+    } catch (err) {
+      setVisualModelMessage(err instanceof Error ? err.message : 'Ошибка удаления модели.');
+    } finally {
+      setVisualModelBusy(false);
+    }
+  };
+
+  const handleTestVisualModelOnPage = async () => {
+    const page = activeSeries?.pages[trainingPageIndex] || activeSeries?.pages[0];
+    if (!page) {
+      setVisualModelMessage('Сначала откройте любую серию манги.');
+      return;
+    }
+    setVisualModelBusy(true);
+    setVisualModelMessage('');
+    setVisualTestResult(null);
+    try {
+      const tileSet = await renderPageToTiles(page, 'rus', settings.contrastMode);
+      const result = await runVisualSegmentationOnCanvas({
+        sourceWidth: tileSet.width,
+        sourceHeight: tileSet.totalHeight,
+        drawRegionTo: (sx, sy, sw, sh, ctx, dx, dy, dw, dh) =>
+          drawTileSetRegion(tileSet, sx, sy, sw, sh, ctx, dx, dy, dw, dh),
+      });
+      setVisualTestResult(result);
+      if (!result.ok) {
+        setVisualModelMessage(result.error || 'Не удалось выполнить прогон модели.');
+      } else {
+        setVisualModelMessage(
+          `Прогон завершён за ${result.elapsedMs} мс (${result.tilesProcessed} тайл.). Найдено зон: ${result.regions.length}.`
+        );
+      }
+    } catch (err) {
+      setVisualModelMessage(err instanceof Error ? err.message : 'Ошибка тестового прогона ONNX.');
+    } finally {
+      setVisualModelBusy(false);
+    }
+  };
+
+  const startAiTraining = async () => {
+    setAiTrainingBusy(true);
+    setAiTrainingMessage('');
+    try {
+      const response = await fetch('/api/manga-ai/training/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: aiTrainingMode,
+          augment: aiTrainingAugment,
+          epochs: aiTrainingEpochs,
+          batchSize: aiTrainingBatchSize,
+          imageSize: aiTrainingImageSize,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Не удалось запустить обучение.');
+      setAiTrainingMessage(
+        `Обучение запущено (${aiTrainingMode === 'segmentation' ? 'сегментация' : 'shared baseline'}${aiTrainingAugment ? ', с аугментациями' : ''}).`
+      );
+    } catch (error) {
+      setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка запуска обучения.');
+    } finally {
+      setAiTrainingBusy(false);
+    }
   };
   const stopAiTraining = async () => {
-    try { const response = await fetch('/api/manga-ai/training/stop', { method: 'POST' }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось остановить обучение.'); setAiTrainingMessage(data.message || 'Команда остановки отправлена.'); }
-    catch (error) { setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка остановки обучения.'); }
+    try {
+      const response = await fetch('/api/manga-ai/training/stop', { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Не удалось остановить обучение.');
+      setAiTrainingMessage(data.message || 'Команда остановки отправлена.');
+    } catch (error) {
+      setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка остановки обучения.');
+    }
   };
 
   const scanAbortRef = useRef<AbortController | null>(null);
@@ -1522,9 +1674,190 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       {section === 'training' && (
         <div className="min-h-0 flex-1 overflow-y-auto p-4"><div className="max-w-4xl space-y-3">
           <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Офлайн-готовность программы</h2>
+                <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Показывает, какие локальные файлы уже лежат внутри приложения и работают без интернета.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshOfflineStatus()}
+                className="rounded-lg border border-[#334155] bg-[#161E2E] px-2.5 py-1.5 text-[10px] font-medium text-[#CBD5E1] hover:text-white"
+              >
+                Обновить статус
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {offlineItems.length === 0 ? (
+                <div className="text-[10px] text-[#64748B]">Проверка локальных файлов...</div>
+              ) : (
+                offlineItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] px-2.5 py-2 text-[10px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-[#E2E8F0]">{item.label}</div>
+                      <div className="text-[9px] text-[#64748B]">{item.group}</div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                        item.ready
+                          ? 'bg-[#10B981]/15 text-[#6EE7B7]'
+                          : 'bg-[#F59E0B]/15 text-[#FCD34D]'
+                      }`}
+                    >
+                      {item.ready ? `${item.sizeMb} МБ` : 'Нет файла'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <h2 className="text-sm font-semibold text-white">Визуальная ONNX-модель (офлайн, без интернета)</h2>
+            <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">
+              Импортируйте обученный файл <span className="font-mono text-[#CBD5E1]">.onnx</span> с диска. Модель запускается локально через встроенный WASM (<span className="font-mono text-[#CBD5E1]">/ort/</span>), находит облачка, рассказчика, лица и отбрасывает игнорируемый фон.
+            </p>
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="text-[10px] text-[#94A3B8]">
+                Движок обнаружения в читалке
+                <select
+                  value={settings.detectionEngine}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      detectionEngine: e.target.value as AppSettings['detectionEngine'],
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"
+                >
+                  <option value="classic_ocr">Классический OCR (Tesseract, запасной)</option>
+                  <option value="onnx_segmentation">Офлайн ONNX-сегментация (единая модель)</option>
+                </select>
+              </label>
+              <label className="text-[10px] text-[#94A3B8]">
+                Размер входа при импорте .onnx
+                <select
+                  value={visualImportInputSize}
+                  onChange={(e) => setVisualImportInputSize(Number(e.target.value))}
+                  className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"
+                >
+                  <option value={128}>128 px — самый быстрый</option>
+                  <option value={192}>192 px</option>
+                  <option value={256}>256 px — рекомендуемый</option>
+                  <option value={320}>320 px</option>
+                  <option value={384}>384 px</option>
+                  <option value={512}>512 px — высокая детализация</option>
+                </select>
+              </label>
+            </div>
+            <label className="mt-2.5 flex items-center gap-2 text-[10px] text-[#CBD5E1]">
+              <input
+                type="checkbox"
+                checked={settings.showVisualModelOverlay}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, showVisualModelOverlay: e.target.checked })
+                }
+                className="accent-[#2563EB]"
+              />
+              Показывать найденные области (облачка, рассказчик, лица, игнорируемый фон) поверх страницы
+            </label>
+
+            <input
+              ref={onnxFileInputRef}
+              type="file"
+              accept=".onnx"
+              className="hidden"
+              onChange={(e) => void handleImportOnnxFile(e)}
+            />
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={visualModelBusy}
+                onClick={() => onnxFileInputRef.current?.click()}
+                className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+              >
+                Импортировать .onnx с диска
+              </button>
+              <button
+                type="button"
+                disabled={visualModelBusy || !visualModelStatus?.available}
+                onClick={() => void handleTestVisualModelOnPage()}
+                className="rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-xs font-semibold text-[#E2E8F0] disabled:opacity-40"
+              >
+                Проверить на текущей странице
+              </button>
+              {visualModelStatus?.source === 'imported' && (
+                <button
+                  type="button"
+                  disabled={visualModelBusy}
+                  onClick={() => void handleDeleteVisualModel()}
+                  className="rounded-lg border border-[#7F1D1D] bg-[#7F1D1D]/20 px-3 py-2 text-xs font-semibold text-[#FCA5A5] disabled:opacity-40"
+                >
+                  Удалить импортированную
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 rounded-lg bg-[#0B0F17] p-3 text-[10px] leading-relaxed text-[#94A3B8]">
+              {visualModelStatus?.available ? (
+                <>
+                  <div className="text-[#6EE7B7]">
+                    Модель готова ({visualModelStatus.source === 'bundled' ? 'встроенная' : 'импортирована с диска'}):{' '}
+                    <span className="font-mono text-white">{visualModelStatus.originalName || visualModelStatus.filename}</span> · {visualModelStatus.sizeMb} МБ · вход {visualModelStatus.inputSize}×{visualModelStatus.inputSize}
+                  </div>
+                  {visualModelStatus.sha256 && (
+                    <div className="mt-1 break-all font-mono text-[9px] text-[#64748B]">SHA-256: {visualModelStatus.sha256}</div>
+                  )}
+                </>
+              ) : (
+                <div>Локальный файл <span className="font-mono text-[#CBD5E1]">.onnx</span> ещё не загружен. Пока его нет, читалка безопасно использует запасной классический OCR.</div>
+              )}
+            </div>
+
+            {visualModelMessage && <p className="mt-2 text-[10px] text-[#93C5FD]">{visualModelMessage}</p>}
+            {visualTestResult?.ok && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {Object.entries(visualTestResult.counts).map(([kind, count]) => (
+                  <span
+                    key={kind}
+                    className="rounded border border-[#243044] bg-[#0B0F17] px-2 py-0.5 text-[9.5px] text-[#E2E8F0]"
+                  >
+                    {VISUAL_SEG_META[kind as keyof typeof VISUAL_SEG_META]?.label || kind}: {count}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
             <h2 className="text-sm font-semibold text-white">Локальное обучение визуальной модели</h2>
-            <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Запуск существующего trainer на подтверждённой разметке. Не меняет текущий OCR или озвучку.</p>
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Запуск обучения на подтверждённой разметке (<span className="font-mono text-[#CBD5E1]">split_group ≥ 3</span>). Не меняет текущий OCR или озвучку до явного импорта и переключения.</p>
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="text-[10px] text-[#94A3B8]">
+                Режим обучения
+                <select
+                  value={aiTrainingMode}
+                  onChange={(e) => setAiTrainingMode(e.target.value as 'segmentation' | 'shared')}
+                  className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"
+                >
+                  <option value="segmentation">Полностраничная сегментация (MangaSegNet-v1)</option>
+                  <option value="shared">Классификатор вырезанных областей (shared v1)</option>
+                </select>
+              </label>
+              <label className="flex items-end gap-2 pb-2 text-[10px] text-[#CBD5E1]">
+                <input
+                  type="checkbox"
+                  checked={aiTrainingAugment}
+                  onChange={(e) => setAiTrainingAugment(e.target.checked)}
+                  className="accent-[#2563EB]"
+                />
+                Аугментации (зеркало H/V, повороты, растяжение, масштаб, контраст)
+              </label>
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
               <label className="text-[10px] text-[#94A3B8]">Эпохи<input type="number" min="1" max="100" value={aiTrainingEpochs} onChange={e => setAiTrainingEpochs(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white" /></label>
               <label className="text-[10px] text-[#94A3B8]">Размер пакета<select value={aiTrainingBatchSize} onChange={e => setAiTrainingBatchSize(Number(e.target.value))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"><option value={1}>1 — слабый ПК</option><option value={2}>2</option><option value={4}>4</option></select></label>
               <label className="text-[10px] text-[#94A3B8]">Размер изображения<select value={aiTrainingImageSize} onChange={e => setAiTrainingImageSize(Number(e.target.value))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"><option value={128}>128 — низкая нагрузка</option><option value={192}>192</option><option value={256}>256</option></select></label>
@@ -1532,18 +1865,25 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" disabled={aiTrainingBusy || aiTrainingStatus?.running || !aiTrainingStatus?.manifestExists} onClick={() => void startAiTraining()} className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">Начать обучение</button>
               <button type="button" disabled={!aiTrainingStatus?.running} onClick={() => void stopAiTraining()} className="rounded-lg border border-[#7F1D1D] bg-[#7F1D1D]/20 px-3 py-2 text-xs font-semibold text-[#FCA5A5] disabled:opacity-40">Остановить</button>
-              <span className="text-[10px] text-[#94A3B8]">{aiTrainingStatus?.running ? 'Обучение выполняется' : aiTrainingStatus?.checkpointExists ? 'Контрольная точка существует' : 'Ожидание данных'}</span>
+              <span className="text-[10px] text-[#94A3B8]">
+                {aiTrainingStatus?.running
+                  ? 'Обучение выполняется'
+                  : aiTrainingStatus?.segCheckpointExists || aiTrainingStatus?.checkpointExists
+                    ? 'Контрольная точка существует'
+                    : 'Ожидание данных'}
+              </span>
             </div>
             <div className="mt-3 rounded-lg bg-[#0B0F17] p-3 text-[10px] leading-relaxed text-[#94A3B8]">
               {aiTrainingStatus?.manifestExists ? 'Подтверждённый набор найден.' : 'Набор данных не импортирован. Сначала экспортируйте разметку и подготовьте manifest.jsonl с изображениями через training/import_human_annotations.py. Диалоговая память и OCR-предсказания не являются обучающими метками.'}
               {aiTrainingStatus?.manifestPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Данные: {aiTrainingStatus.manifestPath}</div>}
-              {aiTrainingStatus?.checkpointPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Модель: {aiTrainingStatus.checkpointPath}</div>}
+              {aiTrainingStatus?.segCheckpointPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Сегментация: {aiTrainingStatus.segCheckpointPath}</div>}
+              {aiTrainingStatus?.checkpointPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Shared: {aiTrainingStatus.checkpointPath}</div>}
             </div>
             {aiTrainingMessage && <p className="mt-2 text-[10px] text-[#93C5FD]">{aiTrainingMessage}</p>}
             {aiTrainingStatus?.error && <p className="mt-2 text-[10px] text-[#FCA5A5]">{aiTrainingStatus.error}</p>}
           </div>
           <div className="rounded-xl border border-[#243044] bg-[#111722] p-4"><div className="text-xs font-semibold text-white">Журнал обучения</div><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[#080C12] p-3 font-mono text-[9px] leading-relaxed text-[#CBD5E1]">{aiTrainingStatus?.output || 'Здесь появятся этапы обучения, ошибки и итоговые метрики.'}</pre></div>
-          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4 text-[10px] leading-relaxed text-[#94A3B8]">Для слабого ПК начните с пакета 1 и размера 128. Нужны Python, PyTorch, NumPy и Pillow. PyTorch не включён в установщик, чтобы не увеличивать его размер и расход памяти. Если зависимости отсутствуют, журнал покажет ошибку.</div>
+          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4 text-[10px] leading-relaxed text-[#94A3B8]">Для слабого ПК начните с пакета 1 и размера 128. Нужны Python, PyTorch, NumPy и Pillow. PyTorch не включён в установщик, чтобы не увеличивать его размер и расход памяти. Готовый файл после экспорта (<span className="font-mono text-[#CBD5E1]">training/export_onnx_and_check_parity.py</span>) импортируйте в карточке выше.</div>
         </div></div>
       )}
 

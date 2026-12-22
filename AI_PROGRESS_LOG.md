@@ -1,3 +1,19 @@
+## 2026-12-22 — C49 / реализация офлайн ONNX-сегментации, аугментаций и импорта модели / v1.11.0
+
+Выполнена сквозная реализация плана C48 (все 4 этапа):
+- `training/train_shared_model.py`: добавлены `SEG_CLASSES`, `augment_sample_crop`, `augment_page_and_mask` (зеркало H/V, повороты 90°/180°/270° и ±15°, масштаб, умеренное растяжение/сжатие, яркость/контраст/резкость/шум — только на `train`), `PageTileSegDataset` (перекрывающиеся тайлы 25%, без искажения пропорций), компактная U-Net модель `MangaSegNet-v1` и режим `--mode segmentation` / `--augment`.
+- `training/export_onnx_and_check_parity.py`: добавлен экспорт `MangaSegNet-v1` в ONNX opset 17 с проверкой `onnx.checker` и CPU-parity `.parity.json` (при сохранении `MangaNet-shared-v1`).
+- `tests/test_manga_ai_onnx_export_contract.py`: добавлены тесты `ExportSegOutputs` и аугментаций.
+- `server.ts` + `package.json`: добавлены `/api/visual-model/status`, `/api/visual-model/file`, `POST /api/visual-model/import` (проверка `.onnx`, ≤80 МБ, protobuf header `0x08`, SHA-256, атомарная запись), `DELETE /api/visual-model`; расширен `/api/models/status`; `/api/manga-ai/training/start` принимает `mode` и `augment`; версия `1.10.44` → `1.11.0`.
+- `src/utils/visualModelInference.ts`: 100% офлайн инференс через `onnxruntime-web` (`/ort/`, без CDN) с тайлами, softmax, connected components и фильтрацией `ignore_region`.
+- `src/types/manga.ts`, `src/utils/appSettings.ts`: добавлены `detectionEngine` и `showVisualModelOverlay`.
+- `src/components/ReaderWorkspace.tsx`: интеграция ONNX-сегментации перед Tesseract, оверлей найденных областей, честный fallback на классический OCR если `.onnx` ещё не загружен. Silero v5 RU не менялся.
+- `src/components/BubbleTrainingWorkspace.tsx`: карточки «Офлайн-готовность программы», «Визуальная ONNX-модель» (импорт с диска, удаление, проверка на текущей странице) и выбор режима обучения с аугментациями.
+
+Верификация: `compile_applet` PASS, `lint_applet` (`tsc --noEmit`) PASS, `npm run test:ocr` PASS, `npm run test:ai-dataset` 7/7 PASS, `npm run test:ai-agent` 35/35 PASS, `python3 -m py_compile` PASS. Python ML-тесты (`torch`/`onnx`/`onnxruntime`) не запускались (пакеты не установлены в Web-контейнере) — требуют прогона в CI. Обученных весов `.onnx` и корпуса с `split_group >= 3` пока нет.
+
+---
+
 ## 2026-12-22 — C48 / фиксация требований: 100% офлайн-сегментация с аугментациями / v1.10.44
 
 По запросу пользователя перед началом разработки обновлены `MANGA_AI_MASTER_PROMPT.md` (раздел 15), `AI_HANDOFF_PROMPT.md` и этот журнал. Версия `package.json` не повышалась, так как изменения в данном шаге документационные (плюс ранее внесённые точечные правки совместимости запуска).
