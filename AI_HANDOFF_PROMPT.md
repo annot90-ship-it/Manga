@@ -865,3 +865,12 @@ C18 Windows run `51113231302` отменён при NSIS build из-за пос�
 C20 conversation import fix включён в этот HEAD: archive import сохраняет message IDs/timestamps и идемпотентно объединяет историю. AI CI C20 run 51116933336 SUCCESS. Windows run 51116933379 был pending; новый push supersedes it, поэтому сборку проверять на C21.
 
 Следующий шаг: проверить AI tests и Windows NSIS build для C21. Затем продолжить audit/export/evaluation pipeline. Не запускать обучение без подтверждённых annotations минимум из трёх независимых split_group. Не считать visual AI готовой без checkpoint, held-out evaluation и ONNX inference. Не выдавать промежуточную сборку.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C22 / held-out test loss pass
+
+Репозиторий annot90-ship-it/Manga, main, версия 1.10.18. Trainer после выбора лучшего checkpoint по validation loss теперь загружает его и отдельно оценивает test split под torch.no_grad(). Отчёт и checkpoint metadata содержат held_out_test_loss, held_out_test_samples; test_status=EVALUATED_LOSS_ONLY. Test не влияет на optimizer или checkpoint selection. Обновлён training/README.md.
+
+AI CI C21 run 51117384798 SUCCESS. Windows workflow 51117384735 всё ещё in_progress на последней проверке; C22 push создаст свежие workflows, старые не считать финальным результатом.
+
+Следующий этап: улучшить evaluation до CER/character accuracy, region mask/kind metrics, speaker/person accuracy с корректным учётом неизвестных ID; добавить тесты расчёта метрик и report schema. Затем ONNX export и проверка parity с PyTorch; после достаточной confirmed annotation базы — реальное обучение и production gating. Не объявлять visual AI готовой и не выдавать промежуточную сборку.
