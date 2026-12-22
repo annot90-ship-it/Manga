@@ -197,3 +197,42 @@
 Следующий инженерный этап: построить реальный tool-using agent loop и связать его с существующим состоянием ReaderWorkspace/OCR/character-memory/correction flows. Перед реализацией исследовать фактические интерфейсы приложения и определить белый список инструментов; не создавать фиктивные инструменты. Далее интегрировать структурированную память и полноценный архив, затем завершить visual training/inference путь на подтверждённых данных. Пользовательскую итоговую сборку не выпускать, пока все критерии MASTER PROMPT не выполнены.
 
 Изменения этого этапа — документация; package.json version не менялась.
+
+## 2026-12-22 — Этап C1: первый реальный tool-using контур Manga AI (внутренняя разработка)
+
+Пользовательское правило «не выдавать промежуточные сборки» закреплено в начале MANGA_AI_MASTER_PROMPT.md и AI_HANDOFF_PROMPT.md. CHANGELOG и этот журнал дополнены. Workflow .github/workflows/build.yml изменён: Release, прямые ссылки и Actions artifact публикуются только при явном push version tag v*. Push в main продолжает выполнять CI/внутреннюю сборку, но не должен публиковать релиз пользователю.
+
+Реализовано:
+- App.tsx передаёт MangaAIWorkspace список манги, выбранную серию, индекс страницы и настройки.
+- ReaderWorkspace публикует актуальный OCR snapshot (идентификаторы страницы, заголовок, тексты распознанных блоков, типы рамок, confidence и bbox) в состояние App. Снимок сохраняется при переходе на вкладку AI.
+- MangaAIWorkspace отправляет в локальный backend контекст серии/страницы, bubbles, OCR snapshot и выбранные настройки.
+- server.ts запускает ограниченный agent loop на базе локального LlamaChatSession. Модель может запрашивать инструменты; сервер выполняет только белый список и возвращает фактические результаты. Лимит — три вызова за ответ.
+- Выделены инструменты в src/utils/mangaAiAgentTools.ts: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages, search_ocr_text, get_user_memory.
+- Добавлены предложения действий propose_memory_note и propose_text_correction. Они не исполняются автоматически: UI показывает отдельное подтверждение пользователя. Подтверждение записи сохраняет её в память; подтверждение OCR-правила вызывает существующий recordTextCorrection. Отказ отменяет предложение.
+- Добавлены tests/manga-ai-agent-tools.test.ts и npm script test:ai-agent; Windows CI запускает тесты инструментария.
+- package.json version повышена до 1.8.6 (внутренняя dev-версия, не пользовательский релиз).
+
+Коммиты этапа C1:
+- App context: 5f5276ae89725757527b40771ce4eb8174b2680d
+- Workspace context: cf9defd073287fed0006c28f9808816b8e70ac5f
+- Initial server agent loop: 069c32afe7f8af02b1bd5f5519e909460386ef17
+- CI release gate: 9f9934e47bb93470a31e71f68839c55c27bdac14
+- Reader OCR snapshot: d52c4cc8937d05b361e94727f15018b04158870f
+- OCR search tool: 0c589f26d2db72804b3ad9d77c5482a14a49ca6c
+- Confirmed actions: 9a05644c698964d1110238ef167ed34caccc8c89
+- Isolated tool registry: f2df00781aea61a468ba2b81368719ff5382ef0d
+- Tool unit tests: 4aa665f35d5008e977faf6837fe80179c5cf1b48
+- package/test script: e63ec7f2871972cf10b5f64ac04bf05d67a75473
+- CI test invocation: 0a0139f42579bc89177afbe995d7b96009e7f7dd
+- Tool allowlist typing fix: 51e7e5722a7afcc72fa9783f5918636f01236462
+
+Проверки и ограничения:
+- На момент записи GitHub Actions для нового HEAD ещё queued/in progress; TypeScript, unit tests и Windows package result не объявляются успешными.
+- Предыдущий workflow run 51055976650 стартовал до ограничения публикации и использовал старый workflow, который публиковал релиз на push main. Он был на этапе сборки NSIS при последней проверке; контролировать его отдельно. Не давать пользователю его артефакты.
+- Реальный запуск Qwen и корректность tool-call формата на целевом Windows ПК ещё не проверены.
+- Набор инструментов пока ограничен чтением контекста и подтверждаемыми двумя типами записи. Нет полного управления OCR pipeline, персонажами, лицевыми ID, страницей/указателем, обучением, настройками ИИ и резервным архивом.
+- OCR snapshot содержит только блоки, известные ReaderWorkspace в момент последнего обновления; это не полный визуальный анализ исходного изображения.
+- Визуальная модель не обучена: подтверждённый датасет/checkpoint/ONNX/production inference отсутствуют.
+- Поэтому это C1, а не готовый автономный агент. Не выдавать пользователю сборку.
+
+Следующий этап C2: добавить долговременную структурированную базу памяти Manga AI (не только localStorage notes), устойчивые карточки персонажей/реплик и версионированный .mangaai backup, включающий OCR corrections, character memory, confirmed samples, manifest, hashes, merge/restore. Затем расширять инструменты агента на подтверждённые действия приложения и AI settings. После этого — закончить ручную разметку и реальную visual model training/evaluation/inference. Не выпускать пользовательскую сборку до выполнения всех критериев MASTER PROMPT.
