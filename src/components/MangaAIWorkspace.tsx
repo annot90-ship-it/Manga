@@ -1,0 +1,294 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
+  Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
+} from 'lucide-react';
+
+type ChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: number;
+};
+type MemoryItem = { id: string; text: string; createdAt: number };
+type ModelStatus = {
+  installed: boolean;
+  loading: boolean;
+  downloading: boolean;
+  downloadedBytes: number;
+  totalBytes: number;
+  error?: string;
+  model: string;
+};
+const CHAT_KEY = 'manga-ai-chat-v1';
+const MEMORY_KEY = 'manga-ai-memory-v1';
+const BACKUP_FORMAT = 'manga-ai-memory';
+const MODEL_BYTES = 429 * 1024 * 1024;
+
+const readList = <T,>(key: string): T[] => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(parsed) ? parsed as T[] : [];
+  } catch {
+    return [];
+  }
+};
+
+export const MangaAIWorkspace: React.FC = () => {
+  const [messages, setMessages] = useState<ChatMessage[]>(() => readList<ChatMessage>(CHAT_KEY));
+  const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
+  const [draft, setDraft] = useState('');
+  const [memoryDraft, setMemoryDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<ModelStatus | null>(null);
+  const [statusText, setStatusText] = useState('');
+  const [showMemory, setShowMemory] = useState(false);
+  const importRef = useRef<HTMLInputElement | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-80)));
+  }, [messages]);
+  useEffect(() => {
+    localStorage.setItem(MEMORY_KEY, JSON.stringify(memory.slice(-500)));
+  }, [memory]);
+  useEffect(() => {
+    void refreshStatus();
+  }, []);
+  useEffect(() => {
+    if (!status?.downloading) return;
+    const timer = window.setInterval(() => void refreshStatus(), 1000);
+    return () => window.clearInterval(timer);
+  }, [status?.downloading]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, busy]);
+
+  const refreshStatus = async () => {
+    try {
+      const response = await fetch('/api/manga-ai/status');
+      if (!response.ok) throw new Error('Сервер Manga AI недоступен.');
+      setStatus(await response.json() as ModelStatus);
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Не удалось проверить модель.');
+    }
+  };
+
+  const installModel = async () => {
+    setStatusText('');
+    try {
+      const response = await fetch('/api/manga-ai/install', { method: 'POST' });
+      const data = await response.json() as { error?: string; message?: string };
+      if (!response.ok) throw new Error(data.error || 'Не удалось начать установку модели.');
+      setStatusText(data.message || 'Загрузка модели началась.');
+      await refreshStatus();
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Ошибка установки модели.');
+    }
+  };
+
+  const sendMessage = async () => {
+    const text = draft.trim();
+    if (!text || busy) return;
+    if (!status?.installed) {
+      setStatusText('Сначала установите локальную языковую модель.');
+      return;
+    }
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text, createdAt: Date.now() };
+    const next = [...messages, userMessage];
+    setMessages(next);
+    setDraft('');
+    setBusy(true);
+    setStatusText('');
+    try {
+      const response = await fetch('/api/manga-ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          history: next.slice(-9, -1).map(({ role, text: itemText }) => ({ role, text: itemText })),
+          memory: memory.slice(-80).map((item) => item.text),
+        }),
+      });
+      const data = await response.json() as { answer?: string; error?: string };
+      if (!response.ok || !data.answer) throw new Error(data.error || 'Модель не смогла сформировать ответ.');
+      setMessages((current) => [...current, {
+        id: crypto.randomUUID(), role: 'assistant', text: data.answer!, createdAt: Date.now(),
+      }]);
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Ошибка обращения к Manga AI.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveMemory = (text: string) => {
+    const value = text.trim();
+    if (!value || memory.some((item) => item.text.toLowerCase() === value.toLowerCase())) return;
+    setMemory((current) => [...current, { id: crypto.randomUUID(), text: value, createdAt: Date.now() }]);
+    setStatusText('Запись добавлена в долговременную память Manga AI.');
+  };
+
+  const exportMemory = () => {
+    const backup = {
+      format: BACKUP_FORMAT,
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      model: 'Qwen2.5-0.5B-Instruct-Q4_0',
+      memory,
+      conversation: messages,
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Manga-AI-memory-' + new Date().toISOString().slice(0, 10) + '.mangaai';
+    link.click();
+    URL.revokeObjectURL(url);
+    setStatusText('Экспорт памяти подготовлен.');
+  };
+
+  const importMemory = async (file?: File) => {
+    if (!file) return;
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error('Файл памяти больше допустимых 25 МБ.');
+      const data = JSON.parse(await file.text()) as {
+        format?: string; version?: number; memory?: MemoryItem[]; conversation?: ChatMessage[];
+      };
+      if (data.format !== BACKUP_FORMAT || data.version !== 1 || !Array.isArray(data.memory) || !Array.isArray(data.conversation)) {
+        throw new Error('Формат файла не распознан или версия архива не поддерживается.');
+      }
+      const importedMemory = data.memory.filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
+      const importedChat = data.conversation.filter((item) =>
+        item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
+      ).slice(-80);
+      setMemory((current) => {
+        const merged = [...current];
+        for (const item of importedMemory) {
+          if (!merged.some((existing) => existing.text.toLowerCase() === item.text.toLowerCase())) {
+            merged.push({ id: crypto.randomUUID(), text: item.text.slice(0, 4000), createdAt: Date.now() });
+          }
+        }
+        return merged.slice(-500);
+      });
+      setMessages((current) => [...current, ...importedChat.map((item) => ({
+        id: crypto.randomUUID(), role: item.role, text: item.text.slice(0, 12000), createdAt: Date.now(),
+      }))].slice(-80));
+      setStatusText('Память и история диалога импортированы. Новые записи добавлены без удаления текущих.');
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Не удалось импортировать память.');
+    } finally {
+      if (importRef.current) importRef.current.value = '';
+    }
+  };
+
+  const progress = status?.downloading
+    ? Math.min(100, Math.round((status.downloadedBytes / Math.max(status.totalBytes || MODEL_BYTES, 1)) * 100))
+    : 0;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#080C12]">
+      <input ref={importRef} type="file" accept=".mangaai,application/json" className="hidden"
+        onChange={(event) => void importMemory(event.target.files?.[0])} />
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] bg-[#0F1623] px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB]/15 text-[#60A5FA]"><BrainCircuit className="h-6 w-6" /></div>
+          <div>
+            <h1 className="text-sm font-bold text-white">Manga AI</h1>
+            <p className="text-[10px] text-[#94A3B8]">Единый помощник · локальная модель · память обучения</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={'rounded-full border px-2.5 py-1 text-[10px] ' + (status?.installed ? 'border-emerald-700 bg-emerald-950/40 text-emerald-300' : 'border-amber-700 bg-amber-950/30 text-amber-300')}>
+            {status?.installed ? 'Модель установлена' : 'Модель не установлена'}
+          </span>
+          <button type="button" onClick={() => setShowMemory((value) => !value)} className="flex items-center gap-1.5 rounded-lg border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]">
+            <Archive className="h-3.5 w-3.5" /> Память ({memory.length})
+          </button>
+        </div>
+      </div>
+
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden p-3 xl:grid-cols-[minmax(0,1fr)_310px]">
+        <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-[#243044] bg-[#0F1623]">
+          <div className="flex shrink-0 items-center gap-2 border-b border-[#243044] px-4 py-3">
+            <MessageSquare className="h-4 w-4 text-[#60A5FA]" />
+            <div className="text-xs font-semibold text-white">Диалог с Manga AI</div>
+            <span className="ml-auto text-[9px] text-[#64748B]">История сохраняется на этом компьютере</span>
+          </div>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            {messages.length === 0 && (
+              <div className="mx-auto mt-8 max-w-lg rounded-xl border border-dashed border-[#334155] bg-[#111722] p-5 text-center">
+                <BrainCircuit className="mx-auto h-9 w-9 text-[#3B82F6]" />
+                <h2 className="mt-3 text-sm font-semibold text-white">Начните разговор с Manga AI</h2>
+                <p className="mt-2 text-xs leading-relaxed text-[#94A3B8]">Помощник работает на локальной языковой модели. Он сможет отвечать на вопросы, учитывать сохранённую память и постепенно накапливать подтверждённые вами знания.</p>
+                {!status?.installed && <p className="mt-3 text-[10px] text-amber-300">Для начала установите модель справа. Загрузка выполняется только после нажатия кнопки.</p>}
+              </div>
+            )}
+            {messages.map((item) => (
+              <div key={item.id} className={'flex ' + (item.role === 'user' ? 'justify-end' : 'justify-start')}>
+                <div className={'max-w-[88%] rounded-xl px-3 py-2.5 ' + (item.role === 'user' ? 'bg-[#17345B] text-[#EAF2FF]' : 'border border-[#243044] bg-[#111722] text-[#E2E8F0]')}>
+                  <div className="mb-1 text-[9px] font-semibold text-[#94A3B8]">{item.role === 'user' ? 'Вы' : 'Manga AI'}</div>
+                  <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{item.text}</p>
+                  {item.role === 'assistant' && <button type="button" onClick={() => saveMemory(item.text)} className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#93C5FD] hover:text-white"><BookmarkPlus className="h-3 w-3" /> Сохранить ответ в память</button>}
+                </div>
+              </div>
+            ))}
+            {busy && <div className="flex items-center gap-2 text-xs text-[#94A3B8]"><LoaderCircle className="h-4 w-4 animate-spin" /> Manga AI формирует ответ на процессоре…</div>}
+            <div ref={endRef} />
+          </div>
+          {statusText && <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-[#334155] bg-[#111722] px-3 py-2 text-[10px] text-[#CBD5E1]"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />{statusText}</div>}
+          <div className="flex shrink-0 items-end gap-2 border-t border-[#243044] p-3">
+            <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }}
+              placeholder={status?.installed ? 'Напишите сообщение Manga AI…' : 'Сначала установите локальную модель…'} rows={2}
+              className="min-h-[48px] max-h-32 flex-1 resize-y rounded-lg border border-[#334155] bg-[#080C12] px-3 py-2 text-xs text-white outline-none focus:border-[#3B82F6]" />
+            <button type="button" disabled={!draft.trim() || busy || !status?.installed} onClick={() => void sendMessage()} className="flex h-11 items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"><Send className="h-4 w-4" /> Отправить</button>
+          </div>
+        </section>
+
+        <aside className="min-h-0 space-y-3 overflow-y-auto">
+          <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white"><Cpu className="h-4 w-4 text-[#60A5FA]" /> Локальная языковая модель</div>
+            <div className="mt-3 rounded-lg bg-[#080C12] p-3">
+              <div className="text-xs font-semibold text-[#E2E8F0]">Qwen2.5 0.5B Instruct · Q4_0</div>
+              <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Компактная стартовая модель для диалога. Около 429 МБ. Работает локально, без отправки сообщений в облако. Не является ещё обученной визуальной моделью OCR.</p>
+              <div className="mt-2 text-[9px] text-[#64748B]">Лицензия Apache-2.0 · Контекст 2048 токенов · до 2 потоков CPU</div>
+            </div>
+            {status?.downloading ? (
+              <div className="mt-3">
+                <div className="flex justify-between text-[10px] text-[#CBD5E1]"><span>Загрузка модели</span><span>{progress}%</span></div>
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#243044]"><div className="h-full rounded-full bg-[#3B82F6]" style={{ width: progress + '%' }} /></div>
+                <p className="mt-1 text-[9px] text-[#94A3B8]">{(status.downloadedBytes / 1048576).toFixed(0)} / {((status.totalBytes || MODEL_BYTES) / 1048576).toFixed(0)} МБ</p>
+              </div>
+            ) : status?.installed ? (
+              <div className="mt-3 flex items-center gap-2 text-[10px] text-emerald-300"><CheckCircle2 className="h-4 w-4" /> Файл модели проверен и доступен</div>
+            ) : (
+              <button type="button" onClick={() => void installModel()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"><Download className="h-4 w-4" /> Установить модель (≈429 МБ)</button>
+            )}
+            <p className="mt-3 text-[9px] leading-relaxed text-[#64748B]">Загрузка не стартует автоматически. После установки модель остаётся на компьютере и работает без интернета.</p>
+          </section>
+
+          <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-white">Память и перенос обучения</div>
+              <span className="text-[9px] text-[#94A3B8]">{memory.length} записей</span>
+            </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-[#94A3B8]">Сюда сохраняются подтверждённые правила, сведения о персонажах и ваши указания. Память можно перенести в другую установку.</p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={exportMemory} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Download className="h-3.5 w-3.5" /> Экспорт .mangaai</button>
+              <button type="button" onClick={() => importRef.current?.click()} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Upload className="h-3.5 w-3.5" /> Импорт</button>
+            </div>
+            {showMemory && (
+              <div className="mt-3 space-y-2 border-t border-[#243044] pt-3">
+                <textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} placeholder="Добавьте правило, факт о персонаже или исправление, которое ИИ должен учитывать…" className="w-full rounded-lg border border-[#334155] bg-[#080C12] px-3 py-2 text-xs text-white outline-none focus:border-[#3B82F6]" />
+                <button type="button" onClick={() => { saveMemory(memoryDraft); setMemoryDraft(''); }} disabled={!memoryDraft.trim()} className="w-full rounded-lg bg-[#1D4ED8] px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-40">Сохранить в память</button>
+                <div className="max-h-64 space-y-2 overflow-y-auto">
+                  {memory.map((item) => <div key={item.id} className="flex items-start gap-2 rounded-lg bg-[#080C12] p-2"><p className="min-w-0 flex-1 whitespace-pre-wrap text-[10px] leading-relaxed text-[#CBD5E1]">{item.text}</p><button type="button" onClick={() => setMemory((current) => current.filter((entry) => entry.id !== item.id))} title="Удалить запись" className="text-[#64748B] hover:text-red-300"><Trash2 className="h-3.5 w-3.5" /></button></div>)}
+                </div>
+              </div>
+            )}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+};
