@@ -743,3 +743,10 @@ CI C18 для предыдущего HEAD был отменён новым push 
 При проверке нового ONNX contract test выяснилось, что `training/train_shared_model.py` импортировал `evaluation_metrics` только как локальный script module. Новый тест импортирует `training.train_shared_model` как пакет, где такой импорт без training/ в sys.path может падать. Добавлен узкий fallback: сначала standalone `evaluation_metrics`, затем `training.evaluation_metrics`. Training/model logic не менялись. Удалены unused imports в ONNX contract test. Версия 1.10.20 → 1.10.21; CHANGELOG обновлён.
 
 C24 AI workflow run 51119834027 и Windows run 51119834136 на последнем просмотре pending; пока нет результата. Следующий шаг — проверить CI после C24.1, далее audit text alphabet/CTC, dynamic ONNX axes and checkpoint metadata. Не запускать обучение без confirmed annotations 3+ split groups, не включать visual model в production OCR и не выдавать промежуточный build.
+
+
+## 2026-12-22 — Этап C25: strict CTC alphabet validation / v1.10.22
+
+В training/Samples.__getitem__ transcript encoder раньше молча пропускал символы вне фиксированного CHARS. Это могло незаметно превратить подтверждённую вручную строку в другую supervised label. Добавлена `encode_transcript(text, sample_id)`: проверяет полный текст, выдаёт ValueError с sample_id и unsupported glyphs; символы больше не выкидываются тихо. Добавлен test для Russian round-trip и unsupported Latin phrase. Обновлены README и CHANGELOG, версия 1.10.21 → 1.10.22. Модель и production OCR/TTS не менялись.
+
+C24.1 Windows run 51119963250 был отменён новым push до сборки; это не build failure и не success. AI workflow для C24.1 также cancelled как superseded. Проверить актуальные CI на C25 HEAD. Следующий шаг: аудит text metric aggregation (CER по каждому sample vs global total), checkpoint metadata/ONNX alphabet agreement, ONNX parity shape tests. Не запускать обучение без verified multi-group annotations и не выдавать interim installer.
