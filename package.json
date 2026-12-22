@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.13.0",
+  "version": "1.14.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -34,7 +34,8 @@
     "react-dom": "^19.0.1",
     "tesseract.js": "^7.0.0",
     "vite": "^8.3.0",
-    "node-llama-cpp": "3.22.4"
+    "node-llama-cpp": "3.22.4",
+    "shebang-regex": "^3.0.0"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
@@ -64,7 +65,10 @@
       "public/tessdata/**/*",
       "public/ocr-corrections.json",
       "public/custom-dictionary.txt",
-      "public/gender-rules.json"
+      "public/gender-rules.json",
+      "node_modules/cross-spawn/**/*",
+      "node_modules/shebang-command/**/*",
+      "node_modules/shebang-regex/**/*"
     ],
     "extraResources": [
       {
