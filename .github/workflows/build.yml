@@ -54,6 +54,7 @@ jobs:
       - name: Test Manga AI dataset tooling
         run: |
           npm run test:ai-dataset
+          npm run test:ai-agent
           python -m py_compile training/import_human_annotations.py training/train_shared_model.py
           python -m unittest discover -s tests -p "test_manga_ai_importer.py"
 
