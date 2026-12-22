@@ -702,11 +702,12 @@ async function startServer() {
         const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
         const currentPage = safeContext.currentPage && typeof safeContext.currentPage === 'object' ? safeContext.currentPage : null;
         const settings = safeContext.settings && typeof safeContext.settings === 'object' ? safeContext.settings : {};
-        const toolNames = ['get_current_page_context', 'get_manga_overview', 'search_manga_pages', 'get_user_memory'];
+        const toolNames = ['get_current_page_context', 'get_current_settings', 'get_manga_overview', 'search_manga_pages', 'get_user_memory'];
         const executeTool = (name: string, args: Record<string, unknown>) => {
           if (name === 'get_current_page_context') {
             return currentPage || { available: false, message: 'Страница не выбрана.' };
           }
+          if (name === 'get_current_settings') return settings;
           if (name === 'get_manga_overview') {
             return {
               seriesTitle: series?.title || 'Манга не выбрана',
@@ -734,7 +735,7 @@ async function startServer() {
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
           'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
           'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
-          'Разрешённые инструменты: get_current_page_context, get_manga_overview, search_manga_pages (arguments.query), get_user_memory. Не придумывай другие инструменты.',
+          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), get_user_memory. Не придумывай другие инструменты.',
           'После получения результата инструмента используй только его фактические данные. Максимум 3 вызова инструментов за ответ.',
           'Не утверждай, что изменил страницу, обучил веса, распознал изображение или выполнил запись: доступные сейчас инструменты только читают переданный контекст.',
           'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
