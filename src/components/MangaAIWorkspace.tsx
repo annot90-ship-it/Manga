@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
-import { importCorrectionsJsonText, loadCorrectionsDb, recordTextCorrection } from '../utils/ocrCorrectionsStore';
+import { importCorrectionsJsonText, loadCorrectionsDb, recordMissedBubble, recordTextCorrection } from '../utils/ocrCorrectionsStore';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import {
@@ -26,7 +26,8 @@ type PendingAgentAction =
   | { type: 'save_memory_note'; text: string }
   | { type: 'save_text_correction'; from: string; to: string }
   | { type: 'save_character'; name: string; description: string }
-  | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string };
+  | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string }
+  | { type: 'save_missed_bubble'; text: string; gender: 'female' | 'male' | 'neutral'; pageKey: string; pageTitle: string };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -260,7 +261,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         }));
       }
       setStatusText(exists ? 'Персонаж уже есть в памяти.' : 'Карточка персонажа сохранена в структурированную память.');
-    } else {
+    } else if (pendingAction.type === 'save_dialogue') {
       setStructuredMemory((current) => ({
         ...current,
         dialogues: [...current.dialogues, {
@@ -270,6 +271,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         }],
       }));
       setStatusText('Реплика сохранена в подтверждённую память Manga AI.');
+    } else {
+      recordMissedBubble({ text: pendingAction.text, gender: pendingAction.gender, pageKey: pendingAction.pageKey, pageTitle: pendingAction.pageTitle });
+      setStatusText('Пропущенная реплика сохранена в OCR-память для последующего анализа. Веса модели не изменялись.');
     }
     setPendingAction(null);
   };
@@ -450,7 +454,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                     ? 'Добавить правило OCR: «' + pendingAction.from + '» → «' + pendingAction.to + '»'
                     : pendingAction.type === 'save_character'
                       ? 'Создать карточку персонажа: ' + pendingAction.name + (pendingAction.description ? ' — ' + pendingAction.description : '')
-                      : 'Сохранить реплику со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text}
+                      : pendingAction.type === 'save_dialogue'
+                        ? 'Сохранить реплику со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text
+                        : 'Добавить пропущенную реплику в OCR-память со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text}
               </p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={confirmAgentAction} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white">Подтвердить и сохранить</button>
