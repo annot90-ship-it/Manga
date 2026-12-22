@@ -5,7 +5,7 @@ import numpy as np
 import torch
 
 from training.train_shared_model import MangaNet
-from training.export_onnx_and_check_parity import ExportOutputs
+from training.export_onnx_and_check_parity import CHARS as EXPORT_CHARS, KINDS as EXPORT_KINDS, ExportOutputs
 
 
 class MangaAIOnnxExportContractTests(unittest.TestCase):
@@ -21,6 +21,11 @@ class MangaAIOnnxExportContractTests(unittest.TestCase):
         self.assertEqual(tuple(text.shape), (16, 2, len(model.text.bias)))
         self.assertEqual(tuple(speaker.shape), (2, 2))
         self.assertEqual(tuple(person.shape), (2, 3))
+
+    def test_exporter_package_import_exposes_shared_decoder_contract(self):
+        from training.train_shared_model import CHARS, KINDS
+        self.assertEqual(EXPORT_CHARS, CHARS)
+        self.assertEqual(EXPORT_KINDS, KINDS)
 
     def test_export_wrapper_has_no_dict_output(self):
         wrapped = ExportOutputs(MangaNet(1, 1).eval()).eval()

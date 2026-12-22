@@ -1,3 +1,10 @@
+## v1.10.36 — ONNX package-mode decoder import and metric documentation
+
+- The exporter now imports `CHARS`, `KINDS` and `MangaNet` through the same direct-script/package fallback. Its checkpoint region-kind validation uses the imported shared `KINDS` contract instead of a duplicated literal list.
+- Added a regression test that imports the exporter as `training.export_onnx_and_check_parity` and verifies its decoder alphabet and region labels match the trainer. This covers the import path missed by C38's original fix.
+- Corrected the training README: held-out mask IoU thresholds sigmoid probabilities, not raw logits.
+- C38 AI Tests run 51125872564 completed successfully. The C38 Windows installer run 51125872869 was still in progress when this commit was prepared; validate the fresh workflow on this commit before claiming a build. No architecture, production OCR/TTS, annotation data or runtime inference path changed.
+
 ## v1.10.26 — 2026-12-22 — CTC ошибки показывают ID образцов (внутренняя разработка; НЕ релиз)\n\n- Обучающий collate сохраняет sample_id в каждом батче. При несовместимой длине CTC-метки ошибка теперь показывает исходные ID разметки, а не только индексы внутри батча.\n- Добавлен unit test, проверяющий сохранение ID через collate. Тренировочная архитектура и вычисление loss не менялись.\n- Обучение не запускалось: подтверждённого multi-group датасета и checkpoint по-прежнему нет. Production OCR/TTS не изменялись.\n\n## v1.10.13 — 2026-12-22 — редактор подтверждённой разметки (внутренняя разработка; НЕ релиз)
 
 - В обучающем просмотрщике можно повторно открыть ранее сохранённую область на исходной странице, проверить её полигон и изменить тип, транскрипцию, говорящего и person ID.

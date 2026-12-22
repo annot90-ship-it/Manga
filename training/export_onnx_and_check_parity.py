@@ -9,9 +9,9 @@ import onnx
 import onnxruntime as ort
 
 try:
-    from train_shared_model import MangaNet
+    from train_shared_model import CHARS, KINDS, MangaNet
 except ModuleNotFoundError:
-    from training.train_shared_model import MangaNet
+    from training.train_shared_model import CHARS, KINDS, MangaNet
 
 
 class ExportOutputs(torch.nn.Module):
@@ -39,11 +39,8 @@ def main():
     missing = sorted(required - set(checkpoint))
     if missing:
         raise ValueError(f"Checkpoint missing required metadata: {missing}")
-    if checkpoint["kind_labels"] != [
-        "speech_bubble", "spiky_bubble", "narrator_panel", "system_panel", "free_text", "face", "unknown"
-    ]:
+    if checkpoint["kind_labels"] != KINDS:
         raise ValueError("Checkpoint region-kind labels do not match MangaNet output contract")
-    from train_shared_model import CHARS, KINDS
     if checkpoint["alphabet"] != CHARS:
         raise ValueError("Checkpoint CTC alphabet does not match exporter/model decoder alphabet")
     if checkpoint["architecture"] != "MangaNet-shared-v1":

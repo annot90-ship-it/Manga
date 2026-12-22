@@ -88,7 +88,7 @@ The trainer selects the checkpoint using validation loss only, then reloads that
 After selecting and reloading the best checkpoint by validation loss, the trainer evaluates the independent test split without gradients and reports:
 
 - character_error_rate: character-level Levenshtein error after lowercase/whitespace normalization, decoded by greedy CTC (class 0 is blank).
-- region_mask_iou: mean binary IoU between predicted mask logits (threshold 0.5) and ground-truth masks.
+- region_mask_iou: mean binary IoU between predicted mask probabilities (sigmoid of model logits, threshold 0.5) and ground-truth masks.
 - region_kind_accuracy: accuracy for the seven region labels.
 - speaker_accuracy and person_accuracy: accuracy only over rows with confirmed IDs; report null when that task has no labeled test samples, alongside its sample count.
 

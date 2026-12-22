@@ -1,3 +1,9 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C39 / полный ONNX package import contract
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.36`. C38 AI Tests run `51125872564` completed `success`; TypeScript, OCR, AI dataset/agent and Python training/export tests passed. C38 Windows Installer run `51125872869` was still in progress at last check; do not assume installer success. C39 fixes a remaining exporter import gap: `CHARS` and `KINDS` are now imported in the same direct-script/package fallback as `MangaNet`, and checkpoint kind-label validation uses the shared `KINDS`. Added package-import regression test. Updated `training/README.md` to document sigmoid-probability thresholding for mask IoU. Version 1.10.35 → 1.10.36; CHANGELOG and AI_PROGRESS_LOG updated. Production OCR/TTS, architecture, annotation data and runtime inference unchanged.
+
+Next: verify AI Tests and Windows Installer workflows on v1.10.36, then inspect actual installer/ZIP/release artifacts. Continue audit of visual inference preprocessing/postprocessing contract. No approved confirmed dataset with 3+ independent split_group and no trained visual checkpoint; do not fabricate labels, run training on source-only pages, claim visual model trained, or integrate untrained baseline into production OCR. No intermediate installer for user.
+
 # ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ВЫПУСКА — ТОЛЬКО ПОЛНОСТЬЮ ИНТЕГРИРОВАННЫЙ MANGA AI
 
 Это правило имеет приоритет над более старыми разделами документов и историческими записями.

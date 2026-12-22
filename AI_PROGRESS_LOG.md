@@ -1,3 +1,11 @@
+## 2026-12-22 — C39 / complete ONNX package import contract / v1.10.36
+
+C38 AI Tests run 51125872564 completed with `success`: TypeScript, OCR tests, Python dependency setup, AI dataset/agent tests and Python training/export contract tests all passed. Windows Installer run 51125872869 was still in progress at the time of this stage; its installer/artifact is not assumed successful.
+
+A further static audit found C38 fixed the module-level `MangaNet` import fallback but left a second local `from train_shared_model import CHARS, KINDS` inside exporter `main()`. That local import still fails when the exporter is executed as a package from repository root. Moved the shared `CHARS`/`KINDS` imports into the same direct-script/package fallback as `MangaNet`; region-kind checkpoint validation now compares against imported shared `KINDS`, eliminating a duplicated literal contract. Added a regression test that imports the exporter package and asserts its alphabet and kind labels exactly match the trainer. Also corrected the stale README description of mask IoU to state that sigmoid probabilities are thresholded at 0.5, not raw logits. Version 1.10.35 → 1.10.36. Production OCR/TTS, model architecture, dataset and application inference path unchanged.
+
+Next: verify AI and Windows workflows on v1.10.36; inspect the Windows installer and release artifacts only after run completion. Continue audit of future inference preprocessing/postprocessing requirements. No approved human-confirmed dataset with at least three independent split_group values and no trained visual checkpoint exist; do not start training with source-only pages or connect the baseline to production OCR.
+
 # AI_PROGRESS_LOG — Manga AI
 
 ## 2026-12-22 — начальный технический аудит перед созданием единой модели
