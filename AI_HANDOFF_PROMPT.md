@@ -639,3 +639,15 @@ C4: search_character_dialogues и реально применяемые agent se
 Следующий шаг C7: строгая schema validation и атомарный import .mangaai; annotation pack end-to-end до JSONL manifest + dataset validator; реальные CI и runtime checks; затем визуальная модель, обучение, held-out evaluation, checkpoint/ONNX, production inference.
 
 Последний доступный workflow ранее завершался failure без steps/logs; для HEAD 612c52013e39824b23171d6d6e4f9d8a282bccbf необходимо получить реальный CI. Не заявлять успешную сборку без результатов. Qwen остаётся текстовым LLM; визуальная сеть не обучена. Не выпускать промежуточные сборки и не создавать version tag до полной готовности.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C7 / внутренняя версия 1.9.6 (2026-12-22)
+
+Текущий кодовый HEAD: ec8f8a03efc94c38556302ebad933b0a20332a04, main.
+
+C6: SHA-256 helper и tests.
+C7: строгая схема .mangaai v2 — структура памяти, OCR corrections, polygons [0,1], settings, import validation до применения. Legacy v1 сохранён.
+
+Следующий шаг C8: end-to-end annotation pack → importer → manifest JSONL → dataset validator tests; atomic restore/rollback .mangaai; tools для OCR regions/frame templates/training examples с подтверждением; затем actual visual training/held-out/ONNX/inference.
+
+CI: для HEAD ec8f8a03efc94c38556302ebad933b0a20332a04 workflow run не вернулся; последний известный 51059049001 failed without logs/steps. Не утверждать успешную проверку. Не выпускать intermediate build, не создавать tag. Qwen — только LLM; visual model не trained.
