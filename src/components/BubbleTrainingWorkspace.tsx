@@ -65,7 +65,8 @@ type WorkspaceSection =
   | 'dictionaries'
   | 'voice'
   | 'hotkeys'
-  | 'extras';
+  | 'extras'
+  | 'training';
 
 type DetectedGeometry = 'speech' | 'spiky' | 'rect_box' | null;
 type ManualAnnotationKind = 'speech_bubble' | 'spiky_bubble' | 'narrator_panel' | 'system_panel' | 'free_text' | 'text_glyphs' | 'face' | 'ignore_region' | 'unknown';
@@ -192,6 +193,7 @@ const SECTIONS: { id: WorkspaceSection; label: string; icon: React.ReactNode }[]
   { id: 'voice', label: 'Озвучка', icon: <Volume2 className="h-3.5 w-3.5" /> },
   { id: 'hotkeys', label: 'Горячие клавиши', icon: <CircleHelp className="h-3.5 w-3.5" /> },
   { id: 'extras', label: 'Дополнения', icon: <Settings2 className="h-3.5 w-3.5" /> },
+  { id: 'training', label: 'Модель ИИ', icon: <Gauge className="h-3.5 w-3.5" /> },
 ];
 
 function clampBox(
@@ -400,6 +402,36 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [knownCharacters] = useState(() => loadMangaAiMemory().characters.filter((character) => character.confirmed));
   const [trainingZoom, setTrainingZoom] = useState(3);
   const [trainingPageLoading, setTrainingPageLoading] = useState(false);
+  const [aiTrainingStatus, setAiTrainingStatus] = useState<any>(null);
+  const [aiTrainingEpochs, setAiTrainingEpochs] = useState(10);
+  const [aiTrainingBatchSize, setAiTrainingBatchSize] = useState(1);
+  const [aiTrainingImageSize, setAiTrainingImageSize] = useState(128);
+  const [aiTrainingBusy, setAiTrainingBusy] = useState(false);
+  const [aiTrainingMessage, setAiTrainingMessage] = useState('');
+
+  useEffect(() => {
+    if (section !== 'training') return;
+    let cancelled = false;
+    const refresh = async () => {
+      try { const response = await fetch('/api/manga-ai/training/status'); const data = await response.json(); if (!cancelled && response.ok) setAiTrainingStatus(data); }
+      catch { if (!cancelled) setAiTrainingMessage('Нет связи с локальным модулем обучения.'); }
+    };
+    void refresh(); const timer = window.setInterval(() => { void refresh(); }, 2000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [section]);
+  const startAiTraining = async () => {
+    setAiTrainingBusy(true); setAiTrainingMessage('');
+    try {
+      const response = await fetch('/api/manga-ai/training/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ epochs: aiTrainingEpochs, batchSize: aiTrainingBatchSize, imageSize: aiTrainingImageSize }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось запустить обучение.');
+      setAiTrainingMessage('Обучение запущено.');
+    } catch (error) { setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка запуска обучения.'); }
+    finally { setAiTrainingBusy(false); }
+  };
+  const stopAiTraining = async () => {
+    try { const response = await fetch('/api/manga-ai/training/stop', { method: 'POST' }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось остановить обучение.'); setAiTrainingMessage(data.message || 'Команда остановки отправлена.'); }
+    catch (error) { setAiTrainingMessage(error instanceof Error ? error.message : 'Ошибка остановки обучения.'); }
+  };
 
   const scanAbortRef = useRef<AbortController | null>(null);
   const selectedSourceRef = useRef<{ pageId: string; source: CanvasTileSet } | null>(null);
@@ -1485,6 +1517,34 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             </div>
           </div>
         </div>
+      )}
+
+      {section === 'training' && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4"><div className="max-w-4xl space-y-3">
+          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
+            <h2 className="text-sm font-semibold text-white">Локальное обучение визуальной модели</h2>
+            <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Запуск существующего trainer на подтверждённой разметке. Не меняет текущий OCR или озвучку.</p>
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="text-[10px] text-[#94A3B8]">Эпохи<input type="number" min="1" max="100" value={aiTrainingEpochs} onChange={e => setAiTrainingEpochs(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white" /></label>
+              <label className="text-[10px] text-[#94A3B8]">Размер пакета<select value={aiTrainingBatchSize} onChange={e => setAiTrainingBatchSize(Number(e.target.value))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"><option value={1}>1 — слабый ПК</option><option value={2}>2</option><option value={4}>4</option></select></label>
+              <label className="text-[10px] text-[#94A3B8]">Размер изображения<select value={aiTrainingImageSize} onChange={e => setAiTrainingImageSize(Number(e.target.value))} className="mt-1 w-full rounded-md border border-[#334155] bg-[#161E2E] px-2 py-2 text-xs text-white"><option value={128}>128 — низкая нагрузка</option><option value={192}>192</option><option value={256}>256</option></select></label>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" disabled={aiTrainingBusy || aiTrainingStatus?.running || !aiTrainingStatus?.manifestExists} onClick={() => void startAiTraining()} className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">Начать обучение</button>
+              <button type="button" disabled={!aiTrainingStatus?.running} onClick={() => void stopAiTraining()} className="rounded-lg border border-[#7F1D1D] bg-[#7F1D1D]/20 px-3 py-2 text-xs font-semibold text-[#FCA5A5] disabled:opacity-40">Остановить</button>
+              <span className="text-[10px] text-[#94A3B8]">{aiTrainingStatus?.running ? 'Обучение выполняется' : aiTrainingStatus?.checkpointExists ? 'Контрольная точка существует' : 'Ожидание данных'}</span>
+            </div>
+            <div className="mt-3 rounded-lg bg-[#0B0F17] p-3 text-[10px] leading-relaxed text-[#94A3B8]">
+              {aiTrainingStatus?.manifestExists ? 'Подтверждённый набор найден.' : 'Набор данных не импортирован. Сначала экспортируйте разметку и подготовьте manifest.jsonl с изображениями через training/import_human_annotations.py. Диалоговая память и OCR-предсказания не являются обучающими метками.'}
+              {aiTrainingStatus?.manifestPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Данные: {aiTrainingStatus.manifestPath}</div>}
+              {aiTrainingStatus?.checkpointPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Модель: {aiTrainingStatus.checkpointPath}</div>}
+            </div>
+            {aiTrainingMessage && <p className="mt-2 text-[10px] text-[#93C5FD]">{aiTrainingMessage}</p>}
+            {aiTrainingStatus?.error && <p className="mt-2 text-[10px] text-[#FCA5A5]">{aiTrainingStatus.error}</p>}
+          </div>
+          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4"><div className="text-xs font-semibold text-white">Журнал обучения</div><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[#080C12] p-3 font-mono text-[9px] leading-relaxed text-[#CBD5E1]">{aiTrainingStatus?.output || 'Здесь появятся этапы обучения, ошибки и итоговые метрики.'}</pre></div>
+          <div className="rounded-xl border border-[#243044] bg-[#111722] p-4 text-[10px] leading-relaxed text-[#94A3B8]">Для слабого ПК начните с пакета 1 и размера 128. Нужны Python, PyTorch, NumPy и Pillow. PyTorch не включён в установщик, чтобы не увеличивать его размер и расход памяти. Если зависимости отсутствуют, журнал покажет ошибку.</div>
+        </div></div>
       )}
 
       {section === 'extras' && (

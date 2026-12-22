@@ -61,6 +61,15 @@ let mangaAiRuntime: any = null;
 let mangaAiModel: any = null;
 let mangaAiModelLoad: Promise<any> | null = null;
 let mangaAiChatBusy = false;
+const MANGA_AI_TRAINING_ROOT = path.join(MANGA_AI_DIR, 'training');
+const MANGA_AI_DATASET_ROOT = path.join(MANGA_AI_TRAINING_ROOT, 'dataset');
+const MANGA_AI_MANIFEST_PATH = path.join(MANGA_AI_DATASET_ROOT, 'manifest.jsonl');
+const MANGA_AI_TRAINING_OUTPUT = path.join(MANGA_AI_TRAINING_ROOT, 'output');
+let mangaAiTrainingProcess: ReturnType<typeof spawn> | null = null;
+let mangaAiTrainingState = { running: false, startedAt: null as number | null, finishedAt: null as number | null, exitCode: null as number | null, error: '', output: '' };
+function appendMangaAiTrainingOutput(value: string): void {
+  mangaAiTrainingState.output = (mangaAiTrainingState.output + value).slice(-12000);
+}
 
 async function downloadMangaAiModel(): Promise<void> {
   await fsp.mkdir(MANGA_AI_DIR, { recursive: true });
@@ -854,6 +863,43 @@ async function startServer() {
     } finally {
       mangaAiChatBusy = false;
     }
+  });
+
+  app.get('/api/manga-ai/training/status', async (_req: Request, res: Response) => {
+    let manifestExists = false, checkpointExists = false;
+    try { manifestExists = (await fsp.stat(MANGA_AI_MANIFEST_PATH)).isFile(); } catch { /* no dataset */ }
+    try { checkpointExists = (await fsp.stat(path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt'))).isFile(); } catch { /* no checkpoint */ }
+    res.json({ ...mangaAiTrainingState, manifestExists, checkpointExists, manifestPath: MANGA_AI_MANIFEST_PATH, checkpointPath: path.join(MANGA_AI_TRAINING_OUTPUT, 'manga-ai-checkpoint.pt') });
+  });
+  app.post('/api/manga-ai/training/start', async (req: Request, res: Response) => {
+    if (mangaAiTrainingState.running) { res.status(409).json({ error: 'Обучение уже выполняется.' }); return; }
+    let stat;
+    try { stat = await fsp.stat(MANGA_AI_MANIFEST_PATH); } catch { /* checked below */ }
+    if (!stat?.isFile() || !stat.size) { res.status(400).json({ error: 'Подтверждённый набор данных не найден. Сначала импортируйте annotation pack в training/dataset.' }); return; }
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const bounded = (key: string, fallback: number, min: number, max: number) => {
+      const n = Number(body[key]); return Number.isFinite(n) ? Math.round(Math.max(min, Math.min(max, n))) : fallback;
+    };
+    const epochs = bounded('epochs', 10, 1, 100), batchSize = bounded('batchSize', 1, 1, 4);
+    const imageSize = [128, 192, 256].includes(Number(body.imageSize)) ? Number(body.imageSize) : 128;
+    const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
+    await fsp.mkdir(MANGA_AI_TRAINING_OUTPUT, { recursive: true });
+    mangaAiTrainingState = { running: true, startedAt: Date.now(), finishedAt: null, exitCode: null, error: '', output: '' };
+    try {
+      const child = spawn(python, [path.join(currentDirname, 'training', 'train_shared_model.py'), '--manifest', MANGA_AI_MANIFEST_PATH, '--root', MANGA_AI_DATASET_ROOT, '--output', MANGA_AI_TRAINING_OUTPUT, '--epochs', String(epochs), '--batch-size', String(batchSize), '--size', String(imageSize)], { cwd: currentDirname, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      mangaAiTrainingProcess = child;
+      child.stdout?.on('data', (chunk: Buffer) => appendMangaAiTrainingOutput(chunk.toString('utf8')));
+      child.stderr?.on('data', (chunk: Buffer) => appendMangaAiTrainingOutput(chunk.toString('utf8')));
+      child.on('error', error => { mangaAiTrainingState.running = false; mangaAiTrainingState.finishedAt = Date.now(); mangaAiTrainingState.error = error.message; appendMangaAiTrainingOutput('\n' + error.message); mangaAiTrainingProcess = null; });
+      child.on('close', code => { mangaAiTrainingState.running = false; mangaAiTrainingState.finishedAt = Date.now(); mangaAiTrainingState.exitCode = code; if (code !== 0) mangaAiTrainingState.error = 'Процесс обучения завершился с ошибкой (код ' + code + ').'; appendMangaAiTrainingOutput('\nПроцесс обучения завершён. Код: ' + code + '\n'); mangaAiTrainingProcess = null; });
+      res.status(202).json({ ok: true, epochs, batchSize, imageSize });
+    } catch (error) {
+      mangaAiTrainingState.running = false; mangaAiTrainingState.finishedAt = Date.now(); mangaAiTrainingState.error = error instanceof Error ? error.message : String(error); res.status(500).json({ error: mangaAiTrainingState.error });
+    }
+  });
+  app.post('/api/manga-ai/training/stop', (_req: Request, res: Response) => {
+    if (!mangaAiTrainingState.running || !mangaAiTrainingProcess) { res.status(409).json({ error: 'Сейчас обучение не выполняется.' }); return; }
+    mangaAiTrainingProcess.kill(); res.json({ ok: true, message: 'Команда остановки отправлена.' });
   });
 
   // Model readiness endpoint showing pre-installed voices & OCR dictionaries

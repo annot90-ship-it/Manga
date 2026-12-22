@@ -1,3 +1,7 @@
+## 2026-12-22 — C47 / управление локальным обучением / v1.10.44
+
+Добавлена панель «Модель ИИ» внутри существующего BubbleTrainingWorkspace. UI опрашивает API status, запускает и останавливает training/train_shared_model.py, показывает stdout/stderr и наличие manifest/checkpoint. Сервер ограничивает epochs 1..100, batch size 1..4 и image size 128/192/256; dataset/output размещаются под MANGA_AI_DIR/training. Запуск только по явному действию пользователя. PyTorch не включён в установщик из-за размера и нагрузки на слабый ПК. Для старта нужен импортированный подтверждённый annotation pack в папке dataset. Полностраничный детектор, runtime inference и импорт pack непосредственно из UI ещё не реализованы; checkpoint не считается production-ready.
+
 ## 2026-12-22 — C46 / ONNX contract test NameError fix / v1.10.43
 
 C45 AI Tests run 51138680760 завершился failure: TypeScript, OCR, 35 agent/archive tests и 12 dataset tests прошли; Python ONNX contract suite упал в `test_export_wrapper_returns_stable_named_output_shapes` из-за NameError: тест импортировал `KINDS as EXPORT_KINDS`, но проверял `len(KINDS)`. Исправлена одна строка на `len(EXPORT_KINDS)`. Production code/trainer/ONNX export logic не менялись. Version 1.10.42 → 1.10.43. Следующий шаг: проверить AI Tests и Windows Installer на C46 HEAD; после зелёного CI продолжить реальную интеграцию обучения и inference UI. Checkpoint и full-page inference по-прежнему отсутствуют; не заявлять обученную модель.
