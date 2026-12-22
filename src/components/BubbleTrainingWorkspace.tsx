@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppSettings, ComicSeries, OcrGroupedBlock } from '../types/manga';
+import { loadMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
 import {
   drawTileSetRegion,
   renderPageToTiles,
@@ -391,6 +392,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [annotationPoints, setAnnotationPoints] = useState<Array<[number, number]>>([]);
   const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>(readManualAnnotations);
   const [annotationStatus, setAnnotationStatus] = useState('Выберите страницу, поставьте минимум три точки по контуру и сохраните подтверждённую разметку.');
+  const [knownCharacters] = useState(() => loadMangaAiMemory().characters);
   const [trainingZoom, setTrainingZoom] = useState(3);
   const [trainingPageLoading, setTrainingPageLoading] = useState(false);
 
@@ -790,6 +792,14 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       kind: annotationKind, polygon: annotationPoints, text: annotationText.trim(),
       speakerId: annotationSpeakerId.trim(), personId: annotationPersonId.trim(), createdAt: now,
     }]);
+    const memoryDb = loadMangaAiMemory();
+    saveMangaAiMemory({
+      ...memoryDb,
+      confirmedExamples: [...memoryDb.confirmedExamples, {
+        id: crypto.randomUUID(), sampleId: 'annotation-' + now, pageId: page.id,
+        status: 'confirmed', createdAt: now,
+      }],
+    });
     setAnnotationPoints([]);
     setAnnotationText('');
     setAnnotationStatus('Разметка сохранена локально как подтверждённая пользователем. Весы модели не изменялись.');
@@ -802,7 +812,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     }
     try {
       const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
-      const images = [];
+      const images: Array<{ id: string; file_name: string; width: number; height: number; split_group: string; data_url: string }> = [];
       for (const pageId of pageIds) {
         const pageSeries = seriesList.find((series) => series.pages.some((item) => item.id === pageId));
         const page = pageSeries?.pages.find((item) => item.id === pageId);
@@ -958,9 +968,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             <select value={annotationKind} onChange={(event) => setAnnotationKind(event.target.value as ManualAnnotationKind)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white">
               <option value="speech_bubble">Обычное облачко</option><option value="spiky_bubble">Шипастое облачко</option><option value="narrator_panel">Рассказчик</option><option value="system_panel">Системное окно</option><option value="free_text">Свободный текст</option><option value="face">Лицо персонажа</option><option value="unknown">Неизвестная область</option>
             </select>
-            <input value={annotationSpeakerId} onChange={(event) => setAnnotationSpeakerId(event.target.value)} placeholder="ID говорящего (если известен)" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
+            <select value={annotationSpeakerId} onChange={(event) => setAnnotationSpeakerId(event.target.value)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="">Говорящий не определён</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
             <textarea value={annotationText} onChange={(event) => setAnnotationText(event.target.value)} rows={2} placeholder="Точная русская транскрипция без догадок" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
-            <input value={annotationPersonId} onChange={(event) => setAnnotationPersonId(event.target.value)} placeholder="ID изображённого персонажа (если подтверждён)" className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white" />
+            <select value={annotationPersonId} onChange={(event) => setAnnotationPersonId(event.target.value)} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-2 text-[10px] text-white"><option value="">Персонаж не определён</option>{knownCharacters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={() => setAnnotationPoints((current) => current.slice(0, -1))} disabled={!annotationPoints.length} className="rounded-md border border-[#334155] px-3 py-1.5 text-[10px] text-white disabled:opacity-40">Убрать точку</button>
