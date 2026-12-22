@@ -47,6 +47,7 @@ import type {
   OcrLanguage,
   OcrLineBox,
   OcrRunResult,
+  MangaAIReaderSnapshot,
   SavedMediaItem,
   VoiceMode,
 } from '../types/manga';
@@ -187,6 +188,7 @@ interface ReaderWorkspaceProps {
   onUpdateSettings: (next: AppSettings) => void;
   voiceProfiles: VoiceProfilesMap;
   onSaveMediaItem: (item: SavedMediaItem) => Promise<void>;
+  onAiContextChange: (snapshot: MangaAIReaderSnapshot) => void;
 }
 
 const VIDEO_PRESET_LABELS: Record<AppSettings['videoQuality'], string> = {
@@ -355,6 +357,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
   onUpdateSettings,
   voiceProfiles,
   onSaveMediaItem,
+  onAiContextChange,
 }) => {
   const isTrainingMode = mode === 'training';
   const activeSeries =
@@ -363,6 +366,23 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     ? Math.min(pageIndex, Math.max(0, activeSeries.pages.length - 1))
     : 0;
   const activePage = activeSeries?.pages[safePageIdx] ?? null;
+
+  useEffect(() => {
+    if (!activeSeries || !activePage) return;
+    onAiContextChange({
+      seriesId: activeSeries.id,
+      seriesTitle: activeSeries.title,
+      pageId: activePage.id,
+      pageTitle: activePage.title,
+      blocks: (ocrResult?.groupedBlocks || []).slice(0, 250).map((block) => ({
+        id: block.id,
+        text: block.text,
+        frameKind: block.frameKind,
+        bbox: block.bbox,
+        confidence: block.confidence,
+      })),
+    });
+  }, [activeSeries?.id, activeSeries?.title, activePage?.id, activePage?.title, ocrResult?.groupedBlocks, onAiContextChange]);
 
   const [ocrLang, setOcrLang] = useState<OcrLanguage>(
     activeSeries?.defaultLang ?? settings.defaultOcrLang
