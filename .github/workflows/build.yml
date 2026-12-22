@@ -46,6 +46,17 @@ jobs:
       - name: Test OCR line wraps and selection modes
         run: npm run test:ocr
 
+      - name: Set up Python for Manga AI data tooling
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Test Manga AI dataset tooling
+        run: |
+          npm run test:ai-dataset
+          python -m py_compile training/import_human_annotations.py training/train_shared_model.py
+          python -m unittest discover -s tests -p "test_manga_ai_importer.py"
+
       - name: Test Manga AI dataset tools
         run: npm run test:ai-dataset
 
