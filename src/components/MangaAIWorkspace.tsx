@@ -444,8 +444,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       };
       if (!validateMangaAiArchivePayload(data)) throw new Error('Структура архива повреждена или не поддерживается. Импорт отменён.');
       if (!(await verifyMangaAiArchive(data))) throw new Error('Контрольная сумма архива не совпадает или формат повреждён. Импорт отменён.');
-      const importedMemory = data.memory.filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
-      const importedChat = data.conversation.filter((item) =>
+      const importedMemory = (data.memory || []).filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
+      const importedChat = (data.conversation || []).filter((item) =>
         item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
       ).slice(-80);
       const previousCorrections = loadCorrectionsDb();
