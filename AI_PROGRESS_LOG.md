@@ -783,3 +783,8 @@ C27 AI/Windows workflow runs cancelled due newer pushes (not actual failed tests
 ## C31 — CI failure root cause and test syntax repair / v1.10.28
 
 На v1.10.27 AI Tests run 184 (job 157870230556) завершился failure: TypeScript/lint, OCR tests, AI dataset/agent tests прошли; ошибка в unittest discovery `test_manga_ai_evaluation_metrics.py`, строка 18 — `SyntaxError: unterminated string literal`, потому что нормализационный тест содержал физический newline внутри quoted string. Исправлено на literal `\\n`, сохраняющий задуманный тест whitespace normalization. Version 1.10.27 → 1.10.28, CHANGELOG обновлён. Production code и trainer logic не менялись. Следующий шаг — проверить CI на v1.10.28, после успешных тестов аудит ONNX/checkpoint consistency. Windows run 587 ещё был in_progress на момент проверки; не считать его успехом до завершения.
+
+
+## C32 — ONNX checkpoint metadata contract validation / v1.10.29
+
+Проверил trainer checkpoint schema и ONNX exporter. Exporter раньше брал `speaker_ids`, `person_ids`, `image_size`, `state_dict`, но не проверял наличие/согласованность `kind_labels`, CTC `alphabet` и `architecture`; mismatch мог привести к неверному decoder contract или неясному export failure. Добавлены fail-fast проверки required metadata, exact region-kind order, CTC alphabet equality с `CHARS`, architecture `MangaNet-shared-v1`, image_size divisible by encoder factor 16 и strict state_dict load. Добавлены unit tests на checkpoint metadata и размеры text/kind heads. Версия 1.10.28 → 1.10.29; production OCR/TTS не менялись. Следующий шаг: свежий CI; затем test actual ONNX parity only if approved trained checkpoint exists. Human-confirmed independent multi-group dataset и trained visual checkpoint пока отсутствуют.
