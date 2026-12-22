@@ -34,6 +34,7 @@ import type {
   LibraryFileItem,
   LibraryFolder,
   LibraryFolderKind,
+  MangaAIReaderSnapshot,
   SavedMediaItem,
   SavedMediaKind,
 } from './types/manga';
@@ -79,6 +80,7 @@ export function App() {
   const [seriesList, setSeriesList] = useState<ComicSeries[]>(DEMO_SERIES);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>(DEMO_SERIES[0].id);
   const [pageIndex, setPageIndex] = useState<number>(0);
+  const [aiReaderSnapshot, setAiReaderSnapshot] = useState<MangaAIReaderSnapshot | null>(null);
 
   // Dark studio mode is the default aesthetic
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -838,6 +840,7 @@ export function App() {
               selectedSeriesId={selectedSeriesId}
               pageIndex={pageIndex}
               settings={settings}
+              readerSnapshot={aiReaderSnapshot}
             />
           )}
 
@@ -873,6 +876,7 @@ export function App() {
               onUpdateSettings={handleUpdateSettings}
               voiceProfiles={voiceProfiles}
               onSaveMediaItem={handleSaveMediaItem}
+              onAiContextChange={setAiReaderSnapshot}
             />
           )}
 
