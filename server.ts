@@ -704,7 +704,8 @@ async function startServer() {
         const currentPage = safeContext.currentPage && typeof safeContext.currentPage === 'object' ? safeContext.currentPage : null;
         const settings = safeContext.settings && typeof safeContext.settings === 'object' ? safeContext.settings : {};
         const readerSnapshot = safeContext.readerSnapshot && typeof safeContext.readerSnapshot === 'object' ? safeContext.readerSnapshot : null;
-        const toolNames = ['get_current_page_context', 'get_current_settings', 'get_manga_overview', 'search_manga_pages', 'search_ocr_text', 'get_user_memory'];
+        const toolNames = ['get_current_page_context', 'get_current_settings', 'get_manga_overview', 'search_manga_pages', 'search_ocr_text', 'get_user_memory', 'propose_memory_note', 'propose_text_correction'];
+        let pendingAction: { type: 'save_memory_note'; text: string } | { type: 'save_text_correction'; from: string; to: string } | null = null;
         const executeTool = (name: string, args: Record<string, unknown>) => {
           if (name === 'get_current_page_context') {
             return currentPage || { available: false, message: 'Страница не выбрана.' };
@@ -739,13 +740,26 @@ async function startServer() {
             return { pageTitle: readerSnapshot?.pageTitle || null, query, matchCount: hits.length, hits };
           }
           if (name === 'get_user_memory') return memory.slice(-20);
+          if (name === 'propose_memory_note') {
+            const text = typeof args.text === 'string' ? args.text.trim().slice(0, 1000) : '';
+            if (!text) return { error: 'Текст записи памяти пуст.' };
+            pendingAction = { type: 'save_memory_note', text };
+            return { requiresUserConfirmation: true, proposedAction: 'save_memory_note', text };
+          }
+          if (name === 'propose_text_correction') {
+            const from = typeof args.from === 'string' ? args.from.trim().slice(0, 300) : '';
+            const to = typeof args.to === 'string' ? args.to.trim().slice(0, 300) : '';
+            if (!from || !to || from.toLowerCase() === to.toLowerCase()) return { error: 'Нужны разные непустые исходный и исправленный тексты.' };
+            pendingAction = { type: 'save_text_correction', from, to };
+            return { requiresUserConfirmation: true, proposedAction: 'save_text_correction', from, to };
+          }
           return { error: 'Инструмент не разрешён.' };
         };
         const systemPrompt = [
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
           'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
           'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
-          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory. Не придумывай другие инструменты.',
+          'Разрешённые инструменты: get_current_page_context, get_current_settings, get_manga_overview, search_manga_pages (arguments.query), search_ocr_text (arguments.query), get_user_memory, propose_memory_note (arguments.text), propose_text_correction (arguments.from, arguments.to). Записи и исправления только предлагаются; пользователь должен подтвердить их в интерфейсе. Не придумывай другие инструменты.',
           'После получения результата инструмента используй только его фактические данные. Максимум 3 вызова инструментов за ответ.',
           'Не утверждай, что изменил страницу, обучил веса, распознал изображение или выполнил запись: доступные сейчас инструменты только читают переданный контекст.',
           'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
@@ -791,7 +805,7 @@ async function startServer() {
             answer = parsed.type === 'final' && typeof parsed.answer === 'string' ? parsed.answer.trim() : raw;
           } catch { answer = raw; }
         }
-        res.json({ answer: answer.slice(0, 6000), toolsUsed });
+        res.json({ answer: answer.slice(0, 6000), toolsUsed, pendingAction });
       } finally {
         await context.dispose();
       }
