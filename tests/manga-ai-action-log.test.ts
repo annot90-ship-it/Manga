@@ -16,3 +16,11 @@ test('action log merge keeps unique events in timestamp order', () => {
   const merged = mergeMangaAiActionLog([entry('a', 3)], [entry('b', 1), entry('a', 3)]);
   assert.deepEqual(merged.map((item) => item.id), ['b', 'a']);
 });
+
+test('action log preserves only allowlisted undo snapshots', () => {
+  const snapshot = { kind: 'memory_note_add' as const, item: { id: 'm1', text: 'Правило', createdAt: 1 } };
+  const normalized = normalizeMangaAiActionLog([{ ...entry('undoable', 2), undoData: snapshot, undoOf: 'original' }]);
+  assert.deepEqual(normalized[0].undoData, snapshot);
+  const unsafe = normalizeMangaAiActionLog([{ ...entry('unsafe', 3), undoData: { kind: 'run_arbitrary_code', payload: 'x' } }]);
+  assert.equal(unsafe[0].undoData, undefined);
+});
