@@ -651,3 +651,14 @@ C7: строгая схема .mangaai v2 — структура памяти, O
 Следующий шаг C8: end-to-end annotation pack → importer → manifest JSONL → dataset validator tests; atomic restore/rollback .mangaai; tools для OCR regions/frame templates/training examples с подтверждением; затем actual visual training/held-out/ONNX/inference.
 
 CI: для HEAD ec8f8a03efc94c38556302ebad933b0a20332a04 workflow run не вернулся; последний известный 51059049001 failed without logs/steps. Не утверждать успешную проверку. Не выпускать intermediate build, не создавать tag. Qwen — только LLM; visual model не trained.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C8 / внутренняя версия 1.9.8 (2026-12-22)
+
+Текущий кодовый HEAD: 99cb3d031d7fb4af86d127eab6ca745a60a08eab; после него добавлена запись training/README.md d4302934d1db73fa69cd77e99f8f1b7431876c1e.
+
+C8: annotation pack → importer → manifest validator integration test; image caps; tools get_ocr_corrections/get_training_examples; atomic-ish .mangaai import with checksum/schema validation before state updates and best-effort rollback for corrections/annotations. Подробный commit list — конец AI_PROGRESS_LOG.md.
+
+Следующий шаг C9: получить реальный CI с логами; выполнить lint + все node/python tests + Windows build; исправить точные ошибки; полностью атомарный archive restore с rollback тестами; расширить tools; проверить Qwen tool loop на Windows; затем визуальное обучение на подтверждённых независимых главных данных, held-out, checkpoint/ONNX/inference. Никаких user intermediate builds.
+
+Состояние: Manga AI всё ещё не готова как полностью автономная система. Qwen — текстовый LLM; visual model не обучена, checkpoint/ONNX/production inference отсутствуют. Не создавать version tag и не передавать промежуточные сборки.
