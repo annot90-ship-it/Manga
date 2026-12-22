@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
-import { importCorrectionsJsonText, loadCorrectionsDb, recordMissedBubble, recordTextCorrection } from '../utils/ocrCorrectionsStore';
+import type { AppSettings, BubbleOverlay, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
+import { getUserLearnedWordSet, importCorrectionsJsonText, loadCorrectionsDb, recordMissedBubble, recordTextCorrection } from '../utils/ocrCorrectionsStore';
+import { renderPageToTiles } from '../utils/canvasCompositor';
+import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import {
@@ -14,6 +16,8 @@ interface MangaAIWorkspaceProps {
   pageIndex: number;
   settings: AppSettings;
   readerSnapshot: MangaAIReaderSnapshot | null;
+  onAiContextChange: (snapshot: MangaAIReaderSnapshot) => void;
+  onUpdatePageBubbles: (seriesId: string, pageId: string, bubbles: BubbleOverlay[]) => void;
 }
 type ChatMessage = {
   id: string;
@@ -27,7 +31,8 @@ type PendingAgentAction =
   | { type: 'save_text_correction'; from: string; to: string }
   | { type: 'save_character'; name: string; description: string }
   | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string }
-  | { type: 'save_missed_bubble'; text: string; gender: 'female' | 'male' | 'neutral'; pageKey: string; pageTitle: string };
+  | { type: 'save_missed_bubble'; text: string; gender: 'female' | 'male' | 'neutral'; pageKey: string; pageTitle: string }
+  | { type: 'run_ocr_page'; seriesId: string; pageId: string; pageTitle: string };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -67,7 +72,7 @@ const readList = <T,>(key: string): T[] => {
 };
 
 export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
-  seriesList, selectedSeriesId, pageIndex, settings, readerSnapshot,
+  seriesList, selectedSeriesId, pageIndex, settings, readerSnapshot, onAiContextChange, onUpdatePageBubbles,
 }) => {
   const activeSeries = seriesList.find((series) => series.id === selectedSeriesId) || seriesList[0] || null;
   const activePage = activeSeries?.pages[Math.min(pageIndex, Math.max(0, activeSeries.pages.length - 1))] || null;
@@ -82,6 +87,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [statusText, setStatusText] = useState('');
   const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
+  const [agentOcrRunning, setAgentOcrRunning] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiSettings, setAiSettings] = useState<MangaAiAgentSettings>(readAgentSettings);
@@ -237,9 +243,74 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     setStatusText('Запись добавлена в долговременную память Manga AI.');
   };
 
+  const runAgentOcr = async (action: Extract<PendingAgentAction, { type: 'run_ocr_page' }>) => {
+    if (!activeSeries || !activePage || activeSeries.id !== action.seriesId || activePage.id !== action.pageId) {
+      setStatusText('Страница изменилась. Запрос OCR отменён.');
+      return;
+    }
+    setAgentOcrRunning(true);
+    setStatusText('Подготовка страницы к локальному OCR...');
+    try {
+      const corrections = loadCorrectionsDb();
+      const canvas = await renderPageToTiles(activePage, 'rus', settings.contrastMode);
+      const result = await runComicOcr({
+        canvas,
+        page: activePage,
+        lang: 'rus',
+        direction: activeSeries.direction,
+        mode: settings.pipelineMode,
+        selectionMode: settings.ocrSelectionMode || 'combined',
+        userWords: getUserLearnedWordSet(corrections),
+        frameTemplates: corrections.frameTemplates,
+        onProgress: (status, progress) => {
+          const normalized = progress > 1 ? progress / 100 : progress;
+          setStatusText('OCR: ' + status + ' · ' + Math.round(Math.max(0, Math.min(1, normalized)) * 100) + '%');
+        },
+      });
+      const bubbles: BubbleOverlay[] = result.groupedBlocks.flatMap((block) => {
+        if (!block.bbox) return [];
+        const x = Math.max(0, block.bbox.x0 / canvas.width);
+        const y = Math.max(0, block.bbox.y0 / canvas.totalHeight);
+        const w = Math.max(0.001, Math.min(1 - x, (block.bbox.x1 - block.bbox.x0) / canvas.width));
+        const h = Math.max(0.001, Math.min(1 - y, (block.bbox.y1 - block.bbox.y0) / canvas.totalHeight));
+        const style = block.frameKind === 'rect_box' || block.frameKind === 'dark_box' || block.frameKind === 'title_banner' || block.frameKind === 'floating_caption'
+          ? 'narration' as const
+          : block.frameKind === 'spiky' ? 'shout' as const : 'dialogue' as const;
+        return [{
+          id: 'agent-ocr-' + block.id,
+          x, y, w, h,
+          speaker: 'Не определён',
+          gender: block.gender,
+          style,
+          textByLang: { rus: block.text },
+          defaultText: block.text,
+          tailDirection: 'none' as const,
+        }];
+      });
+      onUpdatePageBubbles(activeSeries.id, activePage.id, bubbles);
+      onAiContextChange({
+        seriesId: activeSeries.id,
+        seriesTitle: activeSeries.title,
+        pageId: activePage.id,
+        pageTitle: activePage.title,
+        blocks: result.groupedBlocks.slice(0, 100).map((block) => ({
+          id: block.id, text: block.text.slice(0, 300), frameKind: block.frameKind,
+          bbox: block.bbox, confidence: block.confidence,
+        })),
+      });
+      setStatusText('OCR завершён: ' + bubbles.length + ' блоков сохранено на странице. ' + result.warnings.length + ' предупреждений.');
+    } catch (error) {
+      setStatusText(error instanceof Error ? 'Ошибка OCR: ' + error.message : 'Не удалось выполнить OCR.');
+    } finally {
+      setAgentOcrRunning(false);
+    }
+  };
+
   const confirmAgentAction = () => {
-    if (!pendingAction) return;
-    if (pendingAction.type === 'save_memory_note') {
+    if (!pendingAction || agentOcrRunning) return;
+    if (pendingAction.type === 'run_ocr_page') {
+      void runAgentOcr(pendingAction);
+    } else if (pendingAction.type === 'save_memory_note') {
       saveMemory(pendingAction.text);
     } else if (pendingAction.type === 'save_text_correction') {
       recordTextCorrection({
@@ -456,10 +527,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                       ? 'Создать карточку персонажа: ' + pendingAction.name + (pendingAction.description ? ' — ' + pendingAction.description : '')
                       : pendingAction.type === 'save_dialogue'
                         ? 'Сохранить реплику со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text
-                        : 'Добавить пропущенную реплику в OCR-память со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text}
+                        : pendingAction.type === 'save_missed_bubble'
+                          ? 'Добавить пропущенную реплику в OCR-память со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text
+                          : 'Запустить локальный OCR на странице «' + pendingAction.pageTitle + '». Текущие OCR-блоки будут заменены.'}
               </p>
               <div className="mt-2 flex gap-2">
-                <button type="button" onClick={confirmAgentAction} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white">Подтвердить и сохранить</button>
+                <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : 'Подтвердить и сохранить'}</button>
                 <button type="button" onClick={() => setPendingAction(null)} className="rounded-md border border-[#475569] px-3 py-1.5 text-[10px] text-[#CBD5E1]">Отклонить</button>
               </div>
             </div>
