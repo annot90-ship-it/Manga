@@ -12,6 +12,11 @@ try:\n from evaluation_metrics import binary_mask_iou,character_error_rate,greed
 KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
 CHAR={c:i+1 for i,c in enumerate(CHARS)}
+def encode_transcript(text,sample_id):
+ normalized=text.lower()
+ unsupported=sorted(set(c for c in normalized if c not in CHAR))
+ if unsupported: raise ValueError(f"Unsupported CTC characters in {sample_id}: {unsupported}")
+ return [CHAR[c] for c in normalized]
 def fit_without_distortion(image, size, resample):
  w,h=image.size
  scale=min(size/max(1,w),size/max(1,h))
@@ -50,7 +55,7 @@ class Samples(Dataset):
   arr=np.asarray(crop,dtype=np.float32).transpose(2,0,1)/255
   mask=Image.new("L",(w,h),0);ImageDraw.Draw(mask).polygon(list(zip(xs,ys)),fill=255)
   mask=fit_without_distortion(mask.crop((x0,y0,x1,y1)),self.size,Image.Resampling.NEAREST)
-  text=[CHAR[c] for c in r["transcript"]["text"].lower() if c in CHAR]
+  text=encode_transcript(r["transcript"]["text"],r["sample_id"])
   s=r.get("speaker") or {};p=r.get("person") or {}
   sid=self.sp.get(s.get("id"),-1) if s.get("status")=="confirmed" else -1
   pid=self.pe.get(p.get("id"),-1) if p.get("status")=="confirmed" else -1
