@@ -130,15 +130,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
           <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
-            <label className="block text-xs font-semibold text-[#E2E8F0]">Выбор областей для чтения</label>
-            <select value={settings.ocrSelectionMode} onChange={(e) => update('ocrSelectionMode', e.target.value as AppSettings['ocrSelectionMode'])}
-              className="mt-2 w-full rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs text-white">
-              <option value="combined">Облачка + прямоугольные панели</option>
-              <option value="bubbles">Только речевые облачка</option>
-              <option value="rectangles">Только прямоугольные панели</option>
-            </select>
+            <p className="text-xs font-semibold text-[#E2E8F0]">Выбор типов окон и рамок</p>
             <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
-              Определяет типы окон, которые попадут в очередь чтения. «Облачка + панели» — универсальный режим для диалогов, рассказчика и системных сообщений.
+              Тип областей (облачка, прямоугольные панели или совместный режим), форма окна, отступы OCR, ограничение расширения и зазор до соседней области настраиваются в рабочем разделе «Обучение распознаванию». Там геометрия привязана к шаблону окна и применяется при сканировании.
             </p>
           </div>
           <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
