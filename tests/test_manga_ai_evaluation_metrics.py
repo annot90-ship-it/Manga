@@ -7,7 +7,7 @@ from training.train_shared_model import encode_transcript, validate_ctc_lengths,
 class MangaAIEvaluationMetricsTests(unittest.TestCase):
     def test_unicode_character_edit_distance(self):
         self.assertEqual(edit_distance("кот", "кит"), 1)
-        self.assertEqual(character_error_rate("Привет, мир!", "привет мир"), 1 / 12)
+        self.assertEqual(character_error_rate("Привет, мир!", "привет мир"), 1 / 6)
 
     def test_cer_counts_support_corpus_weighting(self):
         errors_a, chars_a = character_error_counts("а", "б")
@@ -15,7 +15,7 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         self.assertEqual((errors_a + errors_b) / (chars_a + chars_b), 1 / 15)
 
     def test_text_normalization_and_empty_reference(self):
-        self.assertEqual(normalize_text("  ДВЕ   строки\\n текста "), "две строки текста")
+        self.assertEqual(normalize_text("  ДВЕ   строки\n текста "), "две строки текста")
         self.assertEqual(character_error_rate("", ""), 0.0)
         self.assertEqual(character_error_rate("", "лишнее"), 1.0)
 
