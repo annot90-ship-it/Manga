@@ -2,15 +2,26 @@ import json
 import subprocess
 import sys
 import tempfile
+import io
+from PIL import Image
 import unittest
 from pathlib import Path
 
 SCRIPT=Path("training/import_human_annotations.py").resolve()
 
+def png_bytes(size):
+    buffer=io.BytesIO()
+    Image.new("RGB",size,"white").save(buffer,format="PNG")
+    return buffer.getvalue()
+
+def write_png(path,size):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    Image.new("RGB",size,"white").save(path,format="PNG")
+
 class ImportHumanAnnotationsTests(unittest.TestCase):
     def test_confirmed_and_teacher_rows_keep_separate_status(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);(root/"page.png").write_bytes(b"test")
+            root=Path(tmp);write_png(root/"page.png",(100,200))
             payload={
                 "images":[{"id":"p1","file_name":"page.png","width":100,"height":200,"split_group":"book/ch1"}],
                 "annotations":[
@@ -32,7 +43,7 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
         import base64
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            png=b"\x89PNG\r\n\x1a\n"+b"embedded-test"
+            png=png_bytes((100,200))
             payload={
                 "images":[{
                     "id":"embedded-page","file_name":"pages/embedded.png","width":100,"height":200,
@@ -55,7 +66,7 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
 
     def test_confirmed_face_region_can_have_empty_transcript(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);(root/"face.png").write_bytes(b"test")
+            root=Path(tmp);write_png(root/"face.png",(100,100))
             payload={
                 "images":[{"id":"p1","file_name":"face.png","width":100,"height":100,"split_group":"book/ch1"}],
                 "annotations":[{
@@ -75,7 +86,7 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
         import base64
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            png=b"\x89PNG\r\n\x1a\n"+b"validator-test"
+            png=png_bytes((100,100))
             images=[];annotations=[]
             for index in range(3):
                 page_id=f"page-{index+1}"
@@ -95,6 +106,26 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
             self.assertEqual(imported.returncode,0,imported.stderr)
             validated=subprocess.run(["node","scripts/validate-manga-ai-dataset.mjs",str(out),str(root)],capture_output=True,text=True,cwd=Path.cwd())
             self.assertEqual(validated.returncode,0,validated.stderr+validated.stdout)
+
+    def test_rejects_declared_dimensions_that_do_not_match_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);write_png(root/"page.png",(100,200))
+            payload={"images":[{"id":"p1","file_name":"page.png","width":200,"height":100,"split_group":"book/ch1"}],"annotations":[]}
+            inp=root/"annotations.json";out=root/"manifest.jsonl"
+            inp.write_text(json.dumps(payload),encoding="utf-8")
+            run=subprocess.run([sys.executable,str(SCRIPT),"--input",str(inp),"--output",str(out),"--image-root",str(root)],capture_output=True,text=True)
+            self.assertNotEqual(run.returncode,0)
+            self.assertIn("do not match annotation pack",run.stderr)
+
+    def test_rejects_corrupt_image_even_when_file_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"page.png").write_bytes(b"not-an-image")
+            payload={"images":[{"id":"p1","file_name":"page.png","width":100,"height":100,"split_group":"book/ch1"}],"annotations":[]}
+            inp=root/"annotations.json";out=root/"manifest.jsonl"
+            inp.write_text(json.dumps(payload),encoding="utf-8")
+            run=subprocess.run([sys.executable,str(SCRIPT),"--input",str(inp),"--output",str(out),"--image-root",str(root)],capture_output=True,text=True)
+            self.assertNotEqual(run.returncode,0)
+            self.assertIn("Image is corrupt or unsupported",run.stderr)
 
     def test_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:

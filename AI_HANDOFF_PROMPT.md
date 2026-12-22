@@ -1,3 +1,9 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C40 / проверка целостности изображений разметки
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.37`. C40 adds importer validation: Pillow must decode/verify each page image, and actual image width/height must equal dimensions declared by annotation pack before normalized polygons are written. Prevents silent geometry scaling errors and corrupt/truncated files passing import. Tests now use valid PNG fixtures and cover dimension mismatch/corrupt images. No model, annotation semantics, training split, production OCR/TTS or app inference changed.
+
+Next: verify C39 AI Tests and Windows Installer statuses; then run C40 AI and Windows workflows. No visual training until human-confirmed annotations span at least 3 independent split_group values; no trained visual checkpoint exists. No interim installer to user.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C39 / полный ONNX package import contract
 
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.36`. C38 AI Tests run `51125872564` completed `success`; TypeScript, OCR, AI dataset/agent and Python training/export tests passed. C38 Windows Installer run `51125872869` was still in progress at last check; do not assume installer success. C39 fixes a remaining exporter import gap: `CHARS` and `KINDS` are now imported in the same direct-script/package fallback as `MangaNet`, and checkpoint kind-label validation uses the shared `KINDS`. Added package-import regression test. Updated `training/README.md` to document sigmoid-probability thresholding for mask IoU. Version 1.10.35 → 1.10.36; CHANGELOG and AI_PROGRESS_LOG updated. Production OCR/TTS, architecture, annotation data and runtime inference unchanged.

@@ -17,6 +17,7 @@ Coordinates are pixel coordinates in the source image. No predictions are auto-c
 """
 import argparse, base64, json, re, sys
 from pathlib import Path
+from PIL import Image
 
 KINDS={"speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"}
 SOURCE_KINDS={"user_annotation","user_correction","imported_annotation","teacher_proposal"}
@@ -63,6 +64,14 @@ def main():
             target.parent.mkdir(parents=True,exist_ok=True)
             target.write_bytes(raw)
         if not target.is_file(): raise SystemExit(f"Image does not exist: {target}")
+        try:
+            with Image.open(target) as image:
+                actual_size=image.size
+                image.verify()
+        except Exception as exc:
+            raise SystemExit(f"Image is corrupt or unsupported for {iid}: {exc}") from exc
+        if actual_size!=(w,h):
+            raise SystemExit(f"Image dimensions for {iid} do not match annotation pack: declared {w}x{h}, actual {actual_size[0]}x{actual_size[1]}")
         images[iid]=(im,w,h)
     output=[]
     for ann in source["annotations"]:

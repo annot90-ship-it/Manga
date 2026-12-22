@@ -1,3 +1,9 @@
+## 2026-12-22 — C40 / annotation image integrity gate / v1.10.37
+
+Static audit of the annotation import boundary found that the importer checked embedded image MIME/signature and file existence but did not decode/verify the image or compare actual pixel dimensions with the dimensions declared by the annotation pack. Because polygons are normalized using declared dimensions and later multiplied by actual dimensions in the trainer, a mismatched pack silently shifts/scales every training polygon. A signature-only truncated image could also pass import and fail later in training. Added Pillow image verification during import and a strict actual-vs-declared width/height check. Updated importer test fixtures to use valid PNGs; added regression tests for mismatched dimensions and corrupt image files. No changes to annotation meaning, model architecture, training split, production OCR/TTS or app inference.
+
+Version 1.10.36 → 1.10.37. Next: verify C39 CI result and then C40 AI/Windows workflows. Continue review of annotation import boundary and future visual inference geometry. Do not train until there are confirmed labels across at least three independent groups; no visual checkpoint is available.
+
 ## 2026-12-22 — C39 / complete ONNX package import contract / v1.10.36
 
 C38 AI Tests run 51125872564 completed with `success`: TypeScript, OCR tests, Python dependency setup, AI dataset/agent tests and Python training/export contract tests all passed. Windows Installer run 51125872869 was still in progress at the time of this stage; its installer/artifact is not assumed successful.

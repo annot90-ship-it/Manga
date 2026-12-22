@@ -1,3 +1,9 @@
+## v1.10.37 — Validate annotation image integrity and declared geometry
+
+- The human-annotation importer now opens and verifies each source image before writing manifest rows, rejects corrupt/unsupported image data, and checks actual pixel dimensions against the annotation pack's declared width/height. This prevents silently scaling pixel polygons against incorrect page dimensions and prevents accepting signature-only truncated images that fail later during training.
+- Updated importer tests to use valid PNG fixtures and added regressions for dimension mismatch and corrupt files. Existing annotation semantics, split policy, training model and production OCR/TTS are unchanged.
+- C39 AI/Windows workflow state is checked separately; no installer is claimed by this commit.
+
 ## v1.10.36 — ONNX package-mode decoder import and metric documentation
 
 - The exporter now imports `CHARS`, `KINDS` and `MangaNet` through the same direct-script/package fallback. Its checkpoint region-kind validation uses the imported shared `KINDS` contract instead of a duplicated literal list.
