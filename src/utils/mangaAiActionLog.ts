@@ -6,7 +6,7 @@ export type MangaAiUndoData =
   | { kind: 'settings_change'; before: { temperature: number; maxTokens: number; maxToolCalls: number; memoryItems: number }; after: { temperature: number; maxTokens: number; maxToolCalls: number; memoryItems: number } };
 export interface MangaAiActionLogEntry {
   id: string; timestamp: number; actionType: string; status: MangaAiActionStatus; summary: string;
-  seriesId?: string; pageId?: string;
+  seriesId?: string; pageId?: string; undoData?: MangaAiUndoData; undoOf?: string;
 }
 const STORAGE_KEY = 'manga-ai-action-log-v1';
 export function normalizeMangaAiActionLog(value: unknown): MangaAiActionLogEntry[] {
