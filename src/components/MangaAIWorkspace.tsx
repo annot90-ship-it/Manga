@@ -4,7 +4,7 @@ import { importCorrectionsJsonText, loadCorrectionsDb, recordTextCorrection } fr
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
-  Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
+  Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
 } from 'lucide-react';
 
 interface MangaAIWorkspaceProps {
@@ -40,6 +40,20 @@ const CHAT_KEY = 'manga-ai-chat-v1';
 const MEMORY_KEY = 'manga-ai-memory-v1';
 const BACKUP_FORMAT = 'manga-ai-memory';
 const MODEL_BYTES = 429 * 1024 * 1024;
+const AI_SETTINGS_KEY = 'manga-ai-agent-settings-v1';
+type MangaAiAgentSettings = { temperature: number; maxTokens: number; maxToolCalls: number; memoryItems: number };
+const DEFAULT_AI_SETTINGS: MangaAiAgentSettings = { temperature: 0.15, maxTokens: 300, maxToolCalls: 3, memoryItems: 12 };
+function readAgentSettings(): MangaAiAgentSettings {
+  try {
+    const value = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || '{}') as Partial<MangaAiAgentSettings>;
+    return {
+      temperature: typeof value.temperature === 'number' ? Math.max(0.05, Math.min(0.8, value.temperature)) : DEFAULT_AI_SETTINGS.temperature,
+      maxTokens: typeof value.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, value.maxTokens))) : DEFAULT_AI_SETTINGS.maxTokens,
+      maxToolCalls: typeof value.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, value.maxToolCalls))) : DEFAULT_AI_SETTINGS.maxToolCalls,
+      memoryItems: typeof value.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(30, value.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
+    };
+  } catch { return DEFAULT_AI_SETTINGS; }
+}
 
 const readList = <T,>(key: string): T[] => {
   try {
@@ -67,6 +81,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [statusText, setStatusText] = useState('');
   const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
   const [showMemory, setShowMemory] = useState(false);
+  const [showAiSettings, setShowAiSettings] = useState(false);
+  const [aiSettings, setAiSettings] = useState<MangaAiAgentSettings>(readAgentSettings);
   const importRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const agentContext = {
@@ -119,6 +135,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   useEffect(() => {
     saveMangaAiMemory(structuredMemory);
   }, [structuredMemory]);
+  useEffect(() => {
+    localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
+  }, [aiSettings]);
   useEffect(() => {
     void refreshStatus();
   }, []);
@@ -191,6 +210,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           memory: memory.slice(-80).map((item) => item.text),
           context: agentContext,
           structuredMemory: { characters: structuredMemory.characters.slice(-100), dialogues: structuredMemory.dialogues.slice(-100) },
+          agentSettings: aiSettings,
         }),
       });
       const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[]; pendingAction?: PendingAgentAction | null };
@@ -438,6 +458,25 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         </section>
 
         <aside className="min-h-0 space-y-3 overflow-y-auto">
+          {showAiSettings && (
+            <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
+              <div className="text-xs font-semibold text-white">Настройки Manga AI</div>
+              <p className="mt-1 text-[9px] leading-relaxed text-[#94A3B8]">Параметры реально применяются к локальному агенту. Слабый режим CPU закреплён: 2 потока и контекст 2048 токенов.</p>
+              <label className="mt-3 block text-[10px] text-[#CBD5E1]">Температура: {aiSettings.temperature.toFixed(2)}</label>
+              <input type="range" min="0.05" max="0.8" step="0.05" value={aiSettings.temperature} onChange={(event) => setAiSettings((current) => ({ ...current, temperature: Number(event.target.value) }))} className="w-full" />
+              <p className="text-[9px] text-[#64748B]">Ниже — точнее и сдержаннее; выше — разнообразнее, но чаще допускает ошибки.</p>
+              <label className="mt-3 block text-[10px] text-[#CBD5E1]">Максимум токенов ответа: {aiSettings.maxTokens}</label>
+              <input type="range" min="120" max="400" step="20" value={aiSettings.maxTokens} onChange={(event) => setAiSettings((current) => ({ ...current, maxTokens: Number(event.target.value) }))} className="w-full" />
+              <p className="text-[9px] text-[#64748B]">Больше — длиннее ответы и выше время генерации.</p>
+              <label className="mt-3 block text-[10px] text-[#CBD5E1]">Вызовов инструментов за запрос: {aiSettings.maxToolCalls}</label>
+              <input type="range" min="1" max="5" step="1" value={aiSettings.maxToolCalls} onChange={(event) => setAiSettings((current) => ({ ...current, maxToolCalls: Number(event.target.value) }))} className="w-full" />
+              <p className="text-[9px] text-[#64748B]">Больше — агент может собрать больше контекста за один ответ, но запрос займёт дольше.</p>
+              <label className="mt-3 block text-[10px] text-[#CBD5E1]">Записей памяти в контексте: {aiSettings.memoryItems}</label>
+              <input type="range" min="4" max="30" step="1" value={aiSettings.memoryItems} onChange={(event) => setAiSettings((current) => ({ ...current, memoryItems: Number(event.target.value) }))} className="w-full" />
+              <p className="text-[9px] text-[#64748B]">Больше записей — шире контекст, но он быстрее заполняется.</p>
+              <button type="button" onClick={() => setAiSettings(DEFAULT_AI_SETTINGS)} className="mt-3 w-full rounded-md border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1]">Сбросить настройки</button>
+            </section>
+          )}
           <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
             <div className="flex items-center gap-2 text-xs font-semibold text-white"><Cpu className="h-4 w-4 text-[#60A5FA]" /> Локальная языковая модель</div>
             <div className="mt-3 rounded-lg bg-[#080C12] p-3">
