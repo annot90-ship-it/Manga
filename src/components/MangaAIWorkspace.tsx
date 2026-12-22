@@ -300,6 +300,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         structuredMemory,
         ocrCorrections: loadCorrectionsDb(),
         manualAnnotations: readList<Record<string, unknown>>('manga-ai-manual-annotations-v1'),
+        agentSettings: aiSettings,
       };
       const serialized = JSON.stringify(payload);
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized));
@@ -324,7 +325,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (file.size > 25 * 1024 * 1024) throw new Error('Файл памяти больше допустимых 25 МБ.');
       const data = JSON.parse(await file.text()) as {
         format?: string; version?: number; memory?: MemoryItem[]; conversation?: ChatMessage[];
-        structuredMemory?: Partial<MangaAiMemoryDatabase>; ocrCorrections?: unknown; manualAnnotations?: Array<Record<string, unknown>>;
+        structuredMemory?: Partial<MangaAiMemoryDatabase>; ocrCorrections?: unknown; manualAnnotations?: Array<Record<string, unknown>>; agentSettings?: Partial<MangaAiAgentSettings>;
         integrity?: { algorithm?: string; checksum?: string };
       };
       if (data.format !== BACKUP_FORMAT || ![1, 2].includes(data.version || 0) || !Array.isArray(data.memory) || !Array.isArray(data.conversation)) {
@@ -358,6 +359,14 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (data.version === 2 && data.ocrCorrections && typeof data.ocrCorrections === 'object') {
         importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
       }
+      if (data.version === 2 && data.agentSettings) {
+        setAiSettings({
+          temperature: typeof data.agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, data.agentSettings.temperature)) : DEFAULT_AI_SETTINGS.temperature,
+          maxTokens: typeof data.agentSettings.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, data.agentSettings.maxTokens))) : DEFAULT_AI_SETTINGS.maxTokens,
+          maxToolCalls: typeof data.agentSettings.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, data.agentSettings.maxToolCalls))) : DEFAULT_AI_SETTINGS.maxToolCalls,
+          memoryItems: typeof data.agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(30, data.agentSettings.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
+        });
+      }
       if (data.version === 2 && Array.isArray(data.manualAnnotations)) {
         const current = readList<Record<string, unknown>>('manga-ai-manual-annotations-v1');
         const merged = new Map<string, Record<string, unknown>>();
@@ -368,7 +377,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       setMessages((current) => [...current, ...importedChat.map((item) => ({
         id: crypto.randomUUID(), role: item.role, text: item.text.slice(0, 12000), createdAt: Date.now(),
       }))].slice(-80));
-      setStatusText(data.version === 2 ? 'Архив .mangaai проверен и объединён: заметки, история, персонажи, реплики, ручные полигоны и OCR-правила импортированы.' : 'Архив v1 импортирован. Для полной резервной копии используйте новый формат v2.');
+      setStatusText(data.version === 2 ? 'Архив .mangaai проверен и объединён: заметки, история, персонажи, реплики, ручные полигоны, OCR-правила и настройки агента импортированы.' : 'Архив v1 импортирован. Для полной резервной копии используйте новый формат v2.');
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось импортировать память.');
     } finally {
