@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
+import { recordTextCorrection } from '../utils/ocrCorrectionsStore';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
@@ -19,6 +20,9 @@ type ChatMessage = {
   createdAt: number;
 };
 type MemoryItem = { id: string; text: string; createdAt: number };
+type PendingAgentAction =
+  | { type: 'save_memory_note'; text: string }
+  | { type: 'save_text_correction'; from: string; to: string };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -91,6 +95,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [statusText, setStatusText] = useState('');
+  const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
   const [showMemory, setShowMemory] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -174,8 +179,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           context: agentContext,
         }),
       });
-      const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[] };
+      const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[]; pendingAction?: PendingAgentAction | null };
       if (!response.ok || !data.answer) throw new Error(data.error || 'Модель не смогла сформировать ответ.');
+      setPendingAction(data.pendingAction || null);
       setMessages((current) => [...current, {
         id: crypto.randomUUID(), role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\n\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
       }]);
@@ -192,6 +198,21 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     if (!value || memory.some((item) => item.text.toLowerCase() === value.toLowerCase())) return;
     setMemory((current) => [...current, { id: crypto.randomUUID(), text: value, createdAt: Date.now() }]);
     setStatusText('Запись добавлена в долговременную память Manga AI.');
+  };
+
+  const confirmAgentAction = () => {
+    if (!pendingAction) return;
+    if (pendingAction.type === 'save_memory_note') {
+      saveMemory(pendingAction.text);
+    } else {
+      recordTextCorrection({
+        from: pendingAction.from,
+        to: pendingAction.to,
+        note: 'Исправление предложено Manga AI и подтверждено пользователем',
+      });
+      setStatusText('Исправление сохранено в правила OCR. Веса модели не изменялись.');
+    }
+    setPendingAction(null);
   };
 
   const exportMemory = () => {
@@ -301,6 +322,20 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             {busy && <div className="flex items-center gap-2 text-xs text-[#94A3B8]"><LoaderCircle className="h-4 w-4 animate-spin" /> Manga AI формирует ответ на процессоре…</div>}
             <div ref={endRef} />
           </div>
+          {pendingAction && (
+            <div className="mx-3 mb-2 rounded-lg border border-amber-700/60 bg-amber-950/20 p-3">
+              <div className="text-[10px] font-semibold text-amber-200">Manga AI предлагает изменение — требуется подтверждение</div>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[10px] text-[#E2E8F0]">
+                {pendingAction.type === 'save_memory_note'
+                  ? 'Сохранить в память: ' + pendingAction.text
+                  : 'Добавить правило OCR: «' + pendingAction.from + '» → «' + pendingAction.to + '»'}
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={confirmAgentAction} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white">Подтвердить и сохранить</button>
+                <button type="button" onClick={() => setPendingAction(null)} className="rounded-md border border-[#475569] px-3 py-1.5 text-[10px] text-[#CBD5E1]">Отклонить</button>
+              </div>
+            </div>
+          )}
           {statusText && <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-[#334155] bg-[#111722] px-3 py-2 text-[10px] text-[#CBD5E1]"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />{statusText}</div>}
           <div className="flex shrink-0 items-end gap-2 border-t border-[#243044] p-3">
             <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }}
