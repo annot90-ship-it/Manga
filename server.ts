@@ -700,7 +700,7 @@ async function startServer() {
         const temperature = typeof agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, agentSettings.temperature)) : 0.15;
         const maxTokens = typeof agentSettings.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, agentSettings.maxTokens))) : 300;
         const maxToolCalls = typeof agentSettings.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, agentSettings.maxToolCalls))) : 3;
-        const memoryItems = typeof agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(30, agentSettings.memoryItems))) : 12;
+        const memoryItems = typeof agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(20, agentSettings.memoryItems))) : 12;
         const memory = Array.isArray(body.memory)
           ? body.memory.filter((item): item is string => typeof item === 'string').slice(-memoryItems).map((item) => item.slice(0, 240))
           : [];
