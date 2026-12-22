@@ -767,3 +767,11 @@
 - Added encode_transcript() validation with sample_id in the error; unsupported glyphs abort dataset loading/training instead of changing ground truth invisibly.
 - Added regression test for valid Russian alphabet round-trip and unsupported Latin text.
 - Version 1.10.21 → 1.10.22. Model architecture and production OCR/TTS unchanged.
+
+
+## v1.10.23 — Corpus-weighted held-out CER
+
+- Added character_error_counts() returning edit count and normalized reference character count.
+- Trainer now reports corpus-weighted CER (sum of character errors / sum of reference characters), not an unweighted mean of per-sample CER; report also includes character_errors and reference_characters.
+- Added regression test for weighted aggregation and empty-reference edge cases remain covered.
+- Version 1.10.22 → 1.10.23. Production OCR/TTS and model architecture unchanged.
