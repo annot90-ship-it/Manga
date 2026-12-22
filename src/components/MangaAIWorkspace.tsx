@@ -24,7 +24,8 @@ type MemoryItem = { id: string; text: string; createdAt: number };
 type PendingAgentAction =
   | { type: 'save_memory_note'; text: string }
   | { type: 'save_text_correction'; from: string; to: string }
-  | { type: 'save_character'; name: string; description: string };
+  | { type: 'save_character'; name: string; description: string }
+  | { type: 'save_dialogue'; text: string; speakerId: string | null; seriesId: string; pageId: string; pageTitle: string };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -224,7 +225,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         note: 'Исправление предложено Manga AI и подтверждено пользователем',
       });
       setStatusText('Исправление сохранено в правила OCR. Веса модели не изменялись.');
-    } else {
+    } else if (pendingAction.type === 'save_character') {
       const now = Date.now();
       const exists = structuredMemory.characters.some((item) => item.name.toLowerCase() === pendingAction.name.toLowerCase());
       if (!exists) {
@@ -237,6 +238,16 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         }));
       }
       setStatusText(exists ? 'Персонаж уже есть в памяти.' : 'Карточка персонажа сохранена в структурированную память.');
+    } else {
+      setStructuredMemory((current) => ({
+        ...current,
+        dialogues: [...current.dialogues, {
+          id: crypto.randomUUID(), seriesId: pendingAction.seriesId, pageId: pendingAction.pageId,
+          pageTitle: pendingAction.pageTitle, text: pendingAction.text, speakerId: pendingAction.speakerId,
+          confirmed: true, createdAt: Date.now(),
+        }],
+      }));
+      setStatusText('Реплика сохранена в подтверждённую память Manga AI.');
     }
     setPendingAction(null);
   };
@@ -399,7 +410,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                   ? 'Сохранить в память: ' + pendingAction.text
                   : pendingAction.type === 'save_text_correction'
                     ? 'Добавить правило OCR: «' + pendingAction.from + '» → «' + pendingAction.to + '»'
-                    : 'Создать карточку персонажа: ' + pendingAction.name + (pendingAction.description ? ' — ' + pendingAction.description : '')}
+                    : pendingAction.type === 'save_character'
+                      ? 'Создать карточку персонажа: ' + pendingAction.name + (pendingAction.description ? ' — ' + pendingAction.description : '')
+                      : 'Сохранить реплику со страницы «' + pendingAction.pageTitle + '»: ' + pendingAction.text}
               </p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={confirmAgentAction} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white">Подтвердить и сохранить</button>
