@@ -487,3 +487,44 @@ CI:
 - Не выдавать сборку пользователю.
 
 Следующий этап C12: получить успешные Ubuntu test results, исправить compile/test failures; выполнить Windows build; добавить полноценный UI review для missedBubbles/ignoredRegions и confirmed sample lifecycle; довести archive rollback до проверяемой атомарности; проверить agent loop на настоящем Qwen; затем визуальное обучение/held-out/ONNX/inference. Без visual checkpoint и production inference Manga AI ещё не готова.
+
+
+## 2026-12-22 — Этап C12: агент выполняет OCR и навигацию по подтверждению
+
+- Добавлен tool propose_run_ocr: агент может предложить выполнить OCR на выбранной странице. Только после подтверждения UI запускает существующие renderPageToTiles + runComicOcr с rus, текущими pipeline/selection settings, learned words и frame templates. Результаты преобразуются в BubbleOverlay и сохраняются в текущую страницу через App callback; OCR snapshot обновляется для дальнейшего диалога. Перед запуском UI предупреждает, что текущие OCR-блоки страницы будут заменены.
+- Добавлен tool propose_navigate_page: агент может найти страницу по тексту и предложить перейти к ней; UI после подтверждения открывает Reader на нужной странице.
+- Добавлен tool propose_agent_settings: агент может предложить изменить temperature/maxTokens/maxToolCalls/memoryItems; сервер ограничивает диапазоны, UI требует подтверждения и сохраняет настройки.
+- Все записи/запуски OCR/навигация/изменения настроек проходят через pendingAction и explicit confirmation.
+- Добавлены unit tests для OCR proposal, navigation, settings bounds.
+- package.json version: 1.10.5 (внутренняя dev-версия).
+
+Ключевые коммиты C12:
+- OCR proposal tool: 0a5745db456c1d2ae12a12c99e05b35886fd3a00
+- server OCR tool: 3c532944c163eba810be25ffa38bc758171d5370
+- OCR execution UI: 37aafb10d566db4c15598377ec743d3256fce664
+- App page update callbacks: e71e973037eb3e47b3d24382b760eaa928a8a446
+- OCR proposal test: a3b9d9a435142e507a46ff965de443776be5af39
+- settings proposal tool: 03a3d03f9320646c527cf7e66c228458e418fdfc
+- settings server: ded800d073c1e3424fa5eaffc0dda63d2a548af3
+- settings confirmation UI: 6d1b5bc001b05663dbddf3178983f4b8d67f50f2
+- settings tests: 98e662adf4540104c44a31b5770886be4e4e0ddf
+- navigation tool: 25bd6d3a0ed01d013a05731e9675c82780db750f
+- navigation server: 71ae0011a469fa6312be67341275b14e83b35956
+- navigation UI/App: 26219df65ba17a2ac9628be135c27bc28951d9c0, 988f8f07db9f8fd06a020b09228d20cc281043a3
+- navigation tests: d2259c999c9e8197a4784218db5ec36fc2cb8222
+- prompt/label fixes: 11cb2fe42bb60734e24c062753b54d928d3cb36b, aac44622d05e273366729a513393511accf8cea0
+- package 1.10.5: 26c61b71fc8131f51b34a07fb75770bc847d54e3
+
+Проверки:
+- Run 51062547027 (Ubuntu AI Tests) завершился failure без steps/logs; job logs endpoint вернул BlobNotFound. Run 51062546944 (Windows installer) также failure без steps/logs.
+- Неизвестно, ошибка в коде, provisioning runner или GitHub Actions; без логов нельзя утверждать причину.
+- Ни lint, ни tests, ни Windows build не подтверждены. OCR tool code пока не проверен реальным запуском Qwen/Tesseract на Windows.
+- Не выдавать пользователю промежуточную сборку.
+
+Следующий этап C13:
+1. Получить фактические job logs или рабочий runner; не угадывать причину.
+2. Выполнить TypeScript lint и все тесты; проверить callback typing/React UI.
+3. Выполнить ручной OCR smoke test на реальной странице, проверить сохранение bubble overlays и обновление agent context.
+4. Добавить безопасное undo/restore для замены OCR bubbles при запуске агентного OCR.
+5. Расширить навигацию/редактирование с undo, tool audit log.
+6. Затем real visual model training/held-out/ONNX/inference; до этого система не является завершённым автономным visual Manga AI.
