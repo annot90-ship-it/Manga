@@ -67,3 +67,16 @@ test('character memory tool exposes confirmed records and proposal waits for con
   const proposed = executeMangaAiAgentTool('propose_character', { name: 'Лия', description: 'Подтверждённая карточка' }, context, [], structured);
   assert.equal(proposed.pendingAction?.type, 'save_character');
 });
+
+
+test('dialogue proposal is tied to the current page and waits for confirmation', () => {
+  const contextWithSnapshot = {
+    ...context,
+    readerSnapshot: { seriesId: 'series-1', pageId: 'p1', pageTitle: 'Начало', blocks: [] },
+  };
+  const result = executeMangaAiAgentTool('propose_dialogue', { text: 'Я вернулся', speakerId: 'c1' }, contextWithSnapshot, [], {
+    characters: [{ id: 'c1', name: 'Артём' }],
+  });
+  assert.equal(result.pendingAction?.type, 'save_dialogue');
+  assert.equal((result.pendingAction as { pageId: string }).pageId, 'p1');
+});
