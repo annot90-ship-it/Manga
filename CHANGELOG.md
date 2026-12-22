@@ -613,3 +613,12 @@
 - Проверяются OCR correction collections, structured memory, polygon bounds и типы настроек.
 - Добавлены тесты отклонения повреждённых архивов.
 - Статус: CI для актуального HEAD не подтверждён; visual AI ещё не обучен.
+
+
+## v1.9.8 — Внутренняя интеграция обучения и agent tools (не пользовательский релиз)
+
+- Добавлен integration test annotation pack → image extraction → manifest JSONL → dataset validator.
+- Добавлены ограничения размера annotation packs для слабых компьютеров.
+- Агент может читать OCR rules и метаданные подтверждённых обучающих примеров.
+- Импорт .mangaai валидируется до применения и откатывает corrections/annotations при ошибке.
+- Статус: CI не подтверждён, визуальная модель не обучена, итоговый агент не готов.
