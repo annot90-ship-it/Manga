@@ -332,6 +332,25 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const importedChat = data.conversation.filter((item) =>
         item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
       ).slice(-80);
+      const previousCorrections = loadCorrectionsDb();
+      const previousAnnotations = localStorage.getItem('manga-ai-manual-annotations-v1');
+      try {
+        if (data.version === 2 && data.ocrCorrections && typeof data.ocrCorrections === 'object') {
+          importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
+        }
+        if (data.version === 2 && Array.isArray(data.manualAnnotations)) {
+          const current = readList<Record<string, unknown>>('manga-ai-manual-annotations-v1');
+          const merged = new Map<string, Record<string, unknown>>();
+          for (const item of current) if (typeof item.id === 'string') merged.set(item.id, item);
+          for (const item of data.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
+          localStorage.setItem('manga-ai-manual-annotations-v1', JSON.stringify([...merged.values()].slice(-5000)));
+        }
+      } catch (applyError) {
+        try { importCorrectionsJsonText(JSON.stringify(previousCorrections)); } catch { /* best-effort rollback */ }
+        if (previousAnnotations === null) localStorage.removeItem('manga-ai-manual-annotations-v1');
+        else localStorage.setItem('manga-ai-manual-annotations-v1', previousAnnotations);
+        throw applyError;
+      }
       setMemory((current) => {
         const merged = [...current];
         for (const item of importedMemory) {
@@ -344,9 +363,6 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (data.version === 2 && data.structuredMemory) {
         setStructuredMemory((current) => mergeMangaAiMemory(current, data.structuredMemory!));
       }
-      if (data.version === 2 && data.ocrCorrections && typeof data.ocrCorrections === 'object') {
-        importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
-      }
       if (data.version === 2 && data.agentSettings) {
         setAiSettings({
           temperature: typeof data.agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, data.agentSettings.temperature)) : DEFAULT_AI_SETTINGS.temperature,
@@ -354,13 +370,6 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           maxToolCalls: typeof data.agentSettings.maxToolCalls === 'number' ? Math.round(Math.max(1, Math.min(5, data.agentSettings.maxToolCalls))) : DEFAULT_AI_SETTINGS.maxToolCalls,
           memoryItems: typeof data.agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(20, data.agentSettings.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
         });
-      }
-      if (data.version === 2 && Array.isArray(data.manualAnnotations)) {
-        const current = readList<Record<string, unknown>>('manga-ai-manual-annotations-v1');
-        const merged = new Map<string, Record<string, unknown>>();
-        for (const item of current) if (typeof item.id === 'string') merged.set(item.id, item);
-        for (const item of data.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
-        localStorage.setItem('manga-ai-manual-annotations-v1', JSON.stringify([...merged.values()].slice(-5000)));
       }
       setMessages((current) => [...current, ...importedChat.map((item) => ({
         id: crypto.randomUUID(), role: item.role, text: item.text.slice(0, 12000), createdAt: Date.now(),
