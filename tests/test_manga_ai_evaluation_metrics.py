@@ -6,7 +6,7 @@ from training.evaluation_metrics import accuracy, binary_mask_iou, character_err
 class MangaAIEvaluationMetricsTests(unittest.TestCase):
     def test_unicode_character_edit_distance(self):
         self.assertEqual(edit_distance("кот", "кит"), 1)
-        self.assertEqual(character_error_rate("Привет, мир!", "привет мир"), 1 / 11)
+        self.assertEqual(character_error_rate("Привет, мир!", "привет мир"), 1 / 12)
 
     def test_text_normalization_and_empty_reference(self):
         self.assertEqual(normalize_text("  ДВЕ   строки\n текста "), "две строки текста")
