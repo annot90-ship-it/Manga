@@ -15,11 +15,18 @@ except ModuleNotFoundError:
 KINDS=["speech_bubble","spiky_bubble","narrator_panel","system_panel","free_text","face","unknown"]
 CHARS=list(" абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789.,!?…:;—-()«»")
 CHAR={c:i+1 for i,c in enumerate(CHARS)}
-def validate_ctc_lengths(lengths, sequence_length, sample_ids=None):
- invalid=[i for i,length in enumerate(lengths) if int(length)>int(sequence_length)]
+def validate_ctc_lengths(lengths, sequence_length, sample_ids=None, targets=None):
+ offset=0;invalid=[]
+ for i,length in enumerate(lengths):
+  length=int(length);required=length
+  if targets is not None:
+   target=targets[offset:offset+length]
+   required+=sum(int(target[j])==int(target[j-1]) for j in range(1,length))
+  if required>int(sequence_length):invalid.append(i)
+  offset+=length
  if invalid:
   labels=[sample_ids[i] if sample_ids and i<len(sample_ids) else str(i) for i in invalid]
-  raise ValueError(f"CTC target longer than model sequence ({sequence_length} steps): {labels}")
+  raise ValueError(f"CTC target requires more than {sequence_length} steps (including repeated-label blanks): {labels}")
 def encode_transcript(text,sample_id):
  normalized=text.lower()
  unsupported=sorted(set(c for c in normalized if c not in CHAR))
@@ -96,7 +103,7 @@ def main():
     x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
     with torch.set_grad_enabled(phase=="train"):
      y=model(x);loss=bce(y["mask"],mask)+ce(y["kind"],kind)
-     lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0),sample_ids);il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
+     lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0),sample_ids,text.tolist());il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
      loss=loss+ctc(lp,text,il,lens)
      vs=speaker>=0;vp=person>=0
      if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
@@ -114,7 +121,7 @@ def main():
   for x,mask,kind,text,lens,speaker,person,sample_ids in loaders["test"]:
    x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
    y=model(x);loss=bce(y["mask"],mask)+ce(y["kind"],kind)
-   lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0),sample_ids);il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
+   lp=y["text"].log_softmax(2);validate_ctc_lengths(lens.tolist(),lp.size(0),sample_ids,text.tolist());il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
    loss=loss+ctc(lp,text,il,lens)
    vs=speaker>=0;vp=person>=0
    if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
