@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.10.13",
+  "version": "1.10.14",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -66,24 +66,11 @@
       "public/gender-rules.json"
     ],
     "extraResources": [
-      {
-        "from": ".silero-models",
-        "to": ".silero-models"
-      },
-      {
-        "from": ".manga-ai-model",
-        "to": ".manga-ai-model"
-      }
+      {"from": ".silero-models", "to": ".silero-models"},
+      {"from": ".manga-ai-model", "to": ".manga-ai-model"}
     ],
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
+      "target": [{"target": "nsis", "arch": ["x64"]}],
       "artifactName": "Manga-Ozvuchka-Setup-v${version}.${ext}"
     },
     "nsis": {
@@ -97,7 +84,5 @@
     },
     "asar": false
   },
-  "allowScripts": {
-    "node-llama-cpp": true
-  }
+  "allowScripts": {"node-llama-cpp": true}
 }
