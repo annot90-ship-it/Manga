@@ -4,6 +4,7 @@ import {
   createMangaAiArchive,
   validateMangaAiArchivePayload,
   verifyMangaAiArchive,
+  mergeMangaAiConversation,
 } from '../src/utils/mangaAiArchive';
 
 const payload = () => ({
@@ -57,4 +58,24 @@ test('legacy v1 archive remains import-compatible without v2 checksum', async ()
   const archive = { format: 'manga-ai-memory', version: 1, memory: [], conversation: [] };
   assert.equal(validateMangaAiArchivePayload(archive), true);
   assert.equal(await verifyMangaAiArchive(archive), true);
+});
+
+
+test('re-importing the same archive conversation is idempotent and preserves message IDs and timestamps', () => {
+  const existing = [{ id: 'm1', role: 'user' as const, text: 'Кто говорит?', createdAt: 100 }];
+  const imported = [
+    { id: 'm1', role: 'user' as const, text: 'Кто говорит?', createdAt: 100 },
+    { id: 'm2', role: 'assistant' as const, text: 'Это рассказчик.', createdAt: 110 },
+  ];
+  const once = mergeMangaAiConversation(existing, imported);
+  const twice = mergeMangaAiConversation(once, imported);
+  assert.equal(once.length, 2);
+  assert.deepEqual(twice, once);
+  assert.equal(twice[0].id, 'm1');
+  assert.equal(twice[0].createdAt, 100);
+});
+
+test('legacy conversation entries without IDs deduplicate using stable content and timestamp', () => {
+  const legacy = [{ role: 'user' as const, text: 'Продолжай', createdAt: 50 }];
+  assert.equal(mergeMangaAiConversation(legacy, legacy).length, 1);
 });
