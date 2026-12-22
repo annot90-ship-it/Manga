@@ -580,3 +580,20 @@ HEAD после последнего исправления типов: 51e7e572
 Release gate: workflow публикует релиз/ссылки/artifact только на явном теге v*. Не создавать такой тег, пока все требования MASTER PROMPT не выполнены. Не передавать пользователю промежуточные сборки.
 
 Следующий шаг: дождаться CI на HEAD 51e7e5722a7afcc72fa9783f5918636f01236462; при ошибке исправить только подтверждённую причину. Затем начать C2 — долговременная структурированная память персонажей/реплик и полная версионированная .mangaai backup/restore, с integrity/hash и безопасным merge. Дальше — инструменты агента для подтверждённых действий приложения, настройки, dataset annotation/training and visual inference. Не просить пользователя тестировать до единой итоговой сборки.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C2 / внутренняя версия 1.8.9 (2026-12-22)
+
+Текущий HEAD: 530e6832e0d6fe27c97d418f33968fa118089a36, main.
+
+C1: agent loop, context выбранной манги/страницы/settings, live OCR snapshot, tools для обзора/поиска, подтверждаемые memory note и OCR correction. C2: структурированная память персонажей и диалогов, tools get_character_memory/propose_character/propose_dialogue, подтверждение записей в UI, архив .mangaai v2 с SHA-256 integrity, OCR corrections и merge; импорт v1 сохранён. Подробный commit list и ограничения — в конце AI_PROGRESS_LOG.md.
+
+Следующий шаг C3:
+1. Проверить текущие GitHub Actions runs/логи на HEAD 530e6832e0d6fe27c97d418f33968fa118089a36. Не заявлять успешные тесты, пока нет реального результата.
+2. Связать confirmedExamples с реальными annotation JSONL samples: только подтверждённые пользователем polygon/transcript/speaker/person метки; predictions и OCR outputs остаются needs_review.
+3. Создать в обучающем интерфейсе рабочую разметку polygon + transcript + speaker/person IDs с сохранением в подтверждённый dataset и export. Не объявлять просмотренный crop аннотацией.
+4. Покрыть архив v2 checksum/tamper/merge/legacy v1 tests.
+5. Расширить агент на чтение OCR correction DB и подтверждаемые адресные изменения.
+6. После получения достаточного датасета — запускать training, held-out evaluation, checkpoint/ONNX и проверять production inference. Не переключать production OCR на невалидированную модель.
+
+Критически важно: текущий Qwen остаётся текстовым LLM, а не визуальной нейросетью. Полноценный автономный Manga AI ещё не готов. Не создавать version tag и не передавать пользователю промежуточные сборки. Workflow должен публиковать релиз только по явному version tag после завершения требований MASTER PROMPT.
