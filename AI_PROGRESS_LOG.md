@@ -648,3 +648,21 @@ C17 / v1.10.13: в BubbleTrainingWorkspace добавлен повторный �
 Ограничение: это инструмент ручной разметки, не автоматическая генерация ground truth. На данный момент страницы не размечены, модель не обучалась. Перед training нужны подтверждённые транскрипции/полигоны и дополнительные независимые split_group.
 
 C17 refinement: when editing an existing annotation, preserve its original createdAt and do not append a second confirmedExamples record. Only a newly created annotation adds a new confirmation example. Commit: 3e5a389cfbb44d98da6f3219f97b634020fa7975.
+
+
+## 2026-12-22 — Этап C18: строгий gate готовности датасета / v1.10.14
+
+Проверка C17 CI: AI test run `51113231218` завершился SUCCESS; Windows run `51113231302` на момент проверки находился на сборке NSIS после успешных prefetch моделей, Qwen tool-routing smoke, TypeScript, OCR и dataset checks. Финальный Windows conclusion ещё ожидался.
+
+Аудит выявил расхождение: `train_shared_model.py` требует минимум три независимых `split_group`, но `scripts/validate-manga-ai-dataset.mjs` ранее выставлял `trainable: true` при любом одном подтверждённом тексте. Это позволяло отчёту назвать набор готовым, хотя training script затем гарантированно отказывал.
+
+Исправление v1.10.14:
+- Валидатор считает `trainable_samples` только для `confirmed` + `source.confirmed_by_user=true` и непустого текста либо `region.kind=face`.
+- Считает независимые `split_group` среди этих samples; `trainable=true` только при наличии минимум трёх групп.
+- Face-only примеры учитываются как обучающие визуальные samples; число `confirmed_transcripts` остаётся отдельной метрикой.
+- При нуле trainable samples или менее трёх независимых групп процесс завершается кодом 3 и печатает `NOT TRAINING READY`.
+- Тесты покрывают split leakage, неподтверждённые predictions, одну группу, три группы и face-only примеры.
+
+Коммиты: validator `3fe22088b6f1b11e57fac8623529379fc919ece0`; tests `75c7fbec2705ec01514dadd6c384c445432e5024`; version bump `e8fef997808d3f989ca90c55737734ac1579da15`. Production OCR/TTS не менялись.
+
+Ограничения: четыре страницы «Некроманта» составляют одну split_group и не могут самостоятельно обеспечить train/validation/test. Ручных подтверждённых аннотаций пока нет. Ни checkpoint, ни ONNX, ни held-out метрики не созданы. Следующий этап — проверить C18 CI и добавить воспроизводимый end-to-end тест `annotation pack → human importer → dataset validator`, включая сохранение group ID и неподтверждённого статуса teacher proposals. Не создавать фиктивные annotations.
