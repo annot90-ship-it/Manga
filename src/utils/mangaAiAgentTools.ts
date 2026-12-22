@@ -38,6 +38,7 @@ export const MANGA_AI_TOOL_NAMES = [
   'propose_missed_bubble',
   'propose_run_ocr',
   'propose_agent_settings',
+  'propose_navigate_page',
   'propose_memory_note',
   'propose_text_correction',
 ] as const;
@@ -115,6 +116,18 @@ export function executeMangaAiAgentTool(
       dialogues: (structuredMemory?.dialogues || []).filter((item) => item.confirmed === true).slice(-100),
       needsReviewCount: (structuredMemory?.characters || []).filter((item) => item.confirmed !== true).length + (structuredMemory?.dialogues || []).filter((item) => item.confirmed !== true).length,
     } };
+  }
+  if (name === 'propose_navigate_page') {
+    const pageId = typeof args.pageId === 'string' ? args.pageId : '';
+    const page = (series?.pages || []).find((item) => item.id === pageId);
+    if (!series?.id || !page || typeof page.index !== 'number') {
+      return { result: { error: 'Указанная страница не найдена в текущей манге.' } };
+    }
+    const action: MangaAiPendingAction = {
+      type: 'navigate_to_page', seriesId: series.id, pageIndex: page.index,
+      pageId, pageTitle: page.title || '',
+    };
+    return { result: { requiresUserConfirmation: true, proposedAction: 'navigate_to_page', pageIndex: page.index, pageTitle: page.title }, pendingAction: action };
   }
   if (name === 'propose_agent_settings') {
     const current = context.settings || {};
