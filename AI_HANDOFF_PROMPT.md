@@ -525,3 +525,14 @@ B3: BubbleTrainingWorkspace preview увеличивает локальные cr
 - `package.json` теперь содержит версию **1.8.1** (следующий выпуск после уже опубликованной v1.8.0).
 - Windows CI для полного HEAD должен подтвердить загрузку Qwen model, проверку SHA-256, TypeScript, native node-llama-cpp и сборку NSIS.
 - До успешного Actions run не выдавать установщик 1.8.1 за готовый и не говорить, что модель проверена на машине пользователя.
+
+
+## ПЕРЕДАЧА — Manga AI C0.2 / v1.8.2 (2026-12-22)
+
+- Репозиторий: `annot90-ship-it/Manga`, ветка `main`.
+- Причина предыдущей ошибки: Windows Actions run `51053763192`, HEAD `d99f1aa550a50933c19996ad05c0dca680646659`, упал на `server.ts(105,88) TS2769`: строковый `'error'` не соответствует enum `LlamaLogLevel` из `node-llama-cpp` 3.22.4.
+- Исправлено в `server.ts`: импортирован `LlamaLogLevel`, передаётся `LlamaLogLevel.error`. Остальные параметры inference не изменены.
+- Версия приложения повышена до `1.8.2`.
+- Изменения описаны в `CHANGELOG.md` и `AI_PROGRESS_LOG.md`.
+- Следующий шаг: проверить Actions run на новом HEAD. Если `lint` пройдёт, дождаться OCR/AI tests и Windows NSIS + ZIP packaging. Если появится новая ошибка — брать её из job logs и исправлять только точную причину.
+- Не заявлять готовность сборки, пока workflow не завершён `success` и не проверены Release assets. Даже успешная упаковка ещё не подтверждает runtime-тест чата на реальном ПК.
