@@ -107,6 +107,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onStopSpeech={onStopSpeech}
       />
 
+      {/* AI settings and built-in reference guide */}
+      <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+        <div className="border-b border-[#243044] pb-4">
+          <h2 className="text-lg font-semibold text-white">Настройки ИИ и справочник</h2>
+          <p className="mt-1 text-xs text-[#94A3B8]">
+            Здесь находятся основные переключатели OCR-процесса. Настройки сохраняются автоматически.
+            Подробные геометрические параметры отдельных шаблонов облачков остаются в разделе обучения.
+          </p>
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+            <label className="block text-xs font-semibold text-[#E2E8F0]">Обработка изображения перед OCR</label>
+            <select value={settings.contrastMode} onChange={(e) => update('contrastMode', e.target.value as ContrastMode)}
+              className="mt-2 w-full rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs text-white">
+              <option value="normal">Оригинал — без усиления</option>
+              <option value="adaptive">Адаптивное усиление</option>
+              <option value="legacy178">Жёсткий порог 178</option>
+            </select>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
+              Меняет подготовку картинки перед распознаванием. Начинайте с «Оригинал»; адаптивный режим полезен для бледных/мелких букв, а жёсткий порог — для контрастных чёрно-белых страниц.
+            </p>
+          </div>
+          <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+            <label className="block text-xs font-semibold text-[#E2E8F0]">Выбор областей для чтения</label>
+            <select value={settings.ocrSelectionMode} onChange={(e) => update('ocrSelectionMode', e.target.value as AppSettings['ocrSelectionMode'])}
+              className="mt-2 w-full rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs text-white">
+              <option value="combined">Облачка + прямоугольные панели</option>
+              <option value="bubbles">Только речевые облачка</option>
+              <option value="rectangles">Только прямоугольные панели</option>
+            </select>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
+              Определяет типы окон, которые попадут в очередь чтения. «Облачка + панели» — универсальный режим для диалогов, рассказчика и системных сообщений.
+            </p>
+          </div>
+          <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+            <label className="block text-xs font-semibold text-[#E2E8F0]">Группировка распознанных строк</label>
+            <label className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs text-white">
+              <span>Объединять строки в реплики</span>
+              <input type="checkbox" checked={settings.pipelineMode === 'fixed'}
+                onChange={(e) => update('pipelineMode', (e.target.checked ? 'fixed' : 'legacy') as PipelineMode)}
+                className="h-4 w-4 accent-[#2563EB]" />
+            </label>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
+              Включённый режим старается собрать несколько строк одного окна в цельную реплику. Выключайте только для сравнения, если строки склеиваются неверно.
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 rounded-lg border border-[#243044] bg-[#0B0F17] p-4">
+          <h3 className="text-sm font-semibold text-white">Краткий справочник: что проверять при настройке</h3>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div><p className="text-xs font-medium text-[#CBD5E1]">Пропущены бледные или мелкие буквы</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Сравните «Оригинал» и «Адаптивное усиление». Увеличение контраста может проявить текст, но иногда усиливает шум и фоновые штрихи.</p></div>
+            <div><p className="text-xs font-medium text-[#CBD5E1]">Читаются символы или элементы рисунка</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Сначала ограничьте тип окон режимом «Только облачка» и проверьте границы в обучении. Не снижайте фильтры шума вслепую: это может добавить ложные реплики.</p></div>
+            <div><p className="text-xs font-medium text-[#CBD5E1]">Потеряны строки в прямоугольнике рассказчика</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Выберите «Облачка + панели» и проверьте геометрию конкретного шаблона. Для панели используйте прямоугольное окно, не речевое облачко.</p></div>
+            <div><p className="text-xs font-medium text-[#CBD5E1]">Одна реплика распалась на отдельные строки</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Проверьте группировку строк и шаблон окна. Она рассчитана на объединение текста внутри одного окна, но не должна соединять соседние реплики.</p></div>
+          </div>
+          <p className="mt-3 border-t border-[#243044] pt-3 text-[10px] leading-relaxed text-[#64748B]">
+            Критерии — ориентиры для диагностики, а не гарантированные пороги точности. Для отдельных облачков доступны более точные отступы, ограничение расширения и зазор до соседних окон в рабочем окне обучения.
+          </p>
+        </div>
+      </section>
+
       {/* Section 2 & 3: OCR, Reading & Recording Settings */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
