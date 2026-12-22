@@ -41,7 +41,11 @@ def greedy_ctc_decode(logits, alphabet):
     output = []
     previous = None
     for index in indices:
-        if index != previous and index != 0 and 0 < index <= len(alphabet):
+        if index < 0 or index > len(alphabet):
+            raise ValueError(
+                f"CTC decoder class index {index} is outside blank+alphabet range 0..{len(alphabet)}"
+            )
+        if index != previous and index != 0:
             output.append(alphabet[index - 1])
         previous = index
     return "".join(output)
