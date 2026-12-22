@@ -713,6 +713,9 @@ async function startServer() {
         const toolNames: readonly string[] = MANGA_AI_TOOL_NAMES;
         let pendingAction: MangaAiPendingAction | null = null;
         const executeTool = (name: string, args: Record<string, unknown>) => {
+          if (pendingAction && ['propose_memory_note', 'propose_text_correction', 'propose_character', 'propose_dialogue'].includes(name)) {
+            return { error: 'За один ответ можно предложить только одно изменение. Заверши текущий запрос.' };
+          }
           const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory);
           if (execution.pendingAction) pendingAction = execution.pendingAction;
           return execution.result;
@@ -760,6 +763,10 @@ async function startServer() {
           )).trim();
         }
         if (!answer) {
+          raw = String(await session.prompt(
+            'Достигнут предел вызовов инструментов. Не вызывай инструменты повторно. Подведи итог только по уже полученным результатам и верни JSON {"type":"final","answer":"..."}',
+            { maxTokens, temperature }
+          )).trim();
           const jsonStart = raw.indexOf('{');
           const jsonEnd = raw.lastIndexOf('}');
           try {
