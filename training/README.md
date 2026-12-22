@@ -1,15 +1,29 @@
 # Manga AI training baseline
 
-The first executable foundation of the unified model. This is not a trained checkpoint.
+This is the first executable foundation of the unified model, not a trained checkpoint.
 
-Each JSONL row describes one region on an original page. See schemas/manga-ai-sample.schema.json. Polygon coordinates are normalized to [0,1]. split_group identifies a book/chapter group; groups cannot cross train/validation/test. Supervised OCR uses only transcript.status=confirmed and source.confirmed_by_user=true. Predictions and teacher proposals are never promoted automatically.
+## Human annotation import
 
-Validate:
+Create a JSON file following [ANNOTATION_FORMAT.md](ANNOTATION_FORMAT.md). Keep original page images under the dataset root and use stable book/chapter split_group values.
+
+```bash
+python training/import_human_annotations.py --input annotations.json --output training/dataset/manifest.jsonl --image-root training/dataset
 node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl training/dataset
+```
 
-Train (Python 3.10+, PyTorch, NumPy, Pillow; CUDA recommended):
+The importer converts pixel polygons to normalized coordinates. Only explicitly user-confirmed manual/imported labels become confirmed. Teacher proposals remain predictions even if a source file mistakenly marks them confirmed. Unconfirmed labels remain review-only.
+
+## Validation and training
+
+Each JSONL row describes one labeled region. See schemas/manga-ai-sample.schema.json. All pages from one book/chapter group must share one split_group. Supervised OCR uses only transcript.status=confirmed and source.confirmed_by_user=true.
+
+```bash
+node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl training/dataset
 python training/train_shared_model.py --manifest training/dataset/manifest.jsonl --root training/dataset --output training/output
+```
 
-The shared encoder has region-mask, region-kind, Russian CTC text, speaker and person heads. It is a compact baseline, not production quality. The trainer requires at least three independent split_group values and evaluates validation only; held-out test evaluation and ONNX export are separate required gates.
+Training requires Python 3.10+, PyTorch, NumPy and Pillow; CUDA is recommended. At least three independent split_group values are required. The shared encoder has region-mask, region-kind, Russian CTC text, speaker and person heads. It is a compact baseline, not production quality. Held-out test evaluation and ONNX export remain mandatory before application integration.
 
-Current repository audit found no ready labeled dataset. Do not fabricate labels from OCR predictions. The application remains on its current production OCR until a checkpoint passes test-set and regression evaluation.
+## Current data limitation
+
+The repository audit found screenshots and OCR correction rules, but no verified multi-task annotations. Screenshots are not ground truth by themselves. Do not fabricate labels from OCR predictions. The application remains on its current production OCR until a checkpoint passes test-set and regression evaluation.
