@@ -725,3 +725,14 @@ CI C18 для предыдущего HEAD был отменён новым push 
 Добавлен `tests/test_manga_ai_evaluation_metrics.py` на Unicode edit distance/CER, normalization, пустой transcript, CTC blank/repeat collapse, mask IoU и accuracy shape/count. Обновлены training README и CHANGELOG. Версия 1.10.18 → 1.10.19. Production OCR/TTS не менялись.
 
 Текущий этап committed в GitHub, но C23 AI CI/Windows build ещё не проверены. Не запускать training на неподтверждённых изображениях и не заявлять production readiness: реальных annotations из 3+ независимых split_group пока нет; checkpoint/ONNX/parity/application visual inference отсутствуют. Следующий шаг: проверить C23 CI и test metrics на synthetic unit cases, затем аудит ONNX export/parity (не включать ONNX в приложение без корректной parity и quality gate). Не выдавать промежуточную сборку.
+
+
+## 2026-12-22 — Этап C24: ONNX export/parity harness / v1.10.20
+
+Проверен C23 HEAD: AI Tests run 51119211956 (run 130) SUCCESS. Windows installer run 51119212029 (run 533) ещё выполнялся; artifact/release пока не подтверждены.
+
+Добавлен `training/export_onnx_and_check_parity.py`: checkpoint → `MangaNet` → ExportOutputs (пять tensor outputs mask/kind/text/speaker/person) → ONNX opset 17 → ONNX checker → CPUExecutionProvider ONNX Runtime сравнение с PyTorch на batch=1 zero input и batch=2 seeded random input. Проверяются формы и atol/rtol, формируется parity JSON. Добавлен unit test `tests/test_manga_ai_onnx_export_contract.py` на tensor tuple и размеры выходов. Обновлены training README и CHANGELOG. Версия 1.10.19 → 1.10.20.
+
+Важно: parity script на реальном checkpoint не запускался — confirmed dataset из 3+ независимых split_group и trained checkpoint отсутствуют. Экспортёр не добавлен в desktop build, visual model не включена в production OCR, не заявлять OCR quality/готовность. Production OCR/TTS не менялись.
+
+Следующий шаг: дождаться C24 AI CI и Windows build; проверить результат unit tests, installer artifact. Затем audit schema/decoder consistency (training alphabet vs app expected text labels), training checkpoint metadata/versioning, ONNX dynamic axes and runtime compatibility. После этого обеспечить тесты/документацию pipeline, но не fake train. Реальное visual AI обучение требует подтверждённой ручной разметки; не создавать labels из teacher/OCR predictions. Не выдавать промежуточную сборку.
