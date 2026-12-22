@@ -748,9 +748,10 @@ async function startServer() {
             description: spec.description,
             params: spec.params as any,
             handler: (args: any) => {
+              const safeArgs = args && typeof args === 'object' ? args as Record<string, unknown> : {};
               if (toolsUsed.length >= maxToolCalls) return { error: 'Достигнут лимит вызовов инструментов на один ответ.' };
               if (pendingAction && writeTools.has(name)) return { error: 'За один ответ можно предложить только одно изменение. Заверши текущий запрос.' };
-              const execution = executeMangaAiAgentTool(name, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
+              const execution = executeMangaAiAgentTool(name, safeArgs, safeContext, memory, body.structuredMemory, body.ocrCorrections);
               toolsUsed.push(name);
               if (execution.pendingAction) pendingAction = execution.pendingAction;
               return execution.result;
