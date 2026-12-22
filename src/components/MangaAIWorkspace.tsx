@@ -549,7 +549,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                               : 'Перейти в читалке на страницу ' + (pendingAction.pageIndex + 1) + ': ' + pendingAction.pageTitle}
               </p>
               <div className="mt-2 flex gap-2">
-                <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : pendingAction.type === 'update_agent_settings' ? 'Применить настройки' : 'Подтвердить и сохранить'}</button>
+                <button type="button" onClick={confirmAgentAction} disabled={agentOcrRunning} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{agentOcrRunning ? 'Выполняется OCR…' : pendingAction.type === 'run_ocr_page' ? 'Подтвердить и запустить OCR' : pendingAction.type === 'update_agent_settings' ? 'Применить настройки' : pendingAction.type === 'navigate_to_page' ? 'Перейти на страницу' : 'Подтвердить и сохранить'}</button>
                 <button type="button" onClick={() => setPendingAction(null)} className="rounded-md border border-[#475569] px-3 py-1.5 text-[10px] text-[#CBD5E1]">Отклонить</button>
               </div>
             </div>
