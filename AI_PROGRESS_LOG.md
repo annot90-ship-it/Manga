@@ -356,3 +356,21 @@
 5. Добавить агента к реальному чтению/адресным действиям OCR blocks, frame templates и confirmed training samples; все writes подтверждать.
 6. Создать/обучить visual model только на подтверждённых annotations; held-out metrics, checkpoint, ONNX export, production inference and CPU benchmark.
 7. Не выпускать пользователю до выполнения всего MASTER PROMPT.
+
+
+## 2026-12-22 — Этап C6: изолированная проверка целостности .mangaai
+
+- Логика SHA-256 вынесена в src/utils/mangaAiArchive.ts: createMangaAiArchive() формирует checksum, verifyMangaAiArchive() проверяет формат/версию/контрольную сумму и сохраняет совместимость с v1.
+- MangaAIWorkspace использует общий helper для экспорта и импорта.
+- Добавлены тесты целостности: обычный v2 проходит, изменение содержимого отклоняется, legacy v1 остаётся допустимым.
+- Версия package.json: 1.9.5, внутренняя dev-версия.
+
+Коммиты:
+- archive helper: 79d0f759d4c508db6e67809cd57a539260bd9c9d
+- UI integration: 0eb1aa0d4e73439259a8d2eb1f0fdad116b69477
+- checksum/tamper/legacy tests: 61ace94fa4fabff853bdfbd5aa2a02ae299c5fc4
+- package 1.9.5: 612c52013e39824b23171d6d6e4f9d8a282bccbf
+
+Ограничения: checksum проверяет целостность архива, но не подтверждает достоверность содержимого; импорт всё ещё требует дополнительной атомарной валидации вложенной базы corrections и ручных annotations. CI на актуальном HEAD пока не подтверждён. Визуальная модель не обучена; production inference отсутствует. Пользовательская сборка не выдаётся.
+
+Следующий этап C7: сделать строгую схематическую валидацию и атомарное применение .mangaai; добавить end-to-end annotation pack → embedded image extraction → JSONL manifest → dataset validation; выполнить реальные CI и runtime tests; затем продолжить визуальную модель и агентные инструменты.
