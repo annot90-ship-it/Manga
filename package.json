@@ -67,6 +67,10 @@
       {
         "from": ".silero-models",
         "to": ".silero-models"
+      },
+      {
+        "from": ".manga-ai-model",
+        "to": ".manga-ai-model"
       }
     ],
     "win": {
