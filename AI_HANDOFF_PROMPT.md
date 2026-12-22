@@ -937,3 +937,8 @@ Repo `annot90-ship-it/Manga`, main, version 1.10.25. C27 wired new Python evalua
 C28 commits: trainer `dc14724`; test `fbdeb44`; version `1046da3`; changelog `1e190b2`; README `5381305`; progress/handoff commits should be checked. CI runs are frequently cancelled because rapid subsequent pushes trigger concurrency cancel-in-progress. Check latest AI/Windows workflows; distinguish cancelled from failure/success.
 
 Next: verify CTC output time length and ONNX parity contract; check whether errors should report sample IDs rather than per-batch indices, then checkpoint/report schema and ONNX metadata. No human-confirmed dataset across 3+ independent split_group or trained checkpoint. No fabricated labels; no visual AI production integration; production OCR/TTS unchanged; do not give interim build.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C30 / trainer import syntax fix
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.27`. На C29 HEAD AI CI run `51121193435` failed на `py_compile`: в `training/train_shared_model.py` C29 import fallback был записан с буквальными `\\n`, вызвав SyntaxError. Исправлен только блок импорта на корректные multiline `try/except`; training logic, architecture, production OCR/TTS не менялись. Version bump и changelog/progress log сделаны. Новый AI CI и Windows installer workflow на v1.10.27 пока нужно проверить. Следующий шаг после зелёного CI: аудит checkpoint/report schema, CTC alphabet vs ONNX exporter metadata и parity inputs/outputs. Никаких approved confirmed annotations из 3+ independent split_group и trained visual checkpoint пока нет; не объявлять OCR quality, не fake-label, не интегрировать untrained model и не выдавать промежуточный installer.
