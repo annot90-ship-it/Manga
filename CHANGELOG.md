@@ -759,3 +759,11 @@
 - Исправлен импорт evaluation_metrics в training/train_shared_model.py: теперь поддерживается запуск trainer как standalone script и импорт класса MangaNet из package-based тестов.
 - Удалены неиспользуемые импорты из ONNX contract test.
 - Версия 1.10.20 → 1.10.21. Изменение устраняет Python import failure; архитектура и training logic не менялись.
+
+
+## v1.10.22 — Strict CTC transcript character validation
+
+- Training no longer silently discards transcript characters absent from the model alphabet.
+- Added encode_transcript() validation with sample_id in the error; unsupported glyphs abort dataset loading/training instead of changing ground truth invisibly.
+- Added regression test for valid Russian alphabet round-trip and unsupported Latin text.
+- Version 1.10.21 → 1.10.22. Model architecture and production OCR/TTS unchanged.
