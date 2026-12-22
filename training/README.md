@@ -106,3 +106,8 @@ python training/export_onnx_and_check_parity.py --checkpoint training/output/man
 The exporter loads the checkpoint's saved speaker/person label counts and image size, wraps the model's five outputs in a fixed tensor tuple, exports ONNX opset 17, runs ONNX checker, then compares CPU ONNX Runtime with PyTorch for zero input (batch 1) and seeded random input (batch 2). It checks output shapes and numerical parity using configurable atol/rtol. A successful run creates a sibling parity JSON report.
 
 This script is not run by the app build and does not provide model weights. ONNX export/parity has not yet been executed on a trained checkpoint because no approved multi-group annotation set or trained checkpoint exists. The unit test checks the output contract only. Parity passing would verify graph/runtime agreement, not visual OCR accuracy or production readiness. Keep visual model out of production OCR until human-confirmed dataset, training, held-out quality thresholds and application regression checks pass.
+
+
+## CTC transcript alphabet validation (C25)
+
+The training baseline uses a fixed Russian CTC alphabet (`CHARS`). Previously, transcript encoding silently skipped unsupported characters, which could alter a manually confirmed source text without warning. `encode_transcript(text, sample_id)` now checks every lowercased character and raises a clear ValueError containing the sample ID and unsupported glyphs. No character is silently dropped. Review/normalize the annotation manually or extend the model alphabet deliberately before retrying. This is data-integrity validation; it does not change the model architecture or production OCR.
