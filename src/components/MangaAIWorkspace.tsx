@@ -130,6 +130,7 @@ export const MangaAIWorkspace: React.FC = () => {
       setMessages((current) => [...current, {
         id: crypto.randomUUID(), role: 'assistant', text: data.answer!, createdAt: Date.now(),
       }]);
+      await refreshStatus();
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Ошибка обращения к Manga AI.');
     } finally {
