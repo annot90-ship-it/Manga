@@ -1,3 +1,19 @@
+## СВЕЖЕЕ ОБНОВЛЕНИЕ — этап B2: импорт ручной разметки и контроль датасета (2026-12-22)
+
+Последний зафиксированный HEAD: `70c6ed8b4a556cdfe7a13aa24b1827671cd12b38`. Ветка `main`, версия приложения `1.8.0`.
+
+Добавлены:
+- `training/import_human_annotations.py` — импорт ручных аннотаций, pixel-to-normalized polygons, подтверждённые/неподтверждённые статусы.
+- `training/ANNOTATION_FORMAT.md` — формат ручной разметки.
+- `tests/manga-ai-dataset.test.mjs`, `tests/test_manga_ai_importer.py` — тесты.
+- `scripts/validate-manga-ai-dataset.mjs` дополнен защитой от split leakage одной страницы.
+- `package.json` и `.github/workflows/build.yml` — тесты датасета и Python syntax/unit checks в Windows CI.
+- `training/README.md`, `AI_PROGRESS_LOG.md`, `CHANGELOG.md` обновлены.
+
+Аудит данных: OCR corrections содержит только одно seed text rule; missedBubbles/frameTemplates/pageSnapshots пусты. Скриншоты архива не имеют структурированных подтверждённых разметок. Поэтому dataset всё ещё отсутствует, training/checkpoint/ONNX не выполнялись. Запрос workflow runs для последнего commit SHA вернул пустой список; CI пока НЕ подтверждён. Production OCR и TTS не менялись.
+
+Следующий шаг: получить фактический результат CI через GitHub Actions; затем начать ручную разметку реальных исходных страниц по ANNOTATION_FORMAT.md. Не обучать на OCR predictions или неподтверждённых teacher outputs. Требуется не менее трёх независимых chapter/book split_group до train/validation/test.
+---
 ## СТАТУС ПОСЛЕДНЕЙ ПРОВЕРКИ — 2026-12-22
 
 Последний HEAD: `f9410fdf589f16d0545209b043841c15e65483e4`. В журнале `AI_PROGRESS_LOG.md` отражено, что поиск готовых annotations/manifest в Manga не дал результатов; связанные push workflow runs для предыдущего HEAD отсутствуют, поэтому CI не подтверждён. Локальные проверки синтаксиса и обучение не выполнялись. Baseline пока не обучен; checkpoint/ONNX нет. Не повышать версию приложения и не переключать production OCR до фактического обучения и оценки.
