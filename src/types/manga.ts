@@ -95,6 +95,14 @@ export interface OcrRunResult {
   modeUsed: PipelineMode;
 }
 
+export interface MangaAIReaderSnapshot {
+  seriesId: string;
+  seriesTitle: string;
+  pageId: string;
+  pageTitle: string;
+  blocks: Array<Pick<OcrGroupedBlock, 'id' | 'text' | 'frameKind' | 'bbox' | 'confidence'>>;
+}
+
 export interface AiAuditFinding {
   id: string;
   number: string;
