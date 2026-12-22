@@ -14,6 +14,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { executeMangaAiAgentTool, MANGA_AI_TOOL_NAMES, type MangaAiAgentContext, type MangaAiPendingAction } from './src/utils/mangaAiAgentTools';
 
 const currentFilename =
   typeof __filename !== 'undefined' ? __filename : fileURLToPath(import.meta.url);
@@ -698,62 +699,13 @@ async function startServer() {
               item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
             ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 700)}`).join('\n')
           : '';
-        const safeContext = body.context && typeof body.context === 'object' ? body.context : {};
-        const series = safeContext.series && typeof safeContext.series === 'object' ? safeContext.series : null;
-        const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
-        const currentPage = safeContext.currentPage && typeof safeContext.currentPage === 'object' ? safeContext.currentPage : null;
-        const settings = safeContext.settings && typeof safeContext.settings === 'object' ? safeContext.settings : {};
-        const readerSnapshot = safeContext.readerSnapshot && typeof safeContext.readerSnapshot === 'object' ? safeContext.readerSnapshot : null;
-        const toolNames = ['get_current_page_context', 'get_current_settings', 'get_manga_overview', 'search_manga_pages', 'search_ocr_text', 'get_user_memory', 'propose_memory_note', 'propose_text_correction'];
-        let pendingAction: { type: 'save_memory_note'; text: string } | { type: 'save_text_correction'; from: string; to: string } | null = null;
+        const safeContext = (body.context && typeof body.context === 'object' ? body.context : {}) as MangaAiAgentContext;
+        const toolNames = MANGA_AI_TOOL_NAMES;
+        let pendingAction: MangaAiPendingAction | null = null;
         const executeTool = (name: string, args: Record<string, unknown>) => {
-          if (name === 'get_current_page_context') {
-            return currentPage || { available: false, message: 'Страница не выбрана.' };
-          }
-          if (name === 'get_current_settings') return settings;
-          if (name === 'get_manga_overview') {
-            return {
-              seriesTitle: series?.title || 'Манга не выбрана',
-              direction: series?.direction || null,
-              pageCount: pages.length,
-              currentPageIndex: currentPage?.index ?? null,
-              pages: pages.slice(0, 60).map((page) => ({ index: page.index, id: page.id, title: page.title })),
-            };
-          }
-          if (name === 'search_manga_pages') {
-            const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
-            if (!query) return { error: 'Для поиска требуется непустой query.' };
-            const hits = pages.flatMap((page) => {
-              const text = [page.title, page.caption, ...(Array.isArray(page.bubbles) ? page.bubbles.map((bubble) => bubble.text) : [])]
-                .filter((value): value is string => typeof value === 'string').join(' ').toLocaleLowerCase('ru');
-              const at = text.indexOf(query);
-              return at >= 0 ? [{ index: page.index, id: page.id, title: page.title, excerpt: text.slice(Math.max(0, at - 90), Math.min(text.length, at + query.length + 130)) }] : [];
-            }).slice(0, 10);
-            return { query, matchCount: hits.length, hits };
-          }
-          if (name === 'search_ocr_text') {
-            const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
-            if (!query) return { error: 'Для поиска требуется непустой query.' };
-            const blocks = Array.isArray(readerSnapshot?.blocks) ? readerSnapshot.blocks : [];
-            const hits = blocks.filter((block) => typeof block.text === 'string' && block.text.toLocaleLowerCase('ru').includes(query))
-              .slice(0, 20).map((block) => ({ id: block.id, text: block.text, frameKind: block.frameKind, confidence: block.confidence, bbox: block.bbox }));
-            return { pageTitle: readerSnapshot?.pageTitle || null, query, matchCount: hits.length, hits };
-          }
-          if (name === 'get_user_memory') return memory.slice(-20);
-          if (name === 'propose_memory_note') {
-            const text = typeof args.text === 'string' ? args.text.trim().slice(0, 1000) : '';
-            if (!text) return { error: 'Текст записи памяти пуст.' };
-            pendingAction = { type: 'save_memory_note', text };
-            return { requiresUserConfirmation: true, proposedAction: 'save_memory_note', text };
-          }
-          if (name === 'propose_text_correction') {
-            const from = typeof args.from === 'string' ? args.from.trim().slice(0, 300) : '';
-            const to = typeof args.to === 'string' ? args.to.trim().slice(0, 300) : '';
-            if (!from || !to || from.toLowerCase() === to.toLowerCase()) return { error: 'Нужны разные непустые исходный и исправленный тексты.' };
-            pendingAction = { type: 'save_text_correction', from, to };
-            return { requiresUserConfirmation: true, proposedAction: 'save_text_correction', from, to };
-          }
-          return { error: 'Инструмент не разрешён.' };
+          const execution = executeMangaAiAgentTool(name, args, safeContext, memory);
+          if (execution.pendingAction) pendingAction = execution.pendingAction;
+          return execution.result;
         };
         const systemPrompt = [
           'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
