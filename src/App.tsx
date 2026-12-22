@@ -843,6 +843,7 @@ export function App() {
               readerSnapshot={aiReaderSnapshot}
               onAiContextChange={setAiReaderSnapshot}
               onUpdatePageBubbles={handleUpdatePageBubbles}
+              onNavigateToPage={(seriesId, nextPage) => { setSelectedSeriesId(seriesId); updateProgress(seriesId, nextPage); setActiveTab('reader'); setMobilePane('main'); }}
             />
           )}
 
