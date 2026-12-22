@@ -440,3 +440,29 @@
 Проверки: GitHub Actions run для commit d0b633db4620179549d0c46aea2f8169945d9c09 не возвращён. Последний run 51060703914 завершился failure без steps/logs, повторный запуск также не предоставил подтверждённого результата. CI не считается успешным.
 
 Следующий шаг C10: получить реальный доступ к runner/логу; проверить сборку и все тесты; закончить атомарный import/export; добавить UI для review missedBubbles и tools для confirmed samples; проверить tool loop на реальной Qwen модели; далее визуальное обучение и production inference. Не выпускать промежуточную сборку.
+
+
+## 2026-12-22 — Этап C10: подтверждаемое сохранение пропущенных реплик и изолированный CI
+
+- Добавлен tool propose_missed_bubble: агент может предложить сохранить текст пропущенной реплики для текущей страницы, указать gender male/female/neutral; UI требует подтверждение и только после него вызывает recordMissedBubble.
+- get_ocr_corrections уже возвращает сохранённые missedBubbles и ignoredRegions; значит подтверждённый missed bubble становится доступен агенту при последующих запросах.
+- Добавлены тесты наличия текущей страницы и обязательного confirmation proposal.
+- Добавлен отдельный workflow .github/workflows/ai-tests.yml на ubuntu-latest для TypeScript, OCR tests, dataset/agent tests и Python importer integration, чтобы отделить тесты от Windows NSIS runner.
+- package.json version: 1.10.1 (внутренняя dev-версия).
+
+Коммиты:
+- propose_missed_bubble tool: 0ca4c90239a4ccde324cfc96339d7af4c60dffd5
+- backend tool allowlist: ee6ad592e1dad72b243949e379965ba6771fc694
+- confirmation UI: 9b16c9333270bad54fabdf8e29e873c92af48916
+- tests: d6e2d190b7dc3ee2fca585695ae075d4290debec
+- Ubuntu tests workflow: 6d0c2b0e54239f7a4a5eabafc9fbc2bdefcd68ae
+- package 1.10.1: 42a135183a825407eb20bba7cbbd319d0371903a
+
+CI status:
+- Windows workflow run 51061347558: failure, no steps/logs exposed.
+- Ubuntu AI Tests run 51061347390: failure, no steps/logs exposed.
+- Нельзя установить причину по доступным результатам; не придумывать конкретную ошибку и не заявлять, что тесты прошли.
+- Поэтому типизация, тесты и installer для C10 остаются неподтверждёнными. Внутренние workflow созданы, но нет достоверных результатов.
+- Не выпускать пользовательскую сборку.
+
+Следующий этап C11: получить реальную причину CI failure через GitHub Actions UI/доступ к job logs; выполнить все тесты. Затем добавить инструменты review missedBubbles/ignoredRegions и точечные подтверждаемые действия по OCR блокам, улучшить atomic archive rollback; проверить реальный Qwen tool calls на Windows; далее обучить visual model на подтверждённых данных и провести held-out evaluation.
