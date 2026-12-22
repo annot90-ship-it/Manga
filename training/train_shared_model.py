@@ -94,6 +94,20 @@ def main():
     history.append({"epoch":epoch,"validation_loss":avg})
     if avg<best:
      best=avg;torch.save({"state_dict":model.state_dict(),"kind_labels":KINDS,"alphabet":CHARS,"speaker_ids":sp,"person_ids":pe,"image_size":args.size,"seed":args.seed,"epoch":epoch,"validation_loss":best,"architecture":"MangaNet-shared-v1"},out/"manga-ai-checkpoint.pt")
- (out/"training-report.json").write_text(json.dumps({"seed":args.seed,"device":device,"samples":len(rows),"splits":{k:len(v) for k,v in parts.items()},"history":history,"best_validation_loss":best,"test_status":"NOT_EVALUATED"},ensure_ascii=False,indent=2),encoding="utf-8")
- print("Checkpoint saved. Held-out test evaluation and ONNX export are still required.")
+ model.load_state_dict(torch.load(out/"manga-ai-checkpoint.pt",map_location=device,weights_only=False)["state_dict"]);model.eval()
+ test_total=0;test_count=0
+ with torch.no_grad():
+  for x,mask,kind,text,lens,speaker,person in loaders["test"]:
+   x=x.to(device);mask=mask.to(device);kind=kind.to(device);text=text.to(device);speaker=speaker.to(device);person=person.to(device)
+   y=model(x);loss=bce(y["mask"],mask)+ce(y["kind"],kind)
+   lp=y["text"].log_softmax(2);il=torch.full((x.size(0),),lp.size(0),dtype=torch.long)
+   loss=loss+ctc(lp,text,il,lens)
+   vs=speaker>=0;vp=person>=0
+   if vs.any():loss=loss+ce(y["speaker"][vs],speaker[vs])
+   if vp.any():loss=loss+ce(y["person"][vp],person[vp])
+   test_total+=loss.item()*x.size(0);test_count+=x.size(0)
+ test_loss=test_total/max(1,test_count)
+ checkpoint=torch.load(out/"manga-ai-checkpoint.pt",map_location=device,weights_only=False);checkpoint["held_out_test_loss"]=test_loss;checkpoint["held_out_test_samples"]=test_count;torch.save(checkpoint,out/"manga-ai-checkpoint.pt")
+ (out/"training-report.json").write_text(json.dumps({"seed":args.seed,"device":device,"samples":len(rows),"splits":{k:len(v) for k,v in parts.items()},"history":history,"best_validation_loss":best,"held_out_test_loss":test_loss,"held_out_test_samples":test_count,"test_status":"EVALUATED_LOSS_ONLY"},ensure_ascii=False,indent=2),encoding="utf-8")
+ print("Checkpoint saved. Held-out test loss evaluated; character-level OCR accuracy, task metrics and ONNX export are still required.")
 if __name__=="__main__":main()
