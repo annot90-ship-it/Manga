@@ -45,7 +45,7 @@ export function executeMangaAiAgentTool(
   context: MangaAiAgentContext,
   memory: string[],
   structuredMemory?: { characters?: Array<{ id: string; name: string; aliases?: string[]; description?: string; confirmed?: boolean }>; dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }>; confirmedExamples?: Array<{ id: string; sampleId: string; pageId: string; status: string; createdAt: number }> },
-  ocrCorrections?: { textRules?: unknown[]; frameTemplates?: unknown[] },
+  ocrCorrections?: { textRules?: unknown[]; frameTemplates?: unknown[]; missedBubbles?: unknown[]; ignoredRegions?: unknown[] },
 ): { result: unknown; pendingAction?: MangaAiPendingAction } {
   const series = context.series || null;
   const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
@@ -58,6 +58,8 @@ export function executeMangaAiAgentTool(
   if (name === 'get_ocr_corrections') return { result: {
     textRules: (ocrCorrections?.textRules || []).slice(-50),
     frameTemplates: (ocrCorrections?.frameTemplates || []).slice(-50),
+    missedBubbles: (ocrCorrections?.missedBubbles || []).slice(-50),
+    ignoredRegionsCount: (ocrCorrections?.ignoredRegions || []).length,
   } };
   if (name === 'get_training_examples') return { result: {
     note: 'Это только метаданные подтверждённых примеров; файлы изображений и обучающие веса здесь не представлены.',
