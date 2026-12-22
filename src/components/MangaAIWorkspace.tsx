@@ -4,7 +4,7 @@ import { getUserLearnedWordSet, importCorrectionsJsonText, loadCorrectionsDb, re
 import { renderPageToTiles } from '../utils/canvasCompositor';
 import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
-import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
+import { createMangaAiArchive, mergeMangaAiConversation, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus, type MangaAiUndoData } from '../utils/mangaAiActionLog';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
@@ -511,7 +511,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const importedMemory = (data.memory || []).filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
       const importedChat = (data.conversation || []).filter((item) =>
         item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
-      ).slice(-80);
+      ).slice(-80).map((item, index) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : 'legacy-' + item.role + '-' + (item.createdAt || 0) + '-' + index,
+        role: item.role,
+        text: item.text.slice(0, 12000),
+        createdAt: typeof item.createdAt === 'number' ? item.createdAt : 0,
+      }));
       const previousCorrections = loadCorrectionsDb();
       const previousAnnotations = localStorage.getItem('manga-ai-manual-annotations-v1');
       try {
@@ -554,9 +559,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           memoryItems: typeof data.agentSettings.memoryItems === 'number' ? Math.round(Math.max(4, Math.min(20, data.agentSettings.memoryItems))) : DEFAULT_AI_SETTINGS.memoryItems,
         });
       }
-      setMessages((current) => [...current, ...importedChat.map((item) => ({
-        id: crypto.randomUUID(), role: item.role, text: item.text.slice(0, 12000), createdAt: Date.now(),
-      }))].slice(-80));
+      setMessages((current) => mergeMangaAiConversation(current, importedChat, 80));
       setStatusText(data.version === 2 ? 'Архив .mangaai проверен и объединён: память, история, персонажи, реплики, ручные полигоны, OCR-правила, журнал действий, история отмены OCR и настройки агента импортированы.' : 'Архив v1 импортирован. Для полной резервной копии используйте новый формат v2.');
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось импортировать память.');
