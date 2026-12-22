@@ -1251,6 +1251,23 @@ async function startServer() {
     });
   });
 
+  app.get('/api/manga-ai/training/colab-notebook', async (_req: Request, res: Response) => {
+    const notebookPath = path.join(currentDirname, 'training', 'MangaSegNet_Colab.ipynb');
+    try {
+      const stat = await fsp.stat(notebookPath);
+      if (!stat.isFile()) {
+        res.status(404).json({ error: 'Блокнот Google Colab не найден.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'application/x-ipynb+json; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="MangaSegNet_Colab.ipynb"');
+      res.setHeader('Cache-Control', 'no-store');
+      fs.createReadStream(notebookPath).pipe(res);
+    } catch {
+      res.status(404).json({ error: 'Блокнот Google Colab не найден.' });
+    }
+  });
+
   app.post(
     '/api/manga-ai/training/import-pack',
     express.raw({ type: ['application/octet-stream'], limit: '150mb' }),
@@ -1259,6 +1276,8 @@ async function startServer() {
         res.status(409).json({ error: 'Нельзя импортировать датасет во время активного обучения.' });
         return;
       }
+      const modeHeader = typeof req.headers['x-import-mode'] === 'string' ? req.headers['x-import-mode'].toLowerCase() : 'merge';
+      const mergeMode = modeHeader !== 'replace';
       let rawText = '';
       if (Buffer.isBuffer(req.body)) {
         rawText = req.body.toString('utf-8');
@@ -1294,6 +1313,7 @@ async function startServer() {
       const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
       const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'manga-ai-pack-'));
       const tmpPackPath = path.join(tmpDir, 'pack.json');
+      const tmpManifestPath = path.join(tmpDir, 'imported.jsonl');
       try {
         await fsp.writeFile(tmpPackPath, rawText, 'utf-8');
         await fsp.mkdir(MANGA_AI_DATASET_ROOT, { recursive: true });
@@ -1302,7 +1322,7 @@ async function startServer() {
           [
             path.join(currentDirname, 'training', 'import_human_annotations.py'),
             '--input', tmpPackPath,
-            '--output', MANGA_AI_MANIFEST_PATH,
+            '--output', tmpManifestPath,
             '--image-root', MANGA_AI_DATASET_ROOT,
           ],
           180000
@@ -1329,6 +1349,47 @@ async function startServer() {
         } catch {
           importerSummary = null;
         }
+
+        // Merge with existing manifest rows by sample_id so separate manga packs accumulate split_groups
+        const mergedRows = new Map<string, string>();
+        if (mergeMode) {
+          try {
+            const existingRaw = await fsp.readFile(MANGA_AI_MANIFEST_PATH, 'utf-8');
+            for (const line of existingRaw.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.startsWith('#')) continue;
+              try {
+                const parsedRow = JSON.parse(trimmed) as { sample_id?: unknown };
+                if (typeof parsedRow.sample_id === 'string' && parsedRow.sample_id) {
+                  mergedRows.set(parsedRow.sample_id, trimmed);
+                }
+              } catch {
+                /* skip malformed old line */
+              }
+            }
+          } catch {
+            /* no existing manifest yet */
+          }
+        }
+        const importedRaw = await fsp.readFile(tmpManifestPath, 'utf-8');
+        let addedRows = 0;
+        for (const line of importedRaw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const parsedRow = JSON.parse(trimmed) as { sample_id?: unknown };
+            if (typeof parsedRow.sample_id === 'string' && parsedRow.sample_id) {
+              if (!mergedRows.has(parsedRow.sample_id)) addedRows += 1;
+              mergedRows.set(parsedRow.sample_id, trimmed);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        await fsp.mkdir(path.dirname(MANGA_AI_MANIFEST_PATH), { recursive: true });
+        const tmpFinal = `${MANGA_AI_MANIFEST_PATH}.tmp`;
+        await fsp.writeFile(tmpFinal, [...mergedRows.values()].join('\n') + '\n', 'utf-8');
+        await fsp.rename(tmpFinal, MANGA_AI_MANIFEST_PATH);
 
         const valRes = await runProcessCapture(
           process.execPath,
@@ -1358,6 +1419,9 @@ async function startServer() {
         const dataset = await inspectDatasetSummary();
         res.json({
           ok: true,
+          mode: mergeMode ? 'merge' : 'replace',
+          addedRows,
+          totalRows: mergedRows.size,
           importer: importerSummary,
           validatorExitCode: valRes.code,
           validatorSummary,

@@ -1,3 +1,20 @@
+## v1.13.0 — блокнот Google Colab, объединение пакетов разметки и панель метрик/этапов
+
+- **Готовый блокнот Google Colab (`training/MangaSegNet_Colab.ipynb`):**
+  - Добавлен пошаговый блокнот на русском языке для бесплатного обучения `MangaSegNet-v1` на GPU Colab (без установки PyTorch на ПК): установка зависимостей, клонирование скриптов, загрузка и объединение нескольких `.json` пакетов разметки, проверка `split_group >= 3` (в Python и через `node` при наличии), обучение `--mode segmentation --augment`, вывод held-out IoU, экспорт в ONNX с проверкой parity и скачивание `manga-ai-seg-model.onnx`.
+  - В `server.ts` добавлена локальная офлайн-раздача `GET /api/manga-ai/training/colab-notebook`.
+- **Объединение пакетов разметки (`server.ts`, `src/components/BubbleTrainingWorkspace.tsx`):**
+  - Исправлен реальный сценарий потери данных при импорте нескольких манг по очереди: `POST /api/manga-ai/training/import-pack` теперь поддерживает заголовок `X-Import-Mode: merge | replace` (по умолчанию `merge` — объединяет строки по `sample_id` в `manifest.jsonl` без затирания прошлых серий).
+  - В UI добавлен переключатель **«Объединить с текущим» / «Заменить датасет»**.
+- **Наглядный контроль обучения и метрик (`src/components/BubbleTrainingWorkspace.tsx`):**
+  - Добавлена 4-шаговая шкала готовности модели (разметка `≥ 3` групп → чекпоинт → экспорт и parity → офлайн `.onnx` в читалке), кнопка скачивания блокнота Colab, счётчик размеченных областей по каждому классу и блок просмотра held-out IoU из `segmentation-report.json`.
+- **Сборка и тесты (`scripts/prefetch-models.mjs`, `.github/workflows/build.yml`, `tests/manga-ai-colab-notebook.test.mjs`, `package.json`):**
+  - `scripts/prefetch-models.mjs` теперь информационно проверяет необязательный `public/models/visual-model.onnx` (размер и SHA-256), не ломая сборку при его отсутствии.
+  - В Windows CI (`.github/workflows/build.yml`) добавлена проверка синтаксиса `training/export_onnx_and_check_parity.py`.
+  - Добавлен автотест `tests/manga-ai-colab-notebook.test.mjs` (структура `nbformat v4`, синтаксис Python-ячеек, отсутствие секретов, проверка `prefetch-models.mjs`) и подключён в `npm run test:ai-dataset`.
+  - Существующий офлайн TTS Silero v5 RU не изменялся.
+- **Ограничения:** обученных весов `.onnx` и корпуса с `split_group >= 3` в репозитории пока нет; реальный прогон обучения на GPU и проверка `Pillow`/`torch`/`onnx` выполняются в Google Colab, локально с Python ML-пакетами или в GitHub Actions CI.
+
 ## v1.12.0 — импорт пакета разметки, контроль split_group и экспорт ONNX из интерфейса
 
 - **Серверные маршруты (`server.ts`):**

@@ -1,3 +1,45 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C51 / Google Colab блокнот, объединение пакетов, шкала этапов и метрики IoU / v1.13.0
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.13.0`.
+
+### Что сделано в C51 / v1.13.0
+1. **`training/MangaSegNet_Colab.ipynb`:**
+   - Готовый русский блокнот `nbformat v4.5` для бесплатного обучения `MangaSegNet-v1` на GPU Google Colab без установки PyTorch на ПК.
+   - Умеет загружать и объединять **несколько `.json` пакетов** разных манг, проверять `split_group >= 3` (на чистом Python и через `node`, если доступен), запускать `--mode segmentation --augment`, выводить held-out `mean_foreground_iou` / `per_class_iou`, экспортировать ONNX с parity и скачивать `manga-ai-seg-model.onnx`, `.parity.json` и `segmentation-report.json`.
+2. **`server.ts`:**
+   - Добавлен `GET /api/manga-ai/training/colab-notebook` (офлайн-раздача локального файла как attachment).
+   - `POST /api/manga-ai/training/import-pack` теперь поддерживает `X-Import-Mode: merge | replace` (по умолчанию `merge`): импорт через временный `.jsonl` слиянием по `sample_id` в `manifest.jsonl` атомарно через `.tmp` + `rename`, чтобы загрузка пакетов из разных глав/манг по очереди **не стирала** предыдущие группы. Возвращает `mode`, `addedRows`, `totalRows`.
+3. **`src/components/BubbleTrainingWorkspace.tsx`:**
+   - Добавлена кнопка **«Скачать блокнот Google Colab (.ipynb)»**.
+   - Добавлена **4-шаговая шкала прогресса** (разметка `≥ 3` групп → чекпоинт → экспорт и parity → офлайн `.onnx` в читалке), привязанная строго к реальным данным сервера/модели.
+   - Добавлен выбор режима импорта (**«Объединить с текущим» / «Заменить датасет»**).
+   - Добавлены чипы распределения классов (`dataset.classCounts` через `VISUAL_SEG_META`) и блок отображения held-out IoU метрик из `segmentation-report.json` (`mean_foreground_iou`, `val loss`, `test loss`, `тайлов`, `per_class_iou`).
+4. **`scripts/prefetch-models.mjs`, `.github/workflows/build.yml`, `tests/manga-ai-colab-notebook.test.mjs`, `package.json`, `training/README.md`:**
+   - `prefetch-models.mjs`: необязательная проверка `public/models/visual-model.onnx` (размер + SHA-256, без падения сборки если файла нет).
+   - `build.yml`: добавлен `training/export_onnx_and_check_parity.py` в шаг `python -m py_compile`.
+   - `tests/manga-ai-colab-notebook.test.mjs`: 3 новых автотеста (подключены в `npm run test:ai-dataset`).
+   - `package.json`: версия `1.12.0` → `1.13.0`.
+   - Обновлены `CHANGELOG.md`, `AI_HANDOFF_PROMPT.md`, `AI_PROGRESS_LOG.md`, `training/README.md`. Silero v5 RU TTS не затрагивался.
+
+### Проверенные тесты и API в этой среде
+- `compile_applet` (Vite build): **PASS**
+- `lint_applet` (`tsc --noEmit`): **PASS**
+- `npm run test:ocr`: **PASS**
+- `npm run test:ai-dataset`: **PASS (10/10, включая 3 новых теста Colab-блокнота и prefetch-models)**
+- `npm run test:ai-agent`: **PASS (35/35)**
+- `python3 -m py_compile` (`train_shared_model.py`, `export_onnx_and_check_parity.py`, `import_human_annotations.py`, `test_manga_ai_onnx_export_contract.py`, `test_manga_ai_importer.py`): **PASS (`PY_COMPILE_OK`)**
+- Живые HTTP-проверки после `restart_dev_server`:
+  - `GET /api/manga-ai/training/colab-notebook`: **HTTP 200** (`attachment; filename="MangaSegNet_Colab.ipynb"`)
+  - `GET /api/manga-ai/training/status`: **HTTP 200**
+  - `POST /api/manga-ai/training/import-pack` (`X-Import-Mode: merge`, пустые массивы): **HTTP 400**
+
+### Честные ограничения и точный следующий шаг (C52)
+- Вся программная инфраструктура (ручная разметка, экспорт/импорт со слиянием, аугментации, обучение `MangaSegNet-v1`, блокнот Colab, экспорт+parity `.onnx`, офлайн-импорт, инференс в читалке, оверлей, fallback, метрики и автотесты) **полностью готова**.
+- **Единственное, чего ещё не хватает для реальной обученной модели — человеческие данные:** нужно вручную разметить страницы минимум из **3 разных манг/серий** (`split_group >= 3`), прогнать обучение через `MangaSegNet_Colab.ipynb` (или локально), проверить held-out IoU и импортировать готовый `manga-ai-seg-model.onnx` в читалку.
+- После получения и проверки качественного `visual-model.onnx` его можно положить в `public/models/visual-model.onnx`, чтобы он автоматически попадал в офлайн-сборку Windows (`build.files` уже включает `public/models/**/*`).
+
+---
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C50 / импорт пакета разметки, контроль split_group и экспорт ONNX из UI / v1.12.0
 
 Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.12.0`.

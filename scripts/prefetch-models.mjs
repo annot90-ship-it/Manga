@@ -136,4 +136,13 @@ if (fs.existsSync(ortDistDir)) {
   console.log('[ok] public/ort WASM runtime assets synced.');
 }
 
+const bundledVisualModel = path.join(ROOT, 'public', 'models', 'visual-model.onnx');
+if (fs.existsSync(bundledVisualModel)) {
+  const stat = await fsp.stat(bundledVisualModel);
+  const hash = await getSha256(bundledVisualModel);
+  console.log(`[ok] public/models/visual-model.onnx (${(stat.size / 1024 / 1024).toFixed(2)} MB, sha256=${hash.slice(0, 12)}...)`);
+} else {
+  console.log('[info] public/models/visual-model.onnx not bundled yet (optional — can be imported offline in UI after training).');
+}
+
 console.log('Russian Silero TTS, rus OCR and Manga AI starter language model are bundled and ready.');

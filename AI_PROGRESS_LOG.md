@@ -1,3 +1,24 @@
+## 2026-12-22 — C51 / Google Colab блокнот, объединение пакетов разметки и метрики IoU / v1.13.0
+
+Реализован следующий практический этап для обучения офлайн-модели без требований к мощному ПК:
+- `training/MangaSegNet_Colab.ipynb`: создан готовый русский блокнот `nbformat v4.5` для бесплатного GPU-обучения `MangaSegNet-v1` (установка зависимостей, клонирование репозитория, загрузка и объединение нескольких `.json` пакетов разметки, проверка `split_group >= 3` на Python + через `node` при наличии, обучение `--mode segmentation --augment`, вывод held-out IoU, экспорт ONNX с parity и скачивание `manga-ai-seg-model.onnx`).
+- `server.ts`: добавлен `GET /api/manga-ai/training/colab-notebook`; в `POST /api/manga-ai/training/import-pack` добавлен режим `X-Import-Mode: merge | replace` (по умолчанию `merge` — слияние строк по `sample_id` в `manifest.jsonl` атомарно через `.tmp` + `rename`, чтобы поочерёдная загрузка разных манг не затирала предыдущие группы).
+- `src/components/BubbleTrainingWorkspace.tsx`: добавлены кнопка скачивания блокнота Colab, 4-шаговая шкала готовности (разметка `≥ 3` групп → чекпоинт → экспорт/parity → офлайн `.onnx`), переключатель «Объединить с текущим» / «Заменить датасет», чипы распределения классов (`dataset.classCounts`) и блок held-out IoU метрик из `segmentation-report.json`.
+- `scripts/prefetch-models.mjs`: добавлена информационная проверка необязательного `public/models/visual-model.onnx` (размер + SHA-256).
+- `.github/workflows/build.yml`: добавлен `training/export_onnx_and_check_parity.py` в `py_compile`.
+- `tests/manga-ai-colab-notebook.test.mjs`: добавлены 3 теста (nbformat v4 + ссылки + отсутствие секретов, синтаксис Python-ячеек с пропуском `\`-переносов shell-команд, проверка `prefetch-models.mjs`); подключены в `npm run test:ai-dataset`.
+- `package.json`: версия `1.12.0` → `1.13.0`. Silero v5 RU TTS не затрагивался.
+
+Верификация:
+- `compile_applet` PASS, `lint_applet` (`tsc --noEmit`) PASS.
+- `npm run test:ocr` PASS, `npm run test:ai-dataset` 10/10 PASS (в т.ч. 3 новых теста), `npm run test:ai-agent` 35/35 PASS.
+- `python3 -m py_compile` (`train_shared_model.py`, `export_onnx_and_check_parity.py`, `import_human_annotations.py`, `test_manga_ai_onnx_export_contract.py`, `test_manga_ai_importer.py`): `PY_COMPILE_OK`.
+- Живые HTTP-проверки после `restart_dev_server`: `GET /api/manga-ai/training/colab-notebook` HTTP 200, `GET /api/manga-ai/training/status` HTTP 200, `POST /api/manga-ai/training/import-pack` (`X-Import-Mode: merge`, пустые массивы) HTTP 400.
+
+Ограничения: обученных весов `.onnx` и размеченного корпуса `split_group >= 3` пока нет. Прогон теста notebook syntax первоначально упал из-за многострочной shell-команды `!python3 ... \` — парсер в тесте исправлен, повторный прогон 10/10 PASS. Следующий шаг (C52): ручная разметка ≥ 3 разных манг, обучение в `MangaSegNet_Colab.ipynb`, проверка held-out IoU и офлайн-импорт готового `.onnx`.
+
+---
+
 ## 2026-12-22 — C50 / импорт пакета разметки, контроль split_group и экспорт ONNX из UI / v1.12.0
 
 Перед началом шага пользователь сообщил, что выгрузил C49 / `v1.11.0` на GitHub и обе сборки прошли успешно (SHA коммита и ID прогонов не передавались, в журнале не выдумываются).

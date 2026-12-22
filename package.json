@@ -1,7 +1,7 @@
 {
   "name": "mangareader-studio",
   "private": true,
-  "version": "1.12.0",
+  "version": "1.13.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -17,7 +17,7 @@
     "test:ocr-selection": "tsx --test tests/ocr-selection.test.ts",
     "test:contour": "tsx --test tests/adaptive-contour-and-dedupe.test.ts",
     "test:ocr": "npm run test:ocr-wrap && npm run test:ocr-selection && npm run test:contour",
-    "test:ai-dataset": "node --test tests/manga-ai-dataset.test.mjs",
+    "test:ai-dataset": "node --test tests/manga-ai-dataset.test.mjs tests/manga-ai-colab-notebook.test.mjs",
     "test:ai-agent": "tsx --test tests/manga-ai-agent-tools.test.ts tests/manga-ai-memory-store.test.ts tests/manga-ai-action-log.test.ts tests/manga-ai-archive.test.ts",
     "test:manga-ai-toolcalling": "node scripts/test-manga-ai-tool-calling.mjs"
   },

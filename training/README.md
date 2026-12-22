@@ -134,6 +134,11 @@ The current baseline emits a CTC sequence of width `image_size / 16` because its
    - В карточке сразу отобразятся количество строк, подтверждённых областей и независимых `split_group`.
 
 ### 2. Обучение `MangaSegNet-v1` (локально или в Google Colab)
+Самый простой способ без установки PyTorch на ПК — скачать готовый блокнот **`training/MangaSegNet_Colab.ipynb`** (или кнопку **«Скачать блокнот Google Colab (.ipynb)»** в разделе «Обучение → Обучение ИИ»), открыть его в Google Colab с GPU (T4), загрузить ваши `.json` пакеты разметки и получить готовый `manga-ai-seg-model.onnx`.
+
+При импорте пакетов в самой программе по умолчанию включён режим **«Объединить с текущим»**, поэтому разные манги/главы можно загружать по очереди — они не затрут друг друга и накопят нужные `split_group >= 3`.
+
+Локальный запуск в терминале:
 ```bash
 pip install torch numpy pillow onnx onnxruntime
 python training/train_shared_model.py \

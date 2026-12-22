@@ -428,6 +428,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const onnxFileInputRef = useRef<HTMLInputElement | null>(null);
   const packFileInputRef = useRef<HTMLInputElement | null>(null);
   const [packImportBusy, setPackImportBusy] = useState(false);
+  const [packImportMode, setPackImportMode] = useState<'merge' | 'replace'>('merge');
   const [packImportMessage, setPackImportMessage] = useState('');
   const [exportOnnxBusy, setExportOnnxBusy] = useState(false);
   const [exportOnnxMessage, setExportOnnxMessage] = useState('');
@@ -600,11 +601,17 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       const bytes = await file.arrayBuffer();
       const resp = await fetch('/api/manga-ai/training/import-pack', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Import-Mode': packImportMode,
+        },
         body: bytes,
       });
       const data = (await resp.json()) as {
         error?: string;
+        mode?: string;
+        addedRows?: number;
+        totalRows?: number;
         validatorWarning?: string;
         importer?: { rows?: number; confirmed?: number; needs_review?: number };
         dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
@@ -614,12 +621,14 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
       const rows = data.importer?.rows ?? 0;
       const confirmed = data.importer?.confirmed ?? 0;
+      const totalRows = data.totalRows ?? rows;
       const groups = data.dataset?.splitGroupCount ?? 0;
       const minGroups = data.dataset?.minimumSplitGroups ?? 3;
+      const modeLabel = data.mode === 'merge' ? `объединено (всего: ${totalRows}, новых: ${data.addedRows ?? rows})` : `заменено (всего: ${totalRows})`;
       const readyText = data.dataset?.readyForTraining
         ? 'Набор готов к запуску обучения.'
         : `Для обучения нужно минимум ${minGroups} независимых групп (split_group), сейчас: ${groups}.`;
-      setPackImportMessage(`Импортировано областей: ${rows} (подтверждено: ${confirmed}, групп: ${groups}/${minGroups}). ${readyText}`);
+      setPackImportMessage(`Пакет обработан — ${modeLabel}, подтверждено в файле: ${confirmed}, групп: ${groups}/${minGroups}. ${readyText}`);
     } catch (err) {
       setPackImportMessage(err instanceof Error ? err.message : 'Ошибка импорта пакета разметки.');
     } finally {
@@ -1920,8 +1929,38 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           </div>
 
           <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
-            <h2 className="text-sm font-semibold text-white">Локальное обучение визуальной модели</h2>
-            <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Запуск обучения на подтверждённой разметке (<span className="font-mono text-[#CBD5E1]">split_group ≥ 3</span>). Не меняет текущий OCR или озвучку до явного импорта и переключения.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Локальное обучение визуальной модели</h2>
+                <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Запуск обучения на подтверждённой разметке (<span className="font-mono text-[#CBD5E1]">split_group ≥ 3</span>). Не меняет текущий OCR или озвучку до явного импорта и переключения.</p>
+              </div>
+              <a
+                href="/api/manga-ai/training/colab-notebook"
+                download="MangaSegNet_Colab.ipynb"
+                className="rounded-lg border border-[#3B82F6]/40 bg-[#1E3A8A]/25 px-2.5 py-1.5 text-[10px] font-semibold text-[#93C5FD] hover:bg-[#1E3A8A]/45"
+              >
+                Скачать блокнот Google Colab (.ipynb)
+              </a>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {[
+                { label: '1. Разметка ≥ 3 групп', done: Boolean(aiTrainingStatus?.dataset?.readyForTraining) },
+                { label: '2. Обучен чекпоинт', done: Boolean(aiTrainingStatus?.segCheckpointExists || aiTrainingStatus?.segReport) },
+                { label: '3. Экспорт и parity', done: aiTrainingStatus?.parityReport?.status === 'PARITY_PASSED' },
+                { label: '4. Офлайн .onnx готов', done: Boolean(visualModelStatus?.available) },
+              ].map((step) => (
+                <div
+                  key={step.label}
+                  className={`rounded-lg border px-2 py-1.5 text-[9.5px] font-medium ${
+                    step.done
+                      ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#6EE7B7]'
+                      : 'border-[#243044] bg-[#0B0F17] text-[#64748B]'
+                  }`}
+                >
+                  {step.done ? '✓ ' : '○ '}{step.label}
+                </div>
+              ))}
+            </div>
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="text-[10px] text-[#94A3B8]">
                 Режим обучения
@@ -1957,13 +1996,22 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               onChange={(e) => void handleImportAnnotationPack(e)}
             />
             <div className="mt-3 flex flex-wrap items-center gap-2">
+              <select
+                value={packImportMode}
+                onChange={(e) => setPackImportMode(e.target.value as 'merge' | 'replace')}
+                aria-label="Режим импорта пакета разметки"
+                className="rounded-lg border border-[#334155] bg-[#161E2E] px-2 py-2 text-[10px] text-[#CBD5E1]"
+              >
+                <option value="merge">Объединить с текущим</option>
+                <option value="replace">Заменить датасет</option>
+              </select>
               <button
                 type="button"
                 disabled={packImportBusy || aiTrainingStatus?.running}
                 onClick={() => packFileInputRef.current?.click()}
                 className="rounded-lg border border-[#0F766E] bg-[#0F766E]/20 px-3 py-2 text-xs font-semibold text-[#99F6E4] hover:bg-[#0F766E]/35 disabled:opacity-40"
               >
-                {packImportBusy ? 'Импорт...' : 'Импортировать пакет разметки (.json)'}
+                {packImportBusy ? 'Импорт...' : 'Импортировать пакет (.json)'}
               </button>
               <button
                 type="button"
@@ -2015,14 +2063,60 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                       Группы: {aiTrainingStatus.dataset.splitGroups.join(', ')}
                     </div>
                   )}
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {Object.entries(VISUAL_SEG_META)
+                      .filter(([key]) => key !== 'background')
+                      .map(([key, meta]) => {
+                        const count = Number(aiTrainingStatus.dataset.classCounts?.[key] || 0);
+                        return (
+                          <span
+                            key={key}
+                            className={`rounded border px-1.5 py-0.5 text-[9px] ${
+                              count > 0
+                                ? 'border-[#334155] bg-[#161E2E] text-[#E2E8F0]'
+                                : 'border-[#1E293B] bg-transparent text-[#475569]'
+                            }`}
+                          >
+                            {meta.label}: {count}
+                          </span>
+                        );
+                      })}
+                  </div>
                   {!aiTrainingStatus.dataset.readyForTraining && (
                     <div className="text-[9.5px] text-[#FCD34D]">
-                      Для честного разделения train/val/test требуется подтверждённая разметка минимум из 3 разных манг/серий (разных split_group).
+                      Для честного разделения train/val/test требуется подтверждённая разметка минимум из 3 разных манг/серий. Используйте режим «Объединить с текущим», чтобы загрузить пакеты по очереди.
                     </div>
                   )}
                 </div>
               ) : (
-                <div>Набор данных не импортирован. Разметьте страницы во вкладке «Облачка», нажмите «Экспорт набора разметки» и загрузите полученный <span className="font-mono text-[#CBD5E1]">.json</span> кнопкой выше.</div>
+                <div>Набор данных не импортирован. Разметьте страницы во вкладке «Облачка», нажмите «Экспорт набора разметки» и загрузите <span className="font-mono text-[#CBD5E1]">.json</span> кнопкой выше (несколько манг можно объединять по очереди).</div>
+              )}
+              {aiTrainingStatus?.segReport?.held_out_metrics && (
+                <div className="mt-2 rounded border border-[#1E293B] bg-[#111722] p-2">
+                  <div className="font-semibold text-[#93C5FD]">
+                    Последний отчёт сегментации (held-out IoU):{' '}
+                    <span className="font-mono text-white">
+                      {Number(aiTrainingStatus.segReport.held_out_metrics.mean_foreground_iou || 0).toFixed(3)}
+                    </span>
+                    <span className="ml-2 font-normal text-[#94A3B8]">
+                      val loss: {Number(aiTrainingStatus.segReport.best_validation_loss || 0).toFixed(4)} ·
+                      test loss: {Number(aiTrainingStatus.segReport.held_out_test_loss || 0).toFixed(4)} ·
+                      тайлов: {aiTrainingStatus.segReport.held_out_test_tiles ?? 0} ·
+                      {aiTrainingStatus.segReport.augment ? ' с аугментациями' : ' без аугментаций'}
+                    </span>
+                  </div>
+                  {aiTrainingStatus.segReport.held_out_metrics.per_class_iou && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {Object.entries(aiTrainingStatus.segReport.held_out_metrics.per_class_iou as Record<string, number>).map(
+                        ([cls, val]) => (
+                          <span key={cls} className="rounded bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[9px] text-[#CBD5E1]">
+                            {VISUAL_SEG_META[cls as keyof typeof VISUAL_SEG_META]?.label || cls}: {(Number(val) * 100).toFixed(1)}%
+                          </span>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               {aiTrainingStatus?.manifestPath && <div className="mt-1 break-all font-mono text-[#CBD5E1]">Данные: {aiTrainingStatus.manifestPath}</div>}
               {aiTrainingStatus?.segCheckpointPath && aiTrainingStatus?.segCheckpointExists && <div className="mt-1 break-all font-mono text-[#6EE7B7]">Сегментация готова: {aiTrainingStatus.segCheckpointPath}</div>}
