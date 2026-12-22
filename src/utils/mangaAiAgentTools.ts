@@ -1,0 +1,94 @@
+export interface MangaAiAgentPage {
+  id?: string;
+  index?: number;
+  title?: string;
+  caption?: string;
+  bubbles?: Array<{ speaker?: string; text?: string }>;
+}
+export interface MangaAiAgentContext {
+  series?: { id?: string; title?: string; direction?: string; pageCount?: number; pages?: MangaAiAgentPage[] } | null;
+  currentPage?: { id?: string; index?: number; title?: string; caption?: string; bubbles?: Array<{ speaker?: string; text?: string }> } | null;
+  readerSnapshot?: {
+    seriesId?: string;
+    seriesTitle?: string;
+    pageId?: string;
+    pageTitle?: string;
+    blocks?: Array<{ id?: number; text?: string; frameKind?: string; confidence?: number; bbox?: { x0: number; y0: number; x1: number; y1: number } }>;
+  } | null;
+  settings?: Record<string, unknown>;
+}
+export type MangaAiPendingAction =
+  | { type: 'save_memory_note'; text: string }
+  | { type: 'save_text_correction'; from: string; to: string };
+
+export const MANGA_AI_TOOL_NAMES = [
+  'get_current_page_context',
+  'get_current_settings',
+  'get_manga_overview',
+  'search_manga_pages',
+  'search_ocr_text',
+  'get_user_memory',
+  'propose_memory_note',
+  'propose_text_correction',
+] as const;
+
+export function executeMangaAiAgentTool(
+  name: string,
+  args: Record<string, unknown>,
+  context: MangaAiAgentContext,
+  memory: string[],
+): { result: unknown; pendingAction?: MangaAiPendingAction } {
+  const series = context.series || null;
+  const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
+  const currentPage = context.currentPage || null;
+  const settings = context.settings || {};
+  if (name === 'get_current_page_context') {
+    return { result: currentPage || { available: false, message: 'Страница не выбрана.' } };
+  }
+  if (name === 'get_current_settings') return { result: settings };
+  if (name === 'get_manga_overview') {
+    return {
+      result: {
+        seriesTitle: series?.title || 'Манга не выбрана',
+        direction: series?.direction || null,
+        pageCount: series?.pageCount ?? pages.length,
+        currentPageIndex: currentPage?.index ?? null,
+        pages: pages.slice(0, 60).map((page) => ({ index: page.index, id: page.id, title: page.title })),
+      },
+    };
+  }
+  if (name === 'search_manga_pages') {
+    const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
+    if (!query) return { result: { error: 'Для поиска требуется непустой query.' } };
+    const hits = pages.flatMap((page) => {
+      const text = [page.title, page.caption, ...(Array.isArray(page.bubbles) ? page.bubbles.map((bubble) => bubble.text) : [])]
+        .filter((value): value is string => typeof value === 'string').join(' ').toLocaleLowerCase('ru');
+      const at = text.indexOf(query);
+      return at >= 0 ? [{ index: page.index, id: page.id, title: page.title, excerpt: text.slice(Math.max(0, at - 90), Math.min(text.length, at + query.length + 130)) }] : [];
+    }).slice(0, 10);
+    return { result: { query, matchCount: hits.length, hits } };
+  }
+  if (name === 'search_ocr_text') {
+    const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
+    if (!query) return { result: { error: 'Для поиска требуется непустой query.' } };
+    const blocks = Array.isArray(context.readerSnapshot?.blocks) ? context.readerSnapshot.blocks : [];
+    const hits = blocks.filter((block) => typeof block.text === 'string' && block.text.toLocaleLowerCase('ru').includes(query))
+      .slice(0, 20).map((block) => ({ id: block.id, text: block.text, frameKind: block.frameKind, confidence: block.confidence, bbox: block.bbox }));
+    return { result: { pageTitle: context.readerSnapshot?.pageTitle || null, query, matchCount: hits.length, hits } };
+  }
+  if (name === 'get_user_memory') return { result: memory.slice(-20) };
+  if (name === 'propose_memory_note') {
+    const text = typeof args.text === 'string' ? args.text.trim().slice(0, 1000) : '';
+    if (!text) return { result: { error: 'Текст записи памяти пуст.' } };
+    return { result: { requiresUserConfirmation: true, proposedAction: 'save_memory_note', text }, pendingAction: { type: 'save_memory_note', text } };
+  }
+  if (name === 'propose_text_correction') {
+    const from = typeof args.from === 'string' ? args.from.trim().slice(0, 300) : '';
+    const to = typeof args.to === 'string' ? args.to.trim().slice(0, 300) : '';
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) {
+      return { result: { error: 'Нужны разные непустые исходный и исправленный тексты.' } };
+    }
+    return { result: { requiresUserConfirmation: true, proposedAction: 'save_text_correction', from, to }, pendingAction: { type: 'save_text_correction', from, to } };
+  }
+  return { result: { error: 'Инструмент не разрешён.' } };
+}
