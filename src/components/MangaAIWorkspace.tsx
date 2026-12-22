@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AppSettings, ComicSeries } from '../types/manga';
+import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
@@ -10,6 +10,7 @@ interface MangaAIWorkspaceProps {
   selectedSeriesId: string;
   pageIndex: number;
   settings: AppSettings;
+  readerSnapshot: MangaAIReaderSnapshot | null;
 }
 type ChatMessage = {
   id: string;
@@ -43,7 +44,7 @@ const readList = <T,>(key: string): T[] => {
 };
 
 export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
-  seriesList, selectedSeriesId, pageIndex, settings,
+  seriesList, selectedSeriesId, pageIndex, settings, readerSnapshot,
 }) => {
   const activeSeries = seriesList.find((series) => series.id === selectedSeriesId) || seriesList[0] || null;
   const activePage = activeSeries?.pages[Math.min(pageIndex, Math.max(0, activeSeries.pages.length - 1))] || null;
@@ -74,6 +75,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         text: bubble.defaultText || bubble.textByLang.rus || '',
       })),
     } : null,
+    readerSnapshot,
     settings: {
       defaultDirection: settings.defaultDirection,
       pipelineMode: settings.pipelineMode,
