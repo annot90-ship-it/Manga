@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
-import { recordTextCorrection } from '../utils/ocrCorrectionsStore';
-import { loadMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
+import { importCorrectionsJsonText, loadCorrectionsDb, recordTextCorrection } from '../utils/ocrCorrectionsStore';
+import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
@@ -59,6 +59,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [structuredMemory, setStructuredMemory] = useState<MangaAiMemoryDatabase>(() => loadMangaAiMemory());
   const [draft, setDraft] = useState('');
   const [memoryDraft, setMemoryDraft] = useState('');
+  const [characterNameDraft, setCharacterNameDraft] = useState('');
+  const [characterDescriptionDraft, setCharacterDescriptionDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [statusText, setStatusText] = useState('');
@@ -239,23 +241,49 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     setPendingAction(null);
   };
 
-  const exportMemory = () => {
-    const backup = {
-      format: BACKUP_FORMAT,
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      model: 'Qwen2.5-0.5B-Instruct-Q4_0',
-      memory,
-      conversation: messages,
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'Manga-AI-memory-' + new Date().toISOString().slice(0, 10) + '.mangaai';
-    link.click();
-    URL.revokeObjectURL(url);
-    setStatusText('Экспорт памяти подготовлен.');
+  const addCharacterManually = () => {
+    const name = characterNameDraft.trim();
+    if (!name || structuredMemory.characters.some((item) => item.name.toLowerCase() === name.toLowerCase())) return;
+    const now = Date.now();
+    setStructuredMemory((current) => ({
+      ...current,
+      characters: [...current.characters, {
+        id: crypto.randomUUID(), name, aliases: [], description: characterDescriptionDraft.trim(),
+        createdAt: now, updatedAt: now, confirmed: true,
+      }],
+    }));
+    setCharacterNameDraft('');
+    setCharacterDescriptionDraft('');
+    setStatusText('Карточка персонажа добавлена в структурированную память.');
+  };
+
+  const exportMemory = async () => {
+    try {
+      const payload = {
+        format: BACKUP_FORMAT,
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        model: 'Qwen2.5-0.5B-Instruct-Q4_0',
+        memory,
+        conversation: messages,
+        structuredMemory,
+        ocrCorrections: loadCorrectionsDb(),
+      };
+      const serialized = JSON.stringify(payload);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized));
+      const checksum = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const backup = { ...payload, integrity: { algorithm: 'SHA-256', checksum } };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Manga-AI-memory-' + new Date().toISOString().slice(0, 10) + '.mangaai';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setStatusText('Архив .mangaai v2 создан: память, персонажи, реплики, OCR-правила и история диалога включены. Веса модели не включены.');
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Не удалось создать архив .mangaai.');
+    }
   };
 
   const importMemory = async (file?: File) => {
@@ -264,9 +292,20 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (file.size > 25 * 1024 * 1024) throw new Error('Файл памяти больше допустимых 25 МБ.');
       const data = JSON.parse(await file.text()) as {
         format?: string; version?: number; memory?: MemoryItem[]; conversation?: ChatMessage[];
+        structuredMemory?: Partial<MangaAiMemoryDatabase>; ocrCorrections?: unknown;
+        integrity?: { algorithm?: string; checksum?: string };
       };
-      if (data.format !== BACKUP_FORMAT || data.version !== 1 || !Array.isArray(data.memory) || !Array.isArray(data.conversation)) {
+      if (data.format !== BACKUP_FORMAT || ![1, 2].includes(data.version || 0) || !Array.isArray(data.memory) || !Array.isArray(data.conversation)) {
         throw new Error('Формат файла не распознан или версия архива не поддерживается.');
+      }
+      if (data.version === 2) {
+        if (data.integrity?.algorithm !== 'SHA-256' || typeof data.integrity.checksum !== 'string') {
+          throw new Error('В архиве отсутствует контрольная сумма.');
+        }
+        const { integrity, ...payload } = data;
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(payload)));
+        const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        if (actual !== integrity.checksum) throw new Error('Контрольная сумма архива не совпадает. Импорт отменён.');
       }
       const importedMemory = data.memory.filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
       const importedChat = data.conversation.filter((item) =>
@@ -281,10 +320,16 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         }
         return merged.slice(-500);
       });
+      if (data.version === 2 && data.structuredMemory) {
+        setStructuredMemory((current) => mergeMangaAiMemory(current, data.structuredMemory!));
+      }
+      if (data.version === 2 && data.ocrCorrections && typeof data.ocrCorrections === 'object') {
+        importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
+      }
       setMessages((current) => [...current, ...importedChat.map((item) => ({
         id: crypto.randomUUID(), role: item.role, text: item.text.slice(0, 12000), createdAt: Date.now(),
       }))].slice(-80));
-      setStatusText('Память и история диалога импортированы. Новые записи добавлены без удаления текущих.');
+      setStatusText(data.version === 2 ? 'Архив .mangaai проверен и объединён: заметки, история, персонажи, реплики и OCR-правила импортированы.' : 'Архив v1 импортирован. Для полной резервной копии используйте новый формат v2.');
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось импортировать память.');
     } finally {
@@ -410,6 +455,15 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
               <div className="mt-3 space-y-2 border-t border-[#243044] pt-3">
                 <textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} placeholder="Добавьте правило, факт о персонаже или исправление, которое ИИ должен учитывать…" className="w-full rounded-lg border border-[#334155] bg-[#080C12] px-3 py-2 text-xs text-white outline-none focus:border-[#3B82F6]" />
                 <button type="button" onClick={() => { saveMemory(memoryDraft); setMemoryDraft(''); }} disabled={!memoryDraft.trim()} className="w-full rounded-lg bg-[#1D4ED8] px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-40">Сохранить в память</button>
+                <div className="rounded-lg border border-[#243044] bg-[#080C12] p-2.5">
+                  <div className="mb-2 text-[10px] font-semibold text-white">Карточки персонажей ({structuredMemory.characters.length})</div>
+                  <input value={characterNameDraft} onChange={(event) => setCharacterNameDraft(event.target.value)} placeholder="Имя персонажа" className="w-full rounded-md border border-[#334155] bg-[#111722] px-2 py-1.5 text-[10px] text-white" />
+                  <textarea value={characterDescriptionDraft} onChange={(event) => setCharacterDescriptionDraft(event.target.value)} rows={2} placeholder="Подтверждённые признаки и заметки (не угадывать пол/голос)" className="mt-1.5 w-full rounded-md border border-[#334155] bg-[#111722] px-2 py-1.5 text-[10px] text-white" />
+                  <button type="button" onClick={addCharacterManually} disabled={!characterNameDraft.trim()} className="mt-1.5 w-full rounded-md bg-[#1D4ED8] px-2 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">Добавить персонажа</button>
+                  <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
+                    {structuredMemory.characters.map((character) => <div key={character.id} className="rounded-md bg-[#111722] p-2 text-[10px] text-[#CBD5E1]"><div className="font-semibold text-white">{character.name}</div>{character.description && <div className="mt-0.5">{character.description}</div>}</div>)}
+                  </div>
+                </div>
                 <div className="max-h-64 space-y-2 overflow-y-auto">
                   {memory.map((item) => <div key={item.id} className="flex items-start gap-2 rounded-lg bg-[#080C12] p-2"><p className="min-w-0 flex-1 whitespace-pre-wrap text-[10px] leading-relaxed text-[#CBD5E1]">{item.text}</p><button type="button" onClick={() => setMemory((current) => current.filter((entry) => entry.id !== item.id))} title="Удалить запись" className="text-[#64748B] hover:text-red-300"><Trash2 className="h-3.5 w-3.5" /></button></div>)}
                 </div>
