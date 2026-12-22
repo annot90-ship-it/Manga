@@ -374,3 +374,21 @@
 Ограничения: checksum проверяет целостность архива, но не подтверждает достоверность содержимого; импорт всё ещё требует дополнительной атомарной валидации вложенной базы corrections и ручных annotations. CI на актуальном HEAD пока не подтверждён. Визуальная модель не обучена; production inference отсутствует. Пользовательская сборка не выдаётся.
 
 Следующий этап C7: сделать строгую схематическую валидацию и атомарное применение .mangaai; добавить end-to-end annotation pack → embedded image extraction → JSONL manifest → dataset validation; выполнить реальные CI и runtime tests; затем продолжить визуальную модель и агентные инструменты.
+
+
+## 2026-12-22 — Этап C7: строгая schema validation архива
+
+- В src/utils/mangaAiArchive.ts добавлена validateMangaAiArchivePayload(): проверяет format/version, memory/conversation, структуру structuredMemory, все ключевые массивы OCR corrections, manual annotation polygon bounds [0,1], annotation kind/IDs/text и типы agent settings.
+- MangaAIWorkspace теперь валидирует полный payload до проверки checksum и до изменения локального состояния.
+- Добавлены тесты на валидный v2, неверные polygon coordinates и повреждённую corrections database.
+- package.json version: 1.9.6 (внутренняя dev-версия).
+
+Коммиты:
+- schema validation: 034db257d78c03f6815129daeda14c14d38986e6
+- validate before import: ad69ae1b146d6bec0417a2fc9dba616eeab71c75
+- validation tests: 79fe707cc6d12e120ace979a3e244e4b719e5b22
+- package 1.9.6: ec8f8a03efc94c38556302ebad933b0a20332a04
+
+Проверки: для commit ec8f8a03efc94c38556302ebad933b0a20332a04 новый workflow run не возвращён. Последний известный run без steps/logs — 51059049001 failure. Код/тесты не считаются проверенными CI.
+
+Следующий этап C8: связать annotation pack → importer → manifest JSONL → dataset validator end-to-end; проверить atomic restore .mangaai (включая rollback при quota/invalid corrections); далее интегрировать agent actions для OCR regions/frame templates/confirmed training samples. Затем реальное обучение, held-out metrics, checkpoint/ONNX, inference. Никакой пользовательской сборки до полного выполнения MASTER PROMPT.
