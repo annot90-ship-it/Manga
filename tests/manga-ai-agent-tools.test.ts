@@ -126,3 +126,12 @@ test('agent can inspect OCR correction rules and confirmed training metadata', (
   const training = executeMangaAiAgentTool('get_training_examples', {}, context, [], examples);
   assert.equal((training.result as { confirmedExamples: unknown[] }).confirmedExamples.length, 1);
 });
+
+
+test('missed bubble proposals require current page and user confirmation', () => {
+  const result = executeMangaAiAgentTool('propose_missed_bubble', { text: 'Пропущенная строка', gender: 'female' }, context, []);
+  assert.equal(result.pendingAction?.type, 'save_missed_bubble');
+  assert.equal((result.pendingAction as { pageKey: string }).pageKey, 'series-1:p1');
+  const noPage = executeMangaAiAgentTool('propose_missed_bubble', { text: 'Нет страницы' }, { series: context.series }, []);
+  assert.deepEqual(noPage.result, { error: 'Для записи пропущенной реплики нужны текст и выбранная страница.' });
+});
