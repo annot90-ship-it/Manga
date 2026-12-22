@@ -53,6 +53,24 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
             self.assertEqual(row["image"],"pages/embedded.png")
             self.assertEqual(row["transcript"]["status"],"confirmed")
 
+    def test_confirmed_face_region_can_have_empty_transcript(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"face.png").write_bytes(b"test")
+            payload={
+                "images":[{"id":"p1","file_name":"face.png","width":100,"height":100,"split_group":"book/ch1"}],
+                "annotations":[{
+                    "id":"face-1","image_id":"p1","kind":"face","polygon":[[10,10],[40,10],[40,40]],
+                    "text":"","confirmed_by_user":True,"source_kind":"user_annotation","source_reference":"face-review"
+                }]
+            }
+            inp=root/"annotations.json";out=root/"manifest.jsonl"
+            inp.write_text(json.dumps(payload),encoding="utf-8")
+            run=subprocess.run([sys.executable,str(SCRIPT),"--input",str(inp),"--output",str(out),"--image-root",str(root)],capture_output=True,text=True)
+            self.assertEqual(run.returncode,0,run.stderr)
+            row=json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+            self.assertEqual(row["transcript"]["status"],"confirmed")
+            self.assertEqual(row["region"]["kind"],"face")
+
     def test_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
