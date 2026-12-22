@@ -96,10 +96,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         text: bubble.defaultText || bubble.textByLang.rus || '',
       })),
     } : null,
-    readerSnapshot,
+    readerSnapshot: readerSnapshot?.pageId === activePage?.id ? readerSnapshot : null,
     structuredMemory: {
-      characters: structuredMemory.characters,
-      dialogues: structuredMemory.dialogues,
+      characters: structuredMemory.characters.slice(-100),
+      dialogues: structuredMemory.dialogues.slice(-100),
     },
     settings: {
       defaultDirection: settings.defaultDirection,
@@ -190,7 +190,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           history: next.slice(-9, -1).map(({ role, text: itemText }) => ({ role, text: itemText })),
           memory: memory.slice(-80).map((item) => item.text),
           context: agentContext,
-          structuredMemory: { characters: structuredMemory.characters, dialogues: structuredMemory.dialogues },
+          structuredMemory: { characters: structuredMemory.characters.slice(-100), dialogues: structuredMemory.dialogues.slice(-100) },
         }),
       });
       const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[]; pendingAction?: PendingAgentAction | null };
