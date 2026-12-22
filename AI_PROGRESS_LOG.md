@@ -269,3 +269,53 @@
 - Не выпускать пользователю промежуточную сборку.
 
 Следующий шаг C3: связать подтверждённые OCR/character/dialogue records с существующим training annotation JSONL без ложной маркировки predictions; построить контролируемый editor workflow для polygon/text/speaker/person labels и export dataset; добавить тесты архива checksum/merge. Параллельно расширить agent toolset на безопасное чтение OCR correction rules и адресное редактирование только через confirmation. Далее — визуальный training/evaluation/inference; пока нет подтверждённого набора, нельзя заявлять visual AI готовым.
+
+
+## 2026-12-22 — Этап C3/C4: ручная разметка, перенос аннотаций и настройки агента
+
+Реализовано:
+- В BubbleTrainingWorkspace добавлен ручной polygon annotation editor поверх увеличительного просмотра: выбор страницы, zoom 1×/2×/3×, последовательные фрагменты с перекрытием, постановка/отмена точек, сохранение контура в координатах исходной страницы.
+- Поддерживаются типы speech_bubble, spiky_bubble, narrator_panel, system_panel, free_text, face, unknown; точная русская транскрипция; роль говорящего character/narrator/system/unknown; speaker/person ID выбираются из подтверждённых карточек памяти.
+- Аннотации сохраняются локально с confirmed_by_user только после кнопки подтверждения. Метаданные подтверждённых примеров попадают в structured Manga AI memory.
+- Экспортируется единый annotation pack JSON с исходными изображениями в base64, размерами и split_group. training/import_human_annotations.py проверяет MIME, base64, сигнатуру файла, ограничивает встроенный размер 100 MiB, проверяет пути и сохраняет изображения в image-root до сборки manifest JSONL.
+- Поддержаны подтверждённые face regions без транскрипции; train_shared_model.py включает их в обучение и сохраняет целочисленный пустой CTC target.
+- Архив .mangaai v2 дополнен ручными polygon annotations metadata (исходные изображения остаются в annotation pack, не в memory archive).
+- Добавлен инструмент search_character_dialogues.
+- В MangaAIWorkspace добавлен раздел настроек агента с русскими пояснениями: temperature, max response tokens, max tool calls, memory items. Значения сохраняются локально и применяются backend после clamp. CPU threads=2 и context=2048 оставлены фиксированными под слабый ПК.
+- package.json version: 1.9.3 (внутренняя dev-версия).
+
+Ключевые коммиты C3/C4:
+- polygon annotation UI/export: 477e212e5c61bed3e8ad97dea3b7f89bd80c1395
+- embedded image importer: 967285fc086aad53715720423f5f4c9fb18c2fca
+- importer signature fix: e71969b68ad77fc92e1ae76b4b820266467b8914
+- importer tests/docs: 1ae44c5fbd8e048d939be5a6f5e9d3088e8a7776, 4683e4492ccd5ed7335867d3b65cb253290c54f9
+- face-only support: f12d4b7ad9057938d290483f85932fd50cbbdbdc
+- trainer face targets: 5a11d32b479840084a516f9489349b894d576d4e
+- archive annotation metadata: cdc04ddfd4f118af819ff58eb74cdaa2466440af
+- image format normalization: c800ee4e702dc3ef64d336ad4f82788f0c7fc842
+- narrator/system labels: 8ad0e91082fec67fc355dcb9e9a72f48b09b0d39
+- legacy annotation speaker fallback: 1958577589f6f1841a5f2408494925c44f85bfdc
+- dialogue search: d8535e66d728ee905fea8dbac2cf577c10e512d0
+- backend settings: b1f3bb65c8990ea4b704414b29fcd2eb5726bbd5
+- settings UI: df9cfdc4b07180e49b00420e48816dea97ded1d9, a81e88d285c40f7567b28ddbd1a93f65e66421f9
+- agent tool test: 9b1fd0c0651bf4f36bca1bfca78395de6f25f204
+- package version: a007869b3cca52bb0f7c5969111c1ba0db8955d1
+- workflow concurrency: 07ee5f69e4f699e213dfb8a493b061fcfd3f2719
+
+Ограничения и проверки:
+- Последний доступный GitHub Actions run 51058545062 завершился failure без steps/logs; более поздний HEAD не вернул workflow run в запросе. Причина failure не установлена, поэтому TypeScript/unit tests/Windows installer для C3/C4 не объявляются успешными.
+- Run 51055976650 для старого C0.2 commit завершился success и автоматически опубликовал v1.8.3 по старому workflow. Это старый незавершённый AI baseline, не является итоговой сборкой и не должен передаваться пользователю. Текущий workflow уже ограничивает публикацию явным version tag и добавляет concurrency cancel-in-progress.
+- Встроенный annotation editor пока размечает страницу, выбранную пользователем; автоматическое распознавание/автоматическая polygon генерация из исходного изображения ещё не реализованы.
+- Экспорт JSON включает base64 images; большие страницы/пакеты могут требовать значительной RAM и занимать большой файл. Ограничение importer — 100 MiB на изображение.
+- Обучение не запускалось; подтверждённого датасета, checkpoint, ONNX и production visual inference нет. Face region training path добавлен, но не проверен на реальном обучении.
+- Настройки относятся к текущему LLM/agent loop; визуальные модельные параметры и полный каталог настроек обучения ещё предстоит добавить.
+- Не выдавать сборку пользователю.
+
+Следующий этап C5:
+1. Добиться проверяемого успешного CI на актуальном HEAD; получить реальные логи, исправлять только подтверждённые ошибки.
+2. Добавить отдельный тест integrity/merge/legacy для .mangaai v2, а также тесты импорта image pack и геометрии координат.
+3. Связать подтверждённые annotation pack данные с dataset validator и training manifest одним локальным workflow; запретить split leakage, проверить split_group и классы.
+4. Улучшить агентный цикл: обработка ошибок/невалидного JSON, явное завершение при достижении лимита tools, журнал вызовов, подтверждённые адресные изменения выбранных OCR blocks.
+5. Реализовать persistent character appearance memory/face embeddings и визуальную модель/инференс; до этого нельзя утверждать, что агент распознаёт лица или видит страницу.
+6. Запустить настоящее обучение на размеченном датасете, held-out test, ONNX export и inference benchmarks на слабом CPU.
+7. Только после полного выполнения MASTER PROMPT создавать version tag и итоговый installer.
