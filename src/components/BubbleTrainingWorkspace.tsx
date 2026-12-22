@@ -831,19 +831,22 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     const nextAnnotation: ManualAnnotation = {
       id: editingAnnotationId || crypto.randomUUID(), seriesId: activeSeries.id, pageId: page.id, pageTitle: page.title,
       kind: annotationKind, polygon: annotationPoints, text: annotationText.trim(),
-      speakerId: annotationSpeakerId.trim(), speakerKind: annotationSpeakerKind, personId: annotationPersonId.trim(), createdAt: now,
+      speakerId: annotationSpeakerId.trim(), speakerKind: annotationSpeakerKind, personId: annotationPersonId.trim(),
+      createdAt: editingAnnotationId ? manualAnnotations.find((item) => item.id === editingAnnotationId)?.createdAt ?? now : now,
     };
     setManualAnnotations((current) => editingAnnotationId
       ? current.map((item) => item.id === editingAnnotationId ? nextAnnotation : item)
       : [...current, nextAnnotation]);
-    const memoryDb = loadMangaAiMemory();
-    saveMangaAiMemory({
-      ...memoryDb,
-      confirmedExamples: [...memoryDb.confirmedExamples, {
-        id: crypto.randomUUID(), sampleId: 'annotation-' + now, pageId: page.id,
-        status: 'confirmed', createdAt: now,
-      }],
-    });
+    if (!editingAnnotationId) {
+      const memoryDb = loadMangaAiMemory();
+      saveMangaAiMemory({
+        ...memoryDb,
+        confirmedExamples: [...memoryDb.confirmedExamples, {
+          id: crypto.randomUUID(), sampleId: 'annotation-' + now, pageId: page.id,
+          status: 'confirmed', createdAt: now,
+        }],
+      });
+    }
     setAnnotationPoints([]);
     setAnnotationText('');
     setEditingAnnotationId(null);
