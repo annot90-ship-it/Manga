@@ -704,3 +704,18 @@ CI:
 - Visual model still untrained; Qwen remains LLM only.
 
 Next: obtain successful Ubuntu CI and exact failures; run Windows build; add missed bubble review UI and training sample lifecycle; validate archive rollback; run Qwen tool loop on Windows; then train visual model with independent confirmed chapters and held-out test, export checkpoint/ONNX and production inference. No intermediate user builds, no version tag until full completion.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C12 / внутренняя версия 1.10.5 (2026-12-22)
+
+Кодовый HEAD: 26c61b71fc8131f51b34a07fb75770bc847d54e3, main.
+
+C12 добавляет реальные действия агента с подтверждением:
+- propose_run_ocr → UI запускает существующий renderPageToTiles/runComicOcr (русский, текущие pipeline settings, learned words/frame templates), преобразует OCR blocks в BubbleOverlay, сохраняет на страницу и обновляет OCR context.
+- propose_navigate_page → подтверждённый переход в Reader на найденную страницу.
+- propose_agent_settings → подтверждённое изменение параметров агента.
+Другие actions: memory note, OCR correction, character/dialogue, missed bubble.
+
+CI: run 51062547027 Ubuntu и 51062546944 Windows завершились failure без steps/logs; job logs недоступны (BlobNotFound). Неизвестная причина. Не заявлять успешную сборку или тесты.
+
+Следующий шаг C13: получить реальные логи/runner; выполнить lint/tests/Windows build; ручной OCR smoke test и проверка bubble persistence; добавить undo/restore для OCR overwrite и tool audit; затем обучить visual model на подтверждённых главах, held-out, checkpoint/ONNX, inference. Не выдавать intermediate builds, не создавать version tag.
