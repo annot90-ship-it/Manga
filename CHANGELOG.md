@@ -775,3 +775,10 @@
 - Trainer now reports corpus-weighted CER (sum of character errors / sum of reference characters), not an unweighted mean of per-sample CER; report also includes character_errors and reference_characters.
 - Added regression test for weighted aggregation and empty-reference edge cases remain covered.
 - Version 1.10.22 → 1.10.23. Production OCR/TTS and model architecture unchanged.
+
+
+## v1.10.24 — CI coverage for Manga AI evaluation and ONNX contract
+
+- AI Tests workflow now runs Python unit tests for held-out evaluation metrics and ONNX output contract in addition to existing importer tests.
+- Added py_compile coverage for evaluation_metrics.py and export_onnx_and_check_parity.py.
+- Version 1.10.23 → 1.10.24. This only expands CI validation; production app behavior, OCR/TTS and model architecture unchanged.
