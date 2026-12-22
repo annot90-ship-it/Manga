@@ -27,6 +27,7 @@ type ChatMessage = {
   createdAt: number;
 };
 type MemoryItem = { id: string; text: string; createdAt: number };
+type OcrBubbleSnapshot = { seriesId: string; pageId: string; bubbles: BubbleOverlay[] };
 type PendingAgentAction =
   | { type: 'save_memory_note'; text: string }
   | { type: 'save_text_correction'; from: string; to: string }
@@ -91,6 +92,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [statusText, setStatusText] = useState('');
   const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
   const [agentOcrRunning, setAgentOcrRunning] = useState(false);
+  const [ocrUndoHistory, setOcrUndoHistory] = useState<OcrBubbleSnapshot[]>([]);
+  const [ocrRedoHistory, setOcrRedoHistory] = useState<OcrBubbleSnapshot[]>([]);
   const [showMemory, setShowMemory] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiSettings, setAiSettings] = useState<MangaAiAgentSettings>(readAgentSettings);
@@ -294,6 +297,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           tailDirection: 'none' as const,
         }];
       });
+      setOcrUndoHistory((current) => [...current, { seriesId: activeSeries.id, pageId: activePage.id, bubbles: activePage.bubbles || [] }].slice(-10));
+      setOcrRedoHistory([]);
       onUpdatePageBubbles(activeSeries.id, activePage.id, bubbles);
       onAiContextChange({
         seriesId: activeSeries.id,
@@ -311,6 +316,28 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     } finally {
       setAgentOcrRunning(false);
     }
+  };
+
+  const undoAgentOcr = () => {
+    const previous = ocrUndoHistory[ocrUndoHistory.length - 1];
+    if (!previous) return;
+    const currentSeries = seriesList.find((series) => series.id === previous.seriesId);
+    const currentPage = currentSeries?.pages.find((page) => page.id === previous.pageId);
+    setOcrRedoHistory((current) => [...current, { ...previous, bubbles: currentPage?.bubbles || [] }].slice(-10));
+    onUpdatePageBubbles(previous.seriesId, previous.pageId, previous.bubbles);
+    setOcrUndoHistory((current) => current.slice(0, -1));
+    setStatusText('Последняя замена OCR отменена.');
+  };
+
+  const redoAgentOcr = () => {
+    const next = ocrRedoHistory[ocrRedoHistory.length - 1];
+    if (!next) return;
+    const currentSeries = seriesList.find((series) => series.id === next.seriesId);
+    const currentPage = currentSeries?.pages.find((page) => page.id === next.pageId);
+    setOcrUndoHistory((current) => [...current, { ...next, bubbles: currentPage?.bubbles || [] }].slice(-10));
+    onUpdatePageBubbles(next.seriesId, next.pageId, next.bubbles);
+    setOcrRedoHistory((current) => current.slice(0, -1));
+    setStatusText('Последняя отменённая замена OCR восстановлена.');
   };
 
   const confirmAgentAction = () => {
@@ -555,6 +582,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             </div>
           )}
           {statusText && <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-[#334155] bg-[#111722] px-3 py-2 text-[10px] text-[#CBD5E1]"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />{statusText}</div>}
+          {(ocrUndoHistory.length > 0 || ocrRedoHistory.length > 0) && (
+            <div className="mx-3 mb-2 flex gap-2">
+              <button type="button" onClick={undoAgentOcr} disabled={!ocrUndoHistory.length} className="rounded-md border border-[#475569] px-2 py-1 text-[9px] text-[#CBD5E1] disabled:opacity-40">Отменить OCR</button>
+              <button type="button" onClick={redoAgentOcr} disabled={!ocrRedoHistory.length} className="rounded-md border border-[#475569] px-2 py-1 text-[9px] text-[#CBD5E1] disabled:opacity-40">Повторить OCR</button>
+            </div>
+          )}
           <div className="flex shrink-0 items-end gap-2 border-t border-[#243044] p-3">
             <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }}
               placeholder={status?.installed ? 'Напишите сообщение Manga AI…' : 'Сначала установите локальную модель…'} rows={2}
