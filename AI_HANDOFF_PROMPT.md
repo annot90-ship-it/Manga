@@ -776,3 +776,16 @@ CI:
 Просмотр уже реализован: 1×/2×/3×, вертикальный crop, шаг 1350/1800 (25% overlap), aspect ratio preserved. Координаты аннотаций нормализуются относительно полной страницы. Не переписывать без дефекта.
 
 Следующий шаг: проверить CI runs для текущего HEAD, проверить селектор и загрузку четырёх страниц в Windows runtime; затем протестировать Qwen native function calling. CI run 51064953268 на более раннем C14a commit passed: type-check, OCR 28/28, dataset 2/2, agent/memory 21/21. Новый native function calling runtime не проверен. Визуальная модель не обучена; checkpoint/ONNX/production inference отсутствуют. Пользовательские сборки до полной готовности не выдавать.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C14d / grammar-based tool planner
+
+Исходный HEAD: a82c1e48e162c3b6657764be2ad2a5806ebab068, package version 1.10.9. Следующий commit включает C14d и version 1.10.10.
+
+C14a–C14c: четыре пользовательские страницы «Некромант» подключены как offline assets и отдельная серия; в разделе обучения добавлен селектор. Существующий viewer: 1×/2×/3×, 25% overlap, без искажения пропорций, аннотации в координатах полной страницы. Источники не размечены; все четыре страницы — одна split group.
+
+C14d: native function calling у Qwen2.5-0.5B runtime smoke test не прошёл (модель ответила обычным текстом/выдуманным числом вместо вызова функции). Production переведён на grammar-constrained JSON planner: enum tool selection → JSON schema args → allowlisted executor → фактический tool result → final response. Предыдущая история теперь передаётся planner. Write tools остаются под confirmation gate.
+
+Проверки на HEAD a82c1e48: Ubuntu run 51067169397 success; Windows run 51067169643 — Qwen tool selection/result handoff smoke test passed, type-check/OCR/dataset tests passed, NSIS build ещё выполнялся на момент обновления. Новая версия 1.10.10 расширяет smoke test проверкой аргумента query; проверить её новый CI.
+
+Следующий шаг: CI version 1.10.10; если smoke test проходит, добавить/проверить сценарии с реальными Manga AI tools и параметрами. Затем аудит action log/undo, импорт/экспорт .mangaai, annotation flow и визуальная модель. Не заявлять полную автономность, пока не завершены визуальный тракт, обучение и интеграция. Не отдавать промежуточную сборку.

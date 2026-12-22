@@ -801,6 +801,7 @@ async function startServer() {
             'Не повторяй уже вызванный инструмент. Если уже полученных результатов достаточно для ответа, выбери none.',
             'Доступные инструменты:\n' + plannerDescriptions,
             'Уже вызвано: ' + (toolsUsed.join(', ') || 'ничего'),
+            history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history : '',
             toolResults.length ? 'Результаты уже вызванных инструментов:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 2200)).join('\n') : '',
             'Запрос пользователя: ' + message,
             'Верни только JSON с ключом tool. Для отсутствия необходимости в инструменте используй none.',

@@ -27,7 +27,17 @@ try {
     if (decision.tool !== 'get_test_value') {
       throw new Error('Qwen не выбрала get_test_value. JSON: ' + decisionText);
     }
-    const result = (() => ({ token }))();
+    const argsGrammar = await llama.createGrammarForJsonSchema({
+      type: 'object',
+      properties: { query: { type: 'string' } },
+    });
+    const argsText = await session.prompt(
+      'Для инструмента get_test_value передай query со значением secret. Верни JSON с ключом query.',
+      { grammar: argsGrammar, maxTokens: 32, temperature: 0 },
+    );
+    const args = argsGrammar.parse(argsText);
+    if (args.query !== 'secret') throw new Error('Qwen не сформировала аргумент query=secret. JSON: ' + argsText);
+    const result = (() => ({ token, query: args.query }))();
     const answer = await session.prompt(
       'Результат инструмента get_test_value: ' + JSON.stringify(result) + '. Повтори точное значение token без изменений.',
       { maxTokens: 64, temperature: 0 },

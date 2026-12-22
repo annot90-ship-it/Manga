@@ -3,7 +3,7 @@
   "series_id": "necromant-training-pages",
   "title": "Некромант",
   "status": "source_only_unannotated",
-  "split_group": "necromant/source-set-01",
+  "split_group": "necromant-training-pages",
   "rule": "All four source pages stay in one split group; do not create train/validation/test leakage. Only user-confirmed manual annotations may enter supervised training.",
   "pages": [
     {

@@ -591,3 +591,20 @@ HEAD до этапа: ac4fbba5d50b047c30d0613aefde3a8102ffdfbc, main, package ve
 Проверки: предыдущий CI для C14a run 51064953268 прошёл (TypeScript, OCR 28/28, dataset 2/2, agent/memory 21/21). Run для native function calling был отменён новым push до выполнения. Для текущего HEAD должны появиться свежие Ubuntu/Windows workflow runs; их статусы пока NEEDS CI.
 
 Следующий шаг: получить результаты CI на текущем HEAD; затем проверить в приложении, что серия «Некромант» выбирается из обучения, все четыре изображения загружаются локально, и просмотр/разметка остаются на правильной исходной странице. Затем — Qwen native function-calling runtime smoke test. Не выдавать intermediate build. Visual model/checkpoint/ONNX пока отсутствуют.
+
+
+## 2026-12-22 — Этап C14d: grammar-based tool planner вместо ненадёжного native function calling
+
+Исходный HEAD этапа: a82c1e48e162c3b6657764be2ad2a5806ebab068, package version 1.10.9.
+
+- Runtime test показал, что Qwen2.5-0.5B-Instruct Q4_0 не выполняет native function calling надёжно: вместо вызова зарегистрированной функции модель выдала выдуманный числовой токен. Вызов был удалён из production-пути.
+- В `server.ts` реализован пошаговый planner через `mangaAiRuntime.createGrammarForJsonSchema()`: выбор инструмента из enum, генерация аргументов по отдельной JSON-схеме, парсинг результата, вызов только `executeMangaAiAgentTool`, возврат реального результата в финальный prompt.
+- Сохранены allowlist, `maxToolCalls`, запрет повторного вызова одного инструмента в одном цикле и не более одной изменяющей операции на ответ. Изменения, запуск OCR и переходы остаются pending actions до подтверждения пользователя.
+- Добавлена передача предыдущего диалога в tool planner, чтобы короткие follow-up запросы не теряли референты.
+- Windows run 51067169643 на HEAD a82c1e48: prefetch модели прошёл, grammar-based Qwen tool selection + result handoff smoke test прошёл, type-check, OCR tests и dataset/agent tests прошли; NSIS installer build был in_progress на момент следующего этапа. Этот run будет superseded новым push.
+- Ubuntu run 51067169397 на HEAD a82c1e48: type-check, OCR tests и dataset/agent tests завершились success.
+- Следующий smoke test расширяется: теперь дополнительно проверяет генерацию аргумента `query=secret`, а не только выбор инструмента и передачу результата.
+
+Важное ограничение: успешный planner smoke test подтверждает только выбор инструмента/передачу результата на одной тестовой задаче. Это ещё не доказывает корректную маршрутизацию всех 18 Manga AI tools, работу всех параметров или полноценную автономность. Не выдавать промежуточную сборку.
+
+Следующий шаг: CI на version 1.10.10, включая runtime test tool selection + args; затем тесты реальных сценариев Manga AI (страница/OCR, поиск, память, proposal/confirmation), журнал действий/undo, архив .mangaai, ручная разметка «Некромант» и только после накопления подтверждённых данных — обучение/held-out/ONNX/production visual inference.

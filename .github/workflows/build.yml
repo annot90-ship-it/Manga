@@ -37,7 +37,7 @@ jobs:
       - name: Pre-fetch Silero TTS, rus OCR and Manga AI local model
         run: npm run prefetch-models
 
-      - name: Runtime smoke test for Qwen native function calling
+      - name: Runtime smoke test for Qwen grammar-based tool routing
         run: npm run test:manga-ai-toolcalling
 
       - name: Ensure custom dictionary file exists
