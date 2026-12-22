@@ -757,3 +757,10 @@ C24.1 Windows run 51119963250 был отменён новым push до сбо�
 CER в C23 trainer усреднял по sample-level rates; короткие и длинные транскрипции получали одинаковый вес. Исправлено: `character_error_counts()` возвращает Levenshtein edit count и normalized reference character count, trainer агрегирует их по test split и считает sum(errors)/sum(reference chars). В отчёт и checkpoint добавлены `character_errors` и `reference_characters`. Добавлен weighted aggregation test, исправлен ожидаемый denominator. Обновлены README, CHANGELOG, версия 1.10.22 → 1.10.23. Model architecture/production OCR/TTS не изменялись.
 
 C25 AI/Windows workflows отменялись при последовательных push; актуальный workflow на C26 HEAD надо проверить, cancellation — superseded status, не pass/fail. Следующий шаг: test report schema и empty-reference behavior; audit checkpoint alphabet and ONNX export metadata parity. Не объявлять модель обученной без human-confirmed multi-group dataset; не выдавать interim build.
+
+
+## 2026-12-22 — Этап C27: AI evaluation tests подключены к CI / v1.10.24
+
+Проверил `.github/workflows/ai-tests.yml`: workflow запускал py_compile для importer/trainer и unittest importer, но новые evaluation metrics и ONNX contract tests не выполнялись. Добавлены py_compile для `training/evaluation_metrics.py` и `training/export_onnx_and_check_parity.py`, а также unittest discovery для `test_manga_ai_evaluation_metrics.py` и `test_manga_ai_onnx_export_contract.py`. Версия 1.10.23 → 1.10.24, CHANGELOG обновлён. Это CI-only изменение; production OCR/TTS и архитектура модели не менялись.
+
+Следующий шаг: дождаться workflow C27 и устранить только подтверждённые тестами ошибки. Затем review report edge cases, ONNX parity inputs/checkpoint metadata and dataset split constraints. Не объявлять model trained/production ready без реальных подтверждённых annotations из 3+ независимых split_group. Не выдавать промежуточный installer.
