@@ -54,6 +54,18 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
 }) => {
   const activeSeries = seriesList.find((series) => series.id === selectedSeriesId) || seriesList[0] || null;
   const activePage = activeSeries?.pages[Math.min(pageIndex, Math.max(0, activeSeries.pages.length - 1))] || null;
+  const [messages, setMessages] = useState<ChatMessage[]>(() => readList<ChatMessage>(CHAT_KEY));
+  const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
+  const [structuredMemory, setStructuredMemory] = useState<MangaAiMemoryDatabase>(() => loadMangaAiMemory());
+  const [draft, setDraft] = useState('');
+  const [memoryDraft, setMemoryDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<ModelStatus | null>(null);
+  const [statusText, setStatusText] = useState('');
+  const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
+  const [showMemory, setShowMemory] = useState(false);
+  const importRef = useRef<HTMLInputElement | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
   const agentContext = {
     series: activeSeries ? {
       id: activeSeries.id,
@@ -94,18 +106,6 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       voiceMode: settings.voiceMode,
     },
   };
-  const [messages, setMessages] = useState<ChatMessage[]>(() => readList<ChatMessage>(CHAT_KEY));
-  const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
-  const [structuredMemory, setStructuredMemory] = useState<MangaAiMemoryDatabase>(() => loadMangaAiMemory());
-  const [draft, setDraft] = useState('');
-  const [memoryDraft, setMemoryDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<ModelStatus | null>(null);
-  const [statusText, setStatusText] = useState('');
-  const [pendingAction, setPendingAction] = useState<PendingAgentAction | null>(null);
-  const [showMemory, setShowMemory] = useState(false);
-  const importRef = useRef<HTMLInputElement | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-80)));
@@ -226,7 +226,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const now = Date.now();
       const exists = structuredMemory.characters.some((item) => item.name.toLowerCase() === pendingAction.name.toLowerCase());
       if (!exists) {
-        setStructuredMemory((current) => saveMangaAiMemory({
+        setStructuredMemory((current) => ({
           ...current,
           characters: [...current.characters, {
             id: crypto.randomUUID(), name: pendingAction.name, aliases: [],
