@@ -102,7 +102,7 @@ async function getMangaAiModel(): Promise<any> {
   if (!mangaAiModelLoad) {
     mangaAiModelLoad = (async () => {
       const { getLlama } = await import('node-llama-cpp');
-      mangaAiRuntime = await getLlama({ gpu: 'auto', maxThreads: 2, skipDownload: true, logLevel: 'error' });
+      mangaAiRuntime = await getLlama({ gpu: false, maxThreads: 2, skipDownload: true, logLevel: 'error' });
       mangaAiModel = await mangaAiRuntime.loadModel({ modelPath: MANGA_AI_MODEL_PATH });
       return mangaAiModel;
     })().finally(() => { mangaAiModelLoad = null; });
@@ -611,6 +611,7 @@ async function startServer() {
     res.json({
       installed,
       loading: Boolean(mangaAiModelLoad),
+      loaded: Boolean(mangaAiModel),
       downloading: mangaAiDownloadState.downloading,
       downloadedBytes: mangaAiDownloadState.downloadedBytes,
       totalBytes: mangaAiDownloadState.totalBytes,
@@ -636,6 +637,22 @@ async function startServer() {
     }
     void mangaAiDownload.catch(() => {});
     res.status(202).json({ ok: true, message: 'Начата загрузка модели. Она выполняется только по вашему нажатию.' });
+  });
+
+  app.post('/api/manga-ai/unload', async (_req: Request, res: Response) => {
+    if (mangaAiChatBusy || mangaAiModelLoad) {
+      res.status(409).json({ error: 'Нельзя освободить память, пока Manga AI выполняет запрос.' });
+      return;
+    }
+    try {
+      if (mangaAiModel) await mangaAiModel.dispose();
+      if (mangaAiRuntime) await mangaAiRuntime.dispose();
+      mangaAiModel = null;
+      mangaAiRuntime = null;
+      res.json({ ok: true });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Не удалось освободить память модели.' });
+    }
   });
 
   app.post('/api/manga-ai/chat', async (req: Request, res: Response) => {
