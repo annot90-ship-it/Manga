@@ -211,7 +211,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           memory: memory.slice(-80).map((item) => item.text),
           context: agentContext,
           structuredMemory: { characters: structuredMemory.characters.slice(-100), dialogues: structuredMemory.dialogues.slice(-100), confirmedExamples: structuredMemory.confirmedExamples.slice(-100) },
-          ocrCorrections: (() => { const db = loadCorrectionsDb(); return { textRules: db.textRules.slice(-100).map((rule) => ({ from: rule.from, to: rule.to, gender: rule.gender, note: rule.note })), frameTemplates: db.frameTemplates.slice(-100).map((template) => ({ id: template.id, label: template.label, role: template.role, shape: template.shape })) }; })(),
+          ocrCorrections: (() => { const db = loadCorrectionsDb(); return { textRules: db.textRules.slice(-100).map((rule) => ({ from: rule.from, to: rule.to, gender: rule.gender, note: rule.note })), frameTemplates: db.frameTemplates.slice(-100).map((template) => ({ id: template.id, label: template.label, role: template.role, shape: template.shape })), missedBubbles: db.missedBubbles.slice(-100).map((item) => ({ id: item.id, pageTitle: item.pageTitle, text: item.text, bbox: item.bbox })), ignoredRegions: db.ignoredRegions.slice(-100).map((item) => ({ id: item.id, pageKey: item.pageKey })) }; })(),
           agentSettings: aiSettings,
         }),
       });
