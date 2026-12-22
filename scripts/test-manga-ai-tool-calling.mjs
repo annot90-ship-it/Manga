@@ -44,10 +44,7 @@ try {
     );
     if (!String(answer).includes(token)) throw new Error('Qwen не использовала результат инструмента. Ответ: ' + answer);
     process.stdout.write('[ok] Qwen grammar-based tool routing and tool-result handoff passed.\n');
-  } finally {
-    await context.dispose();
   }
 } finally {
-  await model.dispose();
   await llama.dispose();
 }

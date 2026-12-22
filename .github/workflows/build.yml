@@ -58,6 +58,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Install Python image validation dependency
+        run: python -m pip install pillow
+
       - name: Test Manga AI dataset tooling
         run: |
           npm run test:ai-dataset

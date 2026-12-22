@@ -1,3 +1,9 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C41 / исправления Windows CI
+
+Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.38`. C40 Windows workflow failed in dataset tooling because Pillow was not installed (`ModuleNotFoundError: No module named 'PIL'`) after C40 importer began verifying actual image data. Added explicit Pillow install step in `.github/workflows/build.yml`, before dataset tooling. C40 Qwen runtime smoke test reached success output; cleanup was simplified to dispose only the root `llama` object (which cascades to model/context) instead of explicitly disposing context, model and llama. No app logic, model architecture, OCR/TTS or annotation semantics changed.
+
+Next: verify C41 AI Tests and Windows Installer; inspect artifacts only after successful completion. Continue dataset/inference contract audit. No visual model checkpoint; no human-confirmed 3+ independent split_group dataset. Do not claim trained or production-ready visual AI.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C40 / проверка целостности изображений разметки
 
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.37`. C40 adds importer validation: Pillow must decode/verify each page image, and actual image width/height must equal dimensions declared by annotation pack before normalized polygons are written. Prevents silent geometry scaling errors and corrupt/truncated files passing import. Tests now use valid PNG fixtures and cover dimension mismatch/corrupt images. No model, annotation semantics, training split, production OCR/TTS or app inference changed.

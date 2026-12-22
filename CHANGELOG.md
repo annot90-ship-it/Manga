@@ -1,3 +1,9 @@
+## v1.10.38 — Windows AI dataset dependency and Qwen smoke-test cleanup
+
+- Windows CI now installs Pillow before running the human-annotation importer tests, matching the AI Tests workflow. C40 added image decoding/verification in the importer; without Pillow the Windows workflow failed with `ModuleNotFoundError: No module named 'PIL'` before the installer step.
+- Qwen runtime smoke test now releases the llama root object once. node-llama-cpp documents that disposing the root Llama object also disposes dependent models and contexts; the previous nested disposal sequence could close the same native resources multiple times after a successful smoke test.
+- No application behavior, model architecture, OCR/TTS or annotation semantics changed.
+
 ## v1.10.37 — Validate annotation image integrity and declared geometry
 
 - The human-annotation importer now opens and verifies each source image before writing manifest rows, rejects corrupt/unsupported image data, and checks actual pixel dimensions against the annotation pack's declared width/height. This prevents silently scaling pixel polygons against incorrect page dimensions and prevents accepting signature-only truncated images that fail later during training.
