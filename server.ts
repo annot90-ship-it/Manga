@@ -666,7 +666,7 @@ async function startServer() {
         dialogues?: Array<{ id: string; text: string; pageTitle?: string; speakerId?: string | null; confirmed?: boolean }>;
         confirmedExamples?: Array<{ id: string; sampleId: string; pageId: string; status: string; createdAt: number }>;
       };
-      ocrCorrections?: { textRules?: unknown[]; frameTemplates?: unknown[] };
+      ocrCorrections?: { textRules?: unknown[]; frameTemplates?: unknown[]; missedBubbles?: unknown[]; ignoredRegions?: unknown[] };
       agentSettings?: { temperature?: unknown; maxTokens?: unknown; maxToolCalls?: unknown; memoryItems?: unknown };
       context?: {
         series?: {
