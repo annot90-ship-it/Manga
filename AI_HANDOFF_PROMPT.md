@@ -836,3 +836,14 @@ C18 устраняет ложное `trainable: true`: валидатор теп
 Не считать visual model готовой: dataset отсутствует/недостаточен, checkpoint/ONNX/held-out evaluation отсутствуют. Четыре страницы «Некроманта» — одна split_group. Production OCR/TTS не менялись.
 
 Следующий шаг: дождаться CI C18; затем реализовать end-to-end тест synthetic annotation pack → `training/import_human_annotations.py` → `scripts/validate-manga-ai-dataset.mjs`, проверив сохранение split_group и то, что teacher proposals остаются `prediction`. Тестовые fixture допустимы, но не записывать их как реальные обучающие данные. После этого аудитировать экспорт/импорт `.mangaai` на структурированную память и безопасное восстановление. Не выпускать промежуточную сборку пользователю.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C19 / регрессионные тесты .mangaai
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.10.15`. C18 validator gate committed (`3fe22088b6f1b11e57fac8623529379fc919ece0`), C18 tests (`75c7fbec2705ec01514dadd6c384c445432e5024`), C19 archive tests (`56f01dc90092fd4f56d07a3d3b5406fe012ade31`), package/version commit (`8f9f9c5ffbe12237e21660237299308ade6af1b2`).
+
+Добавлен `tests/manga-ai-archive.test.ts`: checksum v2, изменение payload, bounds для manual annotation polygon, allowlist undoData, legacy v1 compatibility. `test:ai-agent` включает archive test. Уже существующий `tests/test_manga_ai_importer.py` содержит end-to-end synthetic annotation pack → importer → validator с тремя split_group.
+
+C18 Windows run `51113231302` отменён при NSIS build из-за последующих push; не считать сборку завершённой. C18 AI test run `51113231218` SUCCESS, но новый HEAD требует собственного CI. Проверить latest push runs для HEAD `8f9f9c5ffbe12237e21660237299308ade6af1b2`.
+
+Не заявлять visual AI готовой: нет реальных размеченных страниц в достаточном количестве, checkpoint/ONNX/held-out evaluation нет. Четыре страницы «Некроманта» остаются одной split_group. Production OCR/TTS не менялись. Следующий шаг: дождаться CI C19; при успехе продолжить сквозной аудит архива и agent workflows, затем разработать и проверить held-out evaluation/export path для общей visual model. Не выдавать промежуточные сборки пользователю.
