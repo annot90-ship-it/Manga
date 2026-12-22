@@ -1,9 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { AppSettings, ComicSeries } from '../types/manga';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
 } from 'lucide-react';
 
+interface MangaAIWorkspaceProps {
+  seriesList: ComicSeries[];
+  selectedSeriesId: string;
+  pageIndex: number;
+  settings: AppSettings;
+}
 type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -35,7 +42,46 @@ const readList = <T,>(key: string): T[] => {
   }
 };
 
-export const MangaAIWorkspace: React.FC = () => {
+export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
+  seriesList, selectedSeriesId, pageIndex, settings,
+}) => {
+  const activeSeries = seriesList.find((series) => series.id === selectedSeriesId) || seriesList[0] || null;
+  const activePage = activeSeries?.pages[Math.min(pageIndex, Math.max(0, activeSeries.pages.length - 1))] || null;
+  const agentContext = {
+    series: activeSeries ? {
+      id: activeSeries.id,
+      title: activeSeries.title,
+      direction: activeSeries.direction,
+      pageCount: activeSeries.pages.length,
+      pages: activeSeries.pages.slice(0, 300).map((page, index) => ({
+        id: page.id,
+        index,
+        title: page.title,
+        caption: page.caption,
+        bubbles: (page.bubbles || []).slice(0, 40).map((bubble) => ({
+          speaker: bubble.speaker,
+          text: bubble.defaultText || bubble.textByLang.rus || '',
+        })),
+      })),
+    } : null,
+    currentPage: activePage ? {
+      id: activePage.id,
+      index: pageIndex,
+      title: activePage.title,
+      caption: activePage.caption,
+      bubbles: (activePage.bubbles || []).map((bubble) => ({
+        speaker: bubble.speaker,
+        text: bubble.defaultText || bubble.textByLang.rus || '',
+      })),
+    } : null,
+    settings: {
+      defaultDirection: settings.defaultDirection,
+      pipelineMode: settings.pipelineMode,
+      contrastMode: settings.contrastMode,
+      ocrSelectionMode: settings.ocrSelectionMode,
+      voiceMode: settings.voiceMode,
+    },
+  };
   const [messages, setMessages] = useState<ChatMessage[]>(() => readList<ChatMessage>(CHAT_KEY));
   const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
   const [draft, setDraft] = useState('');
@@ -123,12 +169,13 @@ export const MangaAIWorkspace: React.FC = () => {
           message: text,
           history: next.slice(-9, -1).map(({ role, text: itemText }) => ({ role, text: itemText })),
           memory: memory.slice(-80).map((item) => item.text),
+          context: agentContext,
         }),
       });
-      const data = await response.json() as { answer?: string; error?: string };
+      const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[] };
       if (!response.ok || !data.answer) throw new Error(data.error || 'Модель не смогла сформировать ответ.');
       setMessages((current) => [...current, {
-        id: crypto.randomUUID(), role: 'assistant', text: data.answer!, createdAt: Date.now(),
+        id: crypto.randomUUID(), role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\\n\\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
       }]);
       await refreshStatus();
     } catch (error) {
@@ -229,7 +276,7 @@ export const MangaAIWorkspace: React.FC = () => {
           <div className="flex shrink-0 items-center gap-2 border-b border-[#243044] px-4 py-3">
             <MessageSquare className="h-4 w-4 text-[#60A5FA]" />
             <div className="text-xs font-semibold text-white">Диалог с Manga AI</div>
-            <span className="ml-auto text-[9px] text-[#64748B]">История сохраняется на этом компьютере</span>
+            <span className="ml-auto text-[9px] text-[#64748B]">Контекст: {activeSeries?.title || 'манга не выбрана'} · стр. {activePage ? pageIndex + 1 : '—'} / {activeSeries?.pages.length || 0}</span>
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             {messages.length === 0 && (
