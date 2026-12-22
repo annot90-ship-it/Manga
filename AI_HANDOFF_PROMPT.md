@@ -949,3 +949,8 @@ C30 follow-up: fixed same literal escaped newline/quote artifacts in `tests/test
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C31 / test syntax fix
 
 Repo `annot90-ship-it/Manga`, main, version `1.10.28`. AI Tests run 184 on v1.10.27: app lint, OCR tests and AI dataset/agent tests passed; Python unittest discovery failed due raw newline inside quoted string at line 18 of `tests/test_manga_ai_evaluation_metrics.py`. Fixed to intended escaped `\\n`; version and changelog/progress updated. Need check fresh AI CI and Windows workflow on v1.10.28. Then continue checkpoint metadata, CTC alphabet, ONNX export/parity contract audit. No approved multi-group human annotation corpus or trained visual checkpoint; no production visual integration or interim installer. Production OCR/TTS unchanged.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C32 / ONNX checkpoint metadata validation
+
+Repo `annot90-ship-it/Manga`, main, version `1.10.29`. C31 fixed Python metric test string syntax; latest AI/Windows CI runs still cancelled due successive pushes, so no fresh green CI/build. C32 audited trainer checkpoint ↔ ONNX exporter contract: exporter now validates required metadata, exact KINDS ordering, CHARS alphabet, architecture `MangaNet-shared-v1`, image_size divisible by 16 and strict state_dict load. Added unit tests for metadata and head output dimensions; CHANGELOG/progress updated. Production OCR/TTS unchanged. Next: verify CI on latest HEAD; inspect actual run result, fix only grounded failures. Actual ONNX parity requires approved trained checkpoint; no human-confirmed 3+ independent split_group annotations yet. No interim installer.
