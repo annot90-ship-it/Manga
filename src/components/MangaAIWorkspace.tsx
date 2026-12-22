@@ -6,6 +6,8 @@ import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import { createMangaAiArchive, mergeMangaAiConversation, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus, type MangaAiUndoData } from '../utils/mangaAiActionLog';
+import { speakSingleBlockAwaitable, stopAllSpeech } from '../utils/ttsEngine';
+import { loadVoiceProfiles } from '../utils/voiceProfiles';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
@@ -53,6 +55,7 @@ const MEMORY_KEY = 'manga-ai-memory-v1';
 const BACKUP_FORMAT = 'manga-ai-memory';
 const MODEL_BYTES = 429 * 1024 * 1024;
 const AI_SETTINGS_KEY = 'manga-ai-agent-settings-v1';
+const AUTO_SPEAK_KEY = 'manga-ai-auto-speak-v1';
 type MangaAiAgentSettings = { temperature: number; maxTokens: number; maxToolCalls: number; memoryItems: number };
 const DEFAULT_AI_SETTINGS: MangaAiAgentSettings = { temperature: 0.15, maxTokens: 300, maxToolCalls: 3, memoryItems: 12 };
 function readAgentSettings(): MangaAiAgentSettings {
@@ -85,6 +88,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
   const [structuredMemory, setStructuredMemory] = useState<MangaAiMemoryDatabase>(() => loadMangaAiMemory());
   const [draft, setDraft] = useState('');
+  const [autoSpeak, setAutoSpeak] = useState(() => localStorage.getItem(AUTO_SPEAK_KEY) !== 'false');
   const [memoryDraft, setMemoryDraft] = useState('');
   const [characterNameDraft, setCharacterNameDraft] = useState('');
   const [characterDescriptionDraft, setCharacterDescriptionDraft] = useState('');
@@ -163,6 +167,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   useEffect(() => {
     localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
   }, [aiSettings]);
+  useEffect(() => {
+    localStorage.setItem(AUTO_SPEAK_KEY, String(autoSpeak));
+  }, [autoSpeak]);
+  useEffect(() => () => stopAllSpeech(), []);
   useEffect(() => {
     void refreshStatus();
   }, []);
@@ -245,6 +253,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       setMessages((current) => [...current, {
         id: crypto.randomUUID(), role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\n\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
       }]);
+      if (autoSpeak) {
+        void speakSingleBlockAwaitable({
+          block: { text: data.answer, gender: 'neutral', emotion: 'calm' },
+          lang: 'rus', voiceMode: 'auto', rate: 1, voiceProfiles: loadVoiceProfiles(), expressiveMode: false,
+        }).catch((error: unknown) => setStatusText(error instanceof Error ? 'Не удалось озвучить ответ: ' + error.message : 'Не удалось озвучить ответ Silero.'));
+      }
       await refreshStatus();
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Ошибка обращения к Manga AI.');
@@ -701,7 +715,11 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           {showAiSettings && (
             <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
               <div className="text-xs font-semibold text-white">Настройки Manga AI</div>
-              <p className="mt-1 text-[9px] leading-relaxed text-[#94A3B8]">Параметры реально применяются к локальному агенту. Слабый режим CPU закреплён: 2 потока и контекст 2048 токенов.</p>
+              <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#334155] bg-[#080C12] p-3 text-[10px] text-[#E2E8F0]">
+                <span><span className="block font-semibold">Автоматически озвучивать ответы ИИ</span><span className="mt-0.5 block text-[9px] text-[#94A3B8]">Локальный Silero v5 RU · голос рассказчика</span></span>
+                <input type="checkbox" checked={autoSpeak} onChange={(event) => setAutoSpeak(event.target.checked)} className="h-4 w-4 accent-blue-500" />
+              </label>
+              <p className="mt-2 text-[9px] leading-relaxed text-[#94A3B8]">Параметры реально применяются к локальному агенту. Слабый режим CPU закреплён: 2 потока и контекст 2048 токенов.</p>
               <label className="mt-3 block text-[10px] text-[#CBD5E1]">Температура: {aiSettings.temperature.toFixed(2)}</label>
               <input type="range" min="0.05" max="0.8" step="0.05" value={aiSettings.temperature} onChange={(event) => setAiSettings((current) => ({ ...current, temperature: Number(event.target.value) }))} className="w-full" />
               <p className="text-[9px] text-[#64748B]">Ниже — точнее и сдержаннее; выше — разнообразнее, но чаще допускает ошибки.</p>
