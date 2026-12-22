@@ -25,7 +25,7 @@ def load_rows(manifest,root):
   if not line.strip() or line.lstrip().startswith("#"): continue
   r=json.loads(line)
   if r.get("transcript",{}).get("status")!="confirmed" or not r.get("source",{}).get("confirmed_by_user"): continue
-  if r.get("transcript",{}).get("text","").strip():
+  if r.get("transcript",{}).get("text","").strip() or r.get("region",{}).get("kind")=="face":
    r["_path"]=(Path(root)/r["image"]).resolve()
    if not r["_path"].is_file(): raise FileNotFoundError(r["_path"])
    rows.append(r)
