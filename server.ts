@@ -644,7 +644,7 @@ async function startServer() {
       history?: Array<{ role?: unknown; text?: unknown }>;
       memory?: unknown[];
     };
-    const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 4000) : '';
+    const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 2000) : '';
     if (!message) {
       res.status(400).json({ error: 'Введите сообщение.' });
       return;
@@ -665,12 +665,12 @@ async function startServer() {
       try {
         const { LlamaChatSession } = await import('node-llama-cpp');
         const memory = Array.isArray(body.memory)
-          ? body.memory.filter((item): item is string => typeof item === 'string').slice(-40).map((item) => item.slice(0, 500))
+          ? body.memory.filter((item): item is string => typeof item === 'string').slice(-12).map((item) => item.slice(0, 240))
           : [];
         const history = Array.isArray(body.history)
-          ? body.history.slice(-8).filter((item) =>
+          ? body.history.slice(-4).filter((item) =>
               item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
-            ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 1200)}`).join('\n')
+            ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 700)}`).join('\n')
           : '';
         const systemPrompt = [
           'Ты — Manga AI, локальный русскоязычный помощник внутри программы Manga.',
