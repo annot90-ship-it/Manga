@@ -106,3 +106,19 @@ test('unconfirmed character and dialogue data are not returned as trusted facts'
   const search = executeMangaAiAgentTool('search_character_dialogues', { query: 'предположение' }, context, [], structured);
   assert.equal((search.result as { matchCount: number }).matchCount, 0);
 });
+
+
+test('agent can inspect OCR correction rules and confirmed training metadata', () => {
+  const corrections = {
+    textRules: [{ from: 'уровен', to: 'уровень' }],
+    frameTemplates: [{ id: 'f1', label: 'Обычное облачко', role: 'auto_character', shape: 'oval' }],
+  };
+  const examples = {
+    characters: [], dialogues: [],
+    confirmedExamples: [{ id: 'e1', sampleId: 'sample-1', pageId: 'p1', status: 'confirmed', createdAt: 1 }],
+  };
+  const rules = executeMangaAiAgentTool('get_ocr_corrections', {}, context, [], examples, corrections);
+  assert.equal((rules.result as { textRules: unknown[] }).textRules.length, 1);
+  const training = executeMangaAiAgentTool('get_training_examples', {}, context, [], examples);
+  assert.equal((training.result as { confirmedExamples: unknown[] }).confirmedExamples.length, 1);
+});
