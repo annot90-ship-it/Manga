@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ComicSeries, MangaAIReaderSnapshot } from '../types/manga';
 import { recordTextCorrection } from '../utils/ocrCorrectionsStore';
+import { loadMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
   Download, LoaderCircle, MessageSquare, Send, Trash2, Upload,
@@ -22,7 +23,8 @@ type ChatMessage = {
 type MemoryItem = { id: string; text: string; createdAt: number };
 type PendingAgentAction =
   | { type: 'save_memory_note'; text: string }
-  | { type: 'save_text_correction'; from: string; to: string };
+  | { type: 'save_text_correction'; from: string; to: string }
+  | { type: 'save_character'; name: string; description: string };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
@@ -80,6 +82,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       })),
     } : null,
     readerSnapshot,
+    structuredMemory: {
+      characters: structuredMemory.characters,
+      dialogues: structuredMemory.dialogues,
+    },
     settings: {
       defaultDirection: settings.defaultDirection,
       pipelineMode: settings.pipelineMode,
@@ -90,6 +96,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   };
   const [messages, setMessages] = useState<ChatMessage[]>(() => readList<ChatMessage>(CHAT_KEY));
   const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
+  const [structuredMemory, setStructuredMemory] = useState<MangaAiMemoryDatabase>(() => loadMangaAiMemory());
   const [draft, setDraft] = useState('');
   const [memoryDraft, setMemoryDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -106,6 +113,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   useEffect(() => {
     localStorage.setItem(MEMORY_KEY, JSON.stringify(memory.slice(-500)));
   }, [memory]);
+  useEffect(() => {
+    saveMangaAiMemory(structuredMemory);
+  }, [structuredMemory]);
   useEffect(() => {
     void refreshStatus();
   }, []);
@@ -177,6 +187,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           history: next.slice(-9, -1).map(({ role, text: itemText }) => ({ role, text: itemText })),
           memory: memory.slice(-80).map((item) => item.text),
           context: agentContext,
+          structuredMemory: { characters: structuredMemory.characters, dialogues: structuredMemory.dialogues },
         }),
       });
       const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[]; pendingAction?: PendingAgentAction | null };
@@ -204,13 +215,26 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     if (!pendingAction) return;
     if (pendingAction.type === 'save_memory_note') {
       saveMemory(pendingAction.text);
-    } else {
+    } else if (pendingAction.type === 'save_text_correction') {
       recordTextCorrection({
         from: pendingAction.from,
         to: pendingAction.to,
         note: 'Исправление предложено Manga AI и подтверждено пользователем',
       });
       setStatusText('Исправление сохранено в правила OCR. Веса модели не изменялись.');
+    } else {
+      const now = Date.now();
+      const exists = structuredMemory.characters.some((item) => item.name.toLowerCase() === pendingAction.name.toLowerCase());
+      if (!exists) {
+        setStructuredMemory((current) => saveMangaAiMemory({
+          ...current,
+          characters: [...current.characters, {
+            id: crypto.randomUUID(), name: pendingAction.name, aliases: [],
+            description: pendingAction.description, createdAt: now, updatedAt: now, confirmed: true,
+          }],
+        }));
+      }
+      setStatusText(exists ? 'Персонаж уже есть в памяти.' : 'Карточка персонажа сохранена в структурированную память.');
     }
     setPendingAction(null);
   };
@@ -328,7 +352,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
               <p className="mt-1 whitespace-pre-wrap break-words text-[10px] text-[#E2E8F0]">
                 {pendingAction.type === 'save_memory_note'
                   ? 'Сохранить в память: ' + pendingAction.text
-                  : 'Добавить правило OCR: «' + pendingAction.from + '» → «' + pendingAction.to + '»'}
+                  : pendingAction.type === 'save_text_correction'
+                    ? 'Добавить правило OCR: «' + pendingAction.from + '» → «' + pendingAction.to + '»'
+                    : 'Создать карточку персонажа: ' + pendingAction.name + (pendingAction.description ? ' — ' + pendingAction.description : '')}
               </p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={confirmAgentAction} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white">Подтвердить и сохранить</button>
@@ -373,7 +399,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-white">Память и перенос знаний</div>
-              <span className="text-[9px] text-[#94A3B8]">{memory.length} записей</span>
+              <span className="text-[9px] text-[#94A3B8]">{memory.length} заметок · {structuredMemory.characters.length} персонажей · {structuredMemory.dialogues.length} реплик</span>
             </div>
             <p className="mt-2 text-[10px] leading-relaxed text-[#94A3B8]">Сюда сохраняются подтверждённые правила, сведения о персонажах и ваши указания. Архив переносит знания и диалоги, но не изменяет веса нейросети.</p>
             <div className="mt-3 flex gap-2">
