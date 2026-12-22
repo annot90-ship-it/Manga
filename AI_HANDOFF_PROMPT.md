@@ -1,3 +1,48 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C48 / план 100% офлайн визуальной сегментации и аугментаций / v1.10.44
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`, версия `1.10.44` (код UI/обучения в этом шаге ещё не менялся; обновлены только документация/промт/история после согласования требований + мелкие фиксы запуска в Web-среде).
+
+### Что уже сделано в этом шаге
+1. Выполнена миграция/проверка запуска в AI Studio (Node.js v22, npm, порт 3000, host `0.0.0.0`):
+   - `server.ts`: добавлено расширение `.ts` к импорту `./src/utils/mangaAiAgentTools.ts` (для корректного разрешения в Node 22).
+   - `server.ts`: fallback-маршрут продакшна заменён с синтаксиса Express 5 `'/{*splat}'` на Express 4 `'*'` (установлен Express `4.22.3`, ранее `'/{*splat}'` не матчился).
+   - `.env.example`: добавлены переменные `PORT`, `MANGAREADER_MANGA_AI_MODEL_PATH`, `MANGAREADER_PYTHON_PATH`.
+   - Проверки: `compile_applet` (Vite build), `lint_applet` (`tsc --noEmit`), `node --check server.ts` и HTTP 200 на `/`, `/api/models/status`, `/api/manga-ai/status`, `/api/corrections` — **УСПЕШНО**.
+2. Проведён полный фактический аудит состояния проекта (подтверждено на диске):
+   - Локально встроены: `public/tessdata/rus.traineddata.gz` (2.6 МБ), `public/tesseract-core/`, `public/ort/` (ONNX Runtime Web WASM), `.silero-models/ngrams.json` (2.3 МБ), `.silero-models/exceptions.json` (623 КБ).
+   - Отсутствуют на диске (докачиваются по запросу при первом обращении/кнопке): `.silero-models/acoustic_v5_ru.onnx`, `vocoder_v5_ru.onnx`, `ngram_core.onnx` (~93 МБ суммарно, GitHub), и `.manga-ai-model/qwen2.5-0.5b-instruct-q4_0.gguf` (~429 МБ, Hugging Face).
+   - Обученного `.onnx`/`.pt` визуальной нейросети нет; в `public/training-sources/necromant/` лежат 4 неразмеченные страницы одной главы.
+   - У текстового помощника Qwen уже подключено 19 программных инструментов в `src/utils/mangaAiAgentTools.ts` (11 read-only + 8 `propose_*` с подтверждением).
+3. Уточнены и зафиксированы требования пользователя в `MANGA_AI_MASTER_PROMPT.md` (новый раздел `## 15`):
+   - Пользователю НЕ нужен «сверхразум» или облачный сервис.
+   - Нужна **одна компактная 100% офлайн визуальная модель сегментации (`.onnx`)**, которая понимает форму облачка по смыслу (растянуто, сжато, уменьшено, отзеркалено по горизонтали/вертикали, перевёрнуто, слегка изменено), отделяет реальный текст (в облачках и текст рассказчика на картинках) от фона/декора/эффектов (`ignore_region`), размечает лица (`face`) и работает без конфликтующих фильтров.
+   - Во время обычной работы **никаких обращений в интернет**.
+
+### Точный план реализации для следующего шага (и для нового ИИ при переносе чата)
+1. **Модернизировать `training/train_shared_model.py` (и тесты/экспорт):**
+   - Добавить полноценную **геометрическую и фотометрическую аугментацию** только для `train`-сплита: случайное отражение по горизонтали/вертикали (зеркало), повороты (в т.ч. 90°/180° и малые углы), масштабирование и умеренное растяжение/сжатие (с синхронным преобразованием полигонов/масок), яркость/контраст/лёгкий шум.
+   - Реализовать полностраничный / тайловый (с перекрытием, без искажения пропорций) режим **сегментации** на все 9 классов `KINDS` (`speech_bubble`, `spiky_bubble`, `narrator_panel`, `system_panel`, `free_text`, `text_glyphs`, `face`, `ignore_region`, `unknown`).
+   - Обновить `training/export_onnx_and_check_parity.py` и unit-тесты под новый выход сегментации и проверку parity на CPU/ONNX Runtime.
+   - Сохранить строгий контракт `split_group >= 3` (не обучать/не объявлять готовой на 4 страницах одной главы).
+2. **Офлайн-загрузка, хранение и импорт `.onnx` модели внутри приложения (`server.ts` + UI):**
+   - Добавить маршруты для статуса, безопасного импорта/сохранения локального файла `.onnx` с диска (в `MODEL_DATA_DIR/manga-ai/visual-model.onnx` с проверкой размера/формата) и раздачи встроенной модели по умолчанию из `public/models/` / `extraResources/`.
+   - В `vite.config.ts` / `package.json` (`build.files` / `extraResources`) предусмотреть упаковку офлайн-моделей.
+   - Добавить в `BubbleTrainingWorkspace.tsx` блок «Офлайн-модель и готовность» (импорт `.onnx` с диска, статус наличия всех локальных файлов: Tesseract, ORT WASM, 5 файлов Silero, визуальная `.onnx`).
+3. **Офлайн-инференс через `onnxruntime-web` и единый поток без конфликтов:**
+   - Создать модуль (например, `src/utils/visualModelInference.ts`), запускающий `.onnx` полностью локально через WASM из `/ort/` (без CDN и интернета).
+   - Подключить его в `ReaderWorkspace.tsx` и `BubbleTrainingWorkspace.tsx` с явным переключателем режима: *«Классический OCR (Tesseract)»* vs *«Офлайн ONNX-сегментация»* (плюс визуальный оверлей найденных масок/боксов по классам и отброшенных `ignore_region`).
+   - При активной ONNX-модели передавать в локальный Tesseract **только** регионы, распознанные моделью как текст (`speech_bubble`, `spiky_bubble`, `narrator_panel`, `system_panel`, `free_text`, `text_glyphs`), полностью исключая `ignore_region` и фон. Существующую озвучку Silero v5 RU не менять.
+4. **Проверка и документация:**
+   - Обновить `package.json` version (когда пойдёт код), `CHANGELOG.md`, `AI_PROGRESS_LOG.md`, `AI_HANDOFF_PROMPT.md`.
+   - Прогнать `compile_applet`, `lint_applet`, Node-тесты и Python-тесты.
+
+### Что НЕ сделано и НЕ заявлять готовым
+- Код аугментаций, полностраничной сегментации и runtime `.onnx`-инференса в браузере **ещё не написан** — это следующий шаг сразу после этой фиксации.
+- Обученных весов визуальной модели `.onnx` **пока нет**; подтверждённого корпуса с `split_group >= 3` **пока нет**.
+- 3 бинарных файла Silero v5 RU и Qwen GGUF **не лежат на диске** в этом контейнере (подкачка в dev-режиме по запросу; для полного офлайна их нужно упаковать в релизную сборку через `prefetch-models`).
+
+---
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — C47 / v1.10.44
 
 Repo annot90-ship-it/Manga, branch main. C47 adds local training controls inside existing BubbleTrainingWorkspace and API routes in server.ts. It runs existing training/train_shared_model.py only after explicit user action, using MANGA_AI_DIR/training/dataset/manifest.jsonl and output under MANGA_AI_DIR/training/output. UI exposes epochs 1..100, batch 1/2/4, image size 128/192/256; defaults are low-resource. Python/PyTorch are not bundled; errors appear in the log. C47 does NOT implement in-app annotation pack import, full-page detection/inference, or production checkpoint integration. Existing OCR/TTS/reader behavior is unchanged. Next: run CI; implement safe in-app dataset pack import; then implement full-page detector/inference and checkpoint quality gates. Do not claim production-ready without confirmed multi-group dataset, ONNX parity, held-out metrics and app-level page tests.

@@ -14,7 +14,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { executeMangaAiAgentTool, MANGA_AI_TOOL_NAMES, type MangaAiAgentContext, type MangaAiPendingAction } from './src/utils/mangaAiAgentTools';
+import { executeMangaAiAgentTool, MANGA_AI_TOOL_NAMES, type MangaAiAgentContext, type MangaAiPendingAction } from './src/utils/mangaAiAgentTools.ts';
 
 const currentFilename =
   typeof __filename !== 'undefined' ? __filename : fileURLToPath(import.meta.url);
@@ -1792,7 +1792,7 @@ async function startServer() {
   } else {
     const distDir = path.join(currentDirname, 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req: Request, res: Response) => {
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
