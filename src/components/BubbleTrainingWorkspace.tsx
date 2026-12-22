@@ -216,7 +216,7 @@ function makeCropCanvas(
   const region = clampBox(box, source.width, source.totalHeight);
   const sourceWidth = Math.max(8, region.x1 - region.x0);
   const sourceHeight = Math.max(8, region.y1 - region.y0);
-  const scale = Math.min(1, maxSide / sourceWidth, maxSide / sourceHeight);
+  const scale = Math.min(4, maxSide / sourceWidth, maxSide / sourceHeight);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(8, Math.round(sourceWidth * scale));
   canvas.height = Math.max(8, Math.round(sourceHeight * scale));
