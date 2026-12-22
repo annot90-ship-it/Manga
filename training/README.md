@@ -27,3 +27,12 @@ Training requires Python 3.10+, PyTorch, NumPy and Pillow; CUDA is recommended. 
 ## Current data limitation
 
 The repository audit found screenshots and OCR correction rules, but no verified multi-task annotations. Screenshots are not ground truth by themselves. Do not fabricate labels from OCR predictions. The application remains on its current production OCR until a checkpoint passes test-set and regression evaluation.
+
+
+## Просмотр узких длинных страниц без растяжения
+
+- Исходную длинную страницу просматривают последовательными увеличенными фрагментами, не растягивая по одной из осей.
+- В окне обучения предварительный фрагмент может увеличиваться до 4×, сохраняя исходное соотношение сторон.
+- Для training sample полигон применяется к исходному изображению. Crop вписывается в квадрат модели с сохранением пропорций и нейтральными полями; изображение и маска используют одну геометрию преобразования.
+- Координаты разметки остаются относительно полной исходной страницы.
+- Фрагменты одной страницы остаются в одной split_group и не считаются независимыми страницами для train/validation/test.
