@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeMangaAiMemory, normalizeMangaAiMemory } from '../src/utils/mangaAiMemoryStore';
-import { createMangaAiArchive, verifyMangaAiArchive } from '../src/utils/mangaAiArchive';
+import { createMangaAiArchive, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../src/utils/mangaAiArchive';
 
 test('normalizes malformed structured memory and bounds fields', () => {
   const db = normalizeMangaAiMemory({ characters: [{ id: 'c1', name: '  Артём  ', aliases: ['Арт'], description: 'герой', createdAt: 1, updatedAt: 2, confirmed: true }] });
@@ -41,4 +41,24 @@ test('mangaai v2 checksum verifies and detects tampering', async () => {
 test('legacy mangaai v1 remains importable without checksum', async () => {
   assert.equal(await verifyMangaAiArchive({ format: 'manga-ai-memory', version: 1, memory: [], conversation: [] }), true);
   assert.equal(await verifyMangaAiArchive({ format: 'wrong-format', version: 1 }), false);
+});
+
+
+test('mangaai v2 schema rejects malformed polygons and corrections payloads', () => {
+  const valid = {
+    format: 'manga-ai-memory', version: 2, memory: [], conversation: [],
+    structuredMemory: { characters: [], dialogues: [], confirmedExamples: [] },
+    ocrCorrections: { textRules: [], missedBubbles: [], frameTemplates: [], ignoredRegions: [], pageSnapshots: {} },
+    manualAnnotations: [{
+      id: 'a1', seriesId: 's1', pageId: 'p1', kind: 'speech_bubble',
+      polygon: [[0, 0], [1, 0], [1, 1]], text: 'Текст',
+    }],
+    agentSettings: { temperature: 0.15, maxTokens: 300, maxToolCalls: 3, memoryItems: 12 },
+  };
+  assert.equal(validateMangaAiArchivePayload(valid), true);
+  const invalid = structuredClone(valid);
+  (invalid.manualAnnotations[0].polygon as number[][])[0][0] = 2;
+  assert.equal(validateMangaAiArchivePayload(invalid), false);
+  const brokenCorrections = { ...valid, ocrCorrections: { textRules: [] } };
+  assert.equal(validateMangaAiArchivePayload(brokenCorrections), false);
 });
