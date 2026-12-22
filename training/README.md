@@ -111,3 +111,8 @@ This script is not run by the app build and does not provide model weights. ONNX
 ## CTC transcript alphabet validation (C25)
 
 The training baseline uses a fixed Russian CTC alphabet (`CHARS`). Previously, transcript encoding silently skipped unsupported characters, which could alter a manually confirmed source text without warning. `encode_transcript(text, sample_id)` now checks every lowercased character and raises a clear ValueError containing the sample ID and unsupported glyphs. No character is silently dropped. Review/normalize the annotation manually or extend the model alphabet deliberately before retrying. This is data-integrity validation; it does not change the model architecture or production OCR.
+
+
+## Corpus-weighted held-out CER (C26)
+
+The trainer reports character error rate as total Levenshtein edits divided by total normalized reference characters across the held-out test transcripts. It does not average per-sample CER, which would give short labels the same weight as long text. `training-report.json` and checkpoint metadata include the rate, raw edit count and reference character count. Samples with empty references contribute insertion errors but zero reference characters; when the full test split has no reference characters, report rate falls back to 0 only if there are no errors, otherwise 1.0.
