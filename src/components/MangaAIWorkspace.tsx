@@ -97,7 +97,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         id: page.id,
         index,
         title: page.title,
-        caption: page.caption,
+        caption: page.caption?.slice(0, 200),
         bubbles: (page.bubbles || []).slice(0, 3).map((bubble) => ({
           speaker: bubble.speaker,
           text: (bubble.defaultText || bubble.textByLang.rus || '').slice(0, 120),
@@ -108,7 +108,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       id: activePage.id,
       index: pageIndex,
       title: activePage.title,
-      caption: activePage.caption,
+      caption: activePage.caption?.slice(0, 500),
       bubbles: (activePage.bubbles || []).slice(0, 15).map((bubble) => ({
         speaker: bubble.speaker,
         text: (bubble.defaultText || bubble.textByLang.rus || '').slice(0, 240),
