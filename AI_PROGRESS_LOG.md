@@ -736,3 +736,10 @@ CI C18 для предыдущего HEAD был отменён новым push 
 Важно: parity script на реальном checkpoint не запускался — confirmed dataset из 3+ независимых split_group и trained checkpoint отсутствуют. Экспортёр не добавлен в desktop build, visual model не включена в production OCR, не заявлять OCR quality/готовность. Production OCR/TTS не менялись.
 
 Следующий шаг: дождаться C24 AI CI и Windows build; проверить результат unit tests, installer artifact. Затем audit schema/decoder consistency (training alphabet vs app expected text labels), training checkpoint metadata/versioning, ONNX dynamic axes and runtime compatibility. После этого обеспечить тесты/документацию pipeline, но не fake train. Реальное visual AI обучение требует подтверждённой ручной разметки; не создавать labels из teacher/OCR predictions. Не выдавать промежуточную сборку.
+
+
+## 2026-12-22 — Этап C24.1: import compatibility fix / v1.10.21
+
+При проверке нового ONNX contract test выяснилось, что `training/train_shared_model.py` импортировал `evaluation_metrics` только как локальный script module. Новый тест импортирует `training.train_shared_model` как пакет, где такой импорт без training/ в sys.path может падать. Добавлен узкий fallback: сначала standalone `evaluation_metrics`, затем `training.evaluation_metrics`. Training/model logic не менялись. Удалены unused imports в ONNX contract test. Версия 1.10.20 → 1.10.21; CHANGELOG обновлён.
+
+C24 AI workflow run 51119834027 и Windows run 51119834136 на последнем просмотре pending; пока нет результата. Следующий шаг — проверить CI после C24.1, далее audit text alphabet/CTC, dynamic ONNX axes and checkpoint metadata. Не запускать обучение без confirmed annotations 3+ split groups, не включать visual model в production OCR и не выдавать промежуточный build.
