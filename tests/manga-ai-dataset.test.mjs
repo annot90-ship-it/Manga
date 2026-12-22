@@ -43,3 +43,11 @@ test("confirmed face-only annotations count as trainable visual samples",()=>{
  const report=JSON.parse(run.stdout);
  assert.equal(report.confirmed_transcripts,0);assert.equal(report.trainable_samples,3);assert.equal(report.trainable,true);
 });
+
+
+test("validator rejects teacher proposals forged as user-confirmed ground truth",()=>{
+ const run=runValidator([row("forged",{source:{kind:"teacher_proposal",reference:"teacher",confirmed_by_user:true}})]);
+ assert.equal(run.status,1);
+ assert.match(run.stderr,/teacher_proposal cannot be marked as user-confirmed ground truth/);
+ assert.equal(JSON.parse(run.stdout).trainable_samples,0);
+});
