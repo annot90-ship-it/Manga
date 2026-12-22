@@ -389,19 +389,22 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   };
 \n  const confirmAgentAction = () => {
     if (!pendingAction || agentOcrRunning) return;
+    let undoData: MangaAiUndoData | undefined;
     if (pendingAction.type === 'run_ocr_page') {
       const action = pendingAction;
       setPendingAction(null);
       void runAgentOcr(action);
       return;
     } else if (pendingAction.type === 'update_agent_settings') {
+      undoData = { kind: 'settings_change', before: aiSettings, after: pendingAction.settings };
       setAiSettings(pendingAction.settings);
       setStatusText('Настройки Manga AI обновлены и сохранены.');
     } else if (pendingAction.type === 'navigate_to_page') {
       onNavigateToPage(pendingAction.seriesId, pendingAction.pageIndex);
       setStatusText('Открываю страницу «' + pendingAction.pageTitle + '» в читалке.');
     } else if (pendingAction.type === 'save_memory_note') {
-      saveMemory(pendingAction.text);
+      const saved = saveMemory(pendingAction.text);
+      if (saved) undoData = { kind: 'memory_note_add', item: saved };
     } else if (pendingAction.type === 'save_text_correction') {
       recordTextCorrection({
         from: pendingAction.from,
