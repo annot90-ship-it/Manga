@@ -921,3 +921,10 @@ Repo `annot90-ship-it/Manga`, main, version 1.10.23. C25 rejects unsupported tra
 C26 commit chain: metrics helper `a33ba09`; trainer `c3d3660`; tests `61fc6ba` then denominator correction `d500ed2`; version `3ddc37b`; changelog `9b7f58a`; README `9ca0f30`; progress/handoff commits to verify.
 
 Check fresh AI and Windows workflows on latest C26 HEAD; previous runs frequently cancelled/superseded by immediate docs pushes. Don't claim pass until run completed; don't issue installer until artifact verified. Next: inspect evaluation report schema/empty transcript edge behavior, checkpoint alphabet and ONNX export parity metadata. No human-confirmed 3+ split_group dataset or trained checkpoint yet. No fake training labels, no production visual OCR integration, keep production OCR/TTS unchanged, no partial build for user testing.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C27 / AI evaluation tests in CI
+
+Repo `annot90-ship-it/Manga`, main, version 1.10.24. C26 fixed corpus-weighted CER. C27 updates `.github/workflows/ai-tests.yml`: py_compile now includes evaluation_metrics.py and ONNX exporter; Python unittest discovery runs `test_manga_ai_evaluation_metrics.py` and `test_manga_ai_onnx_export_contract.py` alongside importer tests. This ensures the new metrics/import compatibility/CTC alphabet checks and ONNX output shape contract are actually exercised by CI. Version bumped and changelog updated; production OCR/TTS unchanged.
+
+C27 workflow commit `2d76caa`; version `cfc405f`; changelog `41207c4`; progress/handoff commits should be verified. Check fresh AI CI and Windows installer workflow after C27. Previous rapid push runs were cancelled as superseded; no confirmed C26/C25 CI pass claimed. Next: fix CI failures if any; inspect report edge cases, ONNX parity/checkpoint metadata and dataset split constraints. No verified annotations across 3+ independent split_group or trained visual checkpoint. Do not fake labels, integrate visual AI into production OCR, or issue intermediate installer.
