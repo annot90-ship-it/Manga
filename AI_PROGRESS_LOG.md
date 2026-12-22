@@ -466,3 +466,24 @@ CI status:
 - Не выпускать пользовательскую сборку.
 
 Следующий этап C11: получить реальную причину CI failure через GitHub Actions UI/доступ к job logs; выполнить все тесты. Затем добавить инструменты review missedBubbles/ignoredRegions и точечные подтверждаемые действия по OCR блокам, улучшить atomic archive rollback; проверить реальный Qwen tool calls на Windows; далее обучить visual model на подтверждённых данных и провести held-out evaluation.
+
+
+## 2026-12-22 — Этап C11: agent memory tools и снижение размера prompt
+
+- Агент может предложить сохранить пропущенную реплику текущей страницы через propose_missed_bubble. После подтверждения UI вызывает recordMissedBubble; запись появляется в OCR correction DB и доступна через get_ocr_corrections.
+- В body агента добавлены последние 100 missed bubble samples и ignored region IDs; agent tool возвращает последние 50 образцов и счётчик ignored regions.
+- Убран дублирующий structuredMemory из контекста; он передаётся отдельно. Текущие OCR blocks ограничены 100 блоками и 300 символами на блок, current page bubbles — 15×240 символов, series search — до 200 страниц × 3 bubbles × 120 символов. Это снижает риск переполнения контекста 2048 tokens.
+- package.json version: 1.10.2 (внутренняя dev-версия).
+
+Коммиты:
+- missed bubble proposal: 0ca4c90239a4ccde324cfc96339d7af4c60dffd5, ee6ad592e1dad72b243949e379965ba6771fc694, 9b16c9333270bad54fabdf8e29e873c92af48916, d6e2d190b7dc3ee2fca585695ae075d4290debec
+- context size reduction: 5a4b4f72c1855b75afcb750118aacc785d97e5a3
+- package 1.10.2: bc2abf1a2b29fd39f7d3a4b53b81545f6cbd8390
+
+CI:
+- Latest Windows run 51061548599 — failure without steps/logs.
+- Latest Ubuntu AI Tests run 51061548583 — queued at last check; await this run and inspect actual steps/logs.
+- No test/build success declared until steps show success.
+- Не выдавать сборку пользователю.
+
+Следующий этап C12: получить успешные Ubuntu test results, исправить compile/test failures; выполнить Windows build; добавить полноценный UI review для missedBubbles/ignoredRegions и confirmed sample lifecycle; довести archive rollback до проверяемой атомарности; проверить agent loop на настоящем Qwen; затем визуальное обучение/held-out/ONNX/inference. Без visual checkpoint и production inference Manga AI ещё не готова.
