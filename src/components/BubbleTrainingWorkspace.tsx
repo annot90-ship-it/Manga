@@ -394,6 +394,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [annotationSpeakerKind, setAnnotationSpeakerKind] = useState<'character' | 'narrator' | 'system' | 'unknown'>('character');
   const [annotationPersonId, setAnnotationPersonId] = useState('');
   const [annotationPoints, setAnnotationPoints] = useState<Array<[number, number]>>([]);
+  const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
   const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>(readManualAnnotations);
   const [annotationStatus, setAnnotationStatus] = useState('Выберите страницу, поставьте минимум три точки по контуру и сохраните подтверждённую разметку.');
   const [knownCharacters] = useState(() => loadMangaAiMemory().characters.filter((character) => character.confirmed));
@@ -455,6 +456,20 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const trainingCropActualHeight = trainingPageSource
     ? Math.min(trainingCropHeight, trainingPageSource.totalHeight - trainingCropY)
     : trainingCropHeight;
+
+  useEffect(() => {
+    if (!trainingPageSource || !editingAnnotationId) return;
+    const annotation = manualAnnotations.find((item) => item.id === editingAnnotationId);
+    const page = activeSeries?.pages[trainingPageIndex];
+    if (!annotation || !page || annotation.pageId !== page.id) return;
+    const centerY = annotation.polygon.reduce((sum, point) => sum + point[1], 0) /
+      Math.max(1, annotation.polygon.length);
+    setTrainingPageY(Math.max(0, Math.min(
+      trainingPageSource.totalHeight - trainingCropHeight,
+      Math.round(centerY * trainingPageSource.totalHeight - trainingCropHeight / 2)
+    )));
+  }, [trainingPageSource, editingAnnotationId, manualAnnotations, activeSeries?.id, trainingPageIndex, trainingCropHeight]);
+
 
   useEffect(() => {
     if (!trainingPageSource) return;
@@ -780,6 +795,28 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     ]]);
   };
 
+  const editManualAnnotation = (annotation: ManualAnnotation) => {
+    const pageIndex = activeSeries?.pages.findIndex((page) => page.id === annotation.pageId) ?? -1;
+    if (!activeSeries || pageIndex < 0) return;
+    setEditingAnnotationId(annotation.id);
+    setTrainingPageIndex(pageIndex);
+    setTrainingPageY(0);
+    setAnnotationKind(annotation.kind);
+    setAnnotationText(annotation.text);
+    setAnnotationSpeakerId(annotation.speakerId);
+    setAnnotationSpeakerKind(annotation.speakerKind);
+    setAnnotationPersonId(annotation.personId);
+    setAnnotationPoints(annotation.polygon);
+    setAnnotationStatus('Разметка загружена для правки. После проверки нажмите «Сохранить изменения».');
+  };
+
+  const cancelAnnotationEdit = () => {
+    setEditingAnnotationId(null);
+    setAnnotationPoints([]);
+    setAnnotationText('');
+    setAnnotationStatus('Режим редактирования отменён.');
+  };
+
   const saveManualAnnotation = () => {
     const page = activeSeries?.pages[trainingPageIndex];
     if (!activeSeries || !page || annotationPoints.length < 3) {
@@ -791,11 +828,14 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       return;
     }
     const now = Date.now();
-    setManualAnnotations((current) => [...current, {
-      id: crypto.randomUUID(), seriesId: activeSeries.id, pageId: page.id, pageTitle: page.title,
+    const nextAnnotation: ManualAnnotation = {
+      id: editingAnnotationId || crypto.randomUUID(), seriesId: activeSeries.id, pageId: page.id, pageTitle: page.title,
       kind: annotationKind, polygon: annotationPoints, text: annotationText.trim(),
       speakerId: annotationSpeakerId.trim(), speakerKind: annotationSpeakerKind, personId: annotationPersonId.trim(), createdAt: now,
-    }]);
+    };
+    setManualAnnotations((current) => editingAnnotationId
+      ? current.map((item) => item.id === editingAnnotationId ? nextAnnotation : item)
+      : [...current, nextAnnotation]);
     const memoryDb = loadMangaAiMemory();
     saveMangaAiMemory({
       ...memoryDb,
@@ -806,7 +846,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     });
     setAnnotationPoints([]);
     setAnnotationText('');
-    setAnnotationStatus('Разметка сохранена локально как подтверждённая пользователем. Весы модели не изменялись.');
+    setEditingAnnotationId(null);
+    setAnnotationStatus(editingAnnotationId ? 'Подтверждённая разметка обновлена.' : 'Разметка сохранена локально как подтверждённая пользователем. Весы модели не изменялись.');
   };
 
   const exportManualAnnotations = async () => {
@@ -949,7 +990,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               <p className="mt-1 text-[10px] text-[#94A3B8]">Страница не растягивается. Показывается последовательный фрагмент исходника с перекрытием соседних участков.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <select value={trainingPageIndex} onChange={(event) => { setTrainingPageIndex(Number(event.target.value)); setTrainingPageY(0); setAnnotationPoints([]); }} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-1.5 text-[10px] text-white">
+              <select value={trainingPageIndex} onChange={(event) => { setTrainingPageIndex(Number(event.target.value)); setTrainingPageY(0); setAnnotationPoints([]); setEditingAnnotationId(null); }} className="rounded-md border border-[#334155] bg-[#111722] px-2 py-1.5 text-[10px] text-white">
                 {activeSeries?.pages.map((page, index) => <option key={page.id} value={index}>Страница {index + 1}: {page.title}</option>)}
               </select>
               {[1, 2, 3].map((zoom) => (
@@ -1003,17 +1044,20 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={() => setAnnotationPoints((current) => current.slice(0, -1))} disabled={!annotationPoints.length} className="rounded-md border border-[#334155] px-3 py-1.5 text-[10px] text-white disabled:opacity-40">Убрать точку</button>
             <button type="button" onClick={() => setAnnotationPoints([])} disabled={!annotationPoints.length} className="rounded-md border border-[#334155] px-3 py-1.5 text-[10px] text-white disabled:opacity-40">Очистить контур</button>
-            <button type="button" onClick={saveManualAnnotation} disabled={annotationPoints.length < 3} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">Подтвердить область</button>
+            <button type="button" onClick={saveManualAnnotation} disabled={annotationPoints.length < 3} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">{editingAnnotationId ? 'Сохранить изменения' : 'Подтвердить область'}</button>
+            {editingAnnotationId && <button type="button" onClick={cancelAnnotationEdit} className="rounded-md border border-[#334155] px-3 py-1.5 text-[10px] text-white">Отменить правку</button>}
             <button type="button" onClick={() => void exportManualAnnotations()} disabled={!manualAnnotations.length} className="rounded-md border border-[#0F766E] px-3 py-1.5 text-[10px] text-[#99F6E4] disabled:opacity-40">Экспорт набора разметки</button>
           </div>
           <p className="mt-2 text-[9px] leading-relaxed text-[#94A3B8]">Точки ставятся по увеличенному фрагменту, но сохраняются в нормализованных координатах исходной страницы. Шаг прокрутки — 75% высоты фрагмента: перекрытие соседних участков 25%. {annotationStatus}</p>
-          <div className="mt-2 max-h-24 space-y-1 overflow-y-auto">
-            {manualAnnotations.filter((item) => item.seriesId === activeSeries?.id).slice(-12).map((item) => (
-              <div key={item.id} className="flex items-center justify-between gap-2 rounded-md bg-[#080C12] px-2 py-1 text-[9px] text-[#CBD5E1]">
-                <span className="truncate">Стр. {activeSeries?.pages.findIndex((page) => page.id === item.pageId) + 1} · {item.kind} · {item.text || 'область лица'}</span>
-                <button type="button" onClick={() => setManualAnnotations((current) => current.filter((entry) => entry.id !== item.id))} className="text-[#FCA5A5]">Удалить</button>
+          <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+            {manualAnnotations.filter((item) => item.seriesId === activeSeries?.id).map((item) => (
+              <div key={item.id} className={'flex items-center gap-2 rounded-md px-2 py-1 text-[9px] ' + (editingAnnotationId === item.id ? 'bg-[#17345B] text-white' : 'bg-[#080C12] text-[#CBD5E1]')}>
+                <span className="min-w-0 flex-1 truncate">Стр. {activeSeries?.pages.findIndex((page) => page.id === item.pageId) + 1} · {item.kind} · {item.text || 'область лица'}</span>
+                <button type="button" onClick={() => editManualAnnotation(item)} className="shrink-0 text-[#93C5FD]">Править</button>
+                <button type="button" onClick={() => { setManualAnnotations((current) => current.filter((entry) => entry.id !== item.id)); if (editingAnnotationId === item.id) cancelAnnotationEdit(); }} className="shrink-0 text-[#FCA5A5]">Удалить</button>
               </div>
             ))}
+            {manualAnnotations.every((item) => item.seriesId !== activeSeries?.id) && <p className="text-[9px] text-[#64748B]">Для этой манги пока нет сохранённых областей.</p>}
           </div>
         </div>
       )}
