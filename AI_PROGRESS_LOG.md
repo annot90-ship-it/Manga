@@ -750,3 +750,10 @@ C24 AI workflow run 51119834027 и Windows run 51119834136 на последне
 В training/Samples.__getitem__ transcript encoder раньше молча пропускал символы вне фиксированного CHARS. Это могло незаметно превратить подтверждённую вручную строку в другую supervised label. Добавлена `encode_transcript(text, sample_id)`: проверяет полный текст, выдаёт ValueError с sample_id и unsupported glyphs; символы больше не выкидываются тихо. Добавлен test для Russian round-trip и unsupported Latin phrase. Обновлены README и CHANGELOG, версия 1.10.21 → 1.10.22. Модель и production OCR/TTS не менялись.
 
 C24.1 Windows run 51119963250 был отменён новым push до сборки; это не build failure и не success. AI workflow для C24.1 также cancelled как superseded. Проверить актуальные CI на C25 HEAD. Следующий шаг: аудит text metric aggregation (CER по каждому sample vs global total), checkpoint metadata/ONNX alphabet agreement, ONNX parity shape tests. Не запускать обучение без verified multi-group annotations и не выдавать interim installer.
+
+
+## 2026-12-22 — Этап C26: corpus-weighted held-out CER / v1.10.23
+
+CER в C23 trainer усреднял по sample-level rates; короткие и длинные транскрипции получали одинаковый вес. Исправлено: `character_error_counts()` возвращает Levenshtein edit count и normalized reference character count, trainer агрегирует их по test split и считает sum(errors)/sum(reference chars). В отчёт и checkpoint добавлены `character_errors` и `reference_characters`. Добавлен weighted aggregation test, исправлен ожидаемый denominator. Обновлены README, CHANGELOG, версия 1.10.22 → 1.10.23. Model architecture/production OCR/TTS не изменялись.
+
+C25 AI/Windows workflows отменялись при последовательных push; актуальный workflow на C26 HEAD надо проверить, cancellation — superseded status, не pass/fail. Следующий шаг: test report schema и empty-reference behavior; audit checkpoint alphabet and ONNX export metadata parity. Не объявлять модель обученной без human-confirmed multi-group dataset; не выдавать interim build.
