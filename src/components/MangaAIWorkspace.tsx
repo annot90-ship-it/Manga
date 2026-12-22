@@ -14,6 +14,7 @@ type MemoryItem = { id: string; text: string; createdAt: number };
 type ModelStatus = {
   installed: boolean;
   loading: boolean;
+  loaded: boolean;
   downloading: boolean;
   downloadedBytes: number;
   totalBytes: number;
@@ -68,9 +69,23 @@ export const MangaAIWorkspace: React.FC = () => {
     try {
       const response = await fetch('/api/manga-ai/status');
       if (!response.ok) throw new Error('Сервер Manga AI недоступен.');
-      setStatus(await response.json() as ModelStatus);
+      const next = await response.json() as ModelStatus;
+      setStatus(next);
+      if (next.error) setStatusText(next.error);
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось проверить модель.');
+    }
+  };
+
+  const unloadModel = async () => {
+    try {
+      const response = await fetch('/api/manga-ai/unload', { method: 'POST' });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || 'Не удалось освободить память.');
+      setStatusText('Модель выгружена из оперативной памяти. Файл сохранён на диске.');
+      await refreshStatus();
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Не удалось выгрузить модель.');
     }
   };
 
@@ -253,6 +268,9 @@ export const MangaAIWorkspace: React.FC = () => {
               <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Компактная стартовая модель для диалога. Около 429 МБ. Работает локально, без отправки сообщений в облако. Не является ещё обученной визуальной моделью OCR.</p>
               <div className="mt-2 text-[9px] text-[#64748B]">Лицензия Apache-2.0 · Контекст 2048 токенов · до 2 потоков CPU</div>
             </div>
+            {status?.loaded && (
+              <button type="button" onClick={() => void unloadModel()} className="mt-3 w-full rounded-lg border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]">Выгрузить из оперативной памяти</button>
+            )}
             {status?.downloading ? (
               <div className="mt-3">
                 <div className="flex justify-between text-[10px] text-[#CBD5E1]"><span>Загрузка модели</span><span>{progress}%</span></div>
@@ -269,10 +287,10 @@ export const MangaAIWorkspace: React.FC = () => {
 
           <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-white">Память и перенос обучения</div>
+              <div className="text-xs font-semibold text-white">Память и перенос знаний</div>
               <span className="text-[9px] text-[#94A3B8]">{memory.length} записей</span>
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-[#94A3B8]">Сюда сохраняются подтверждённые правила, сведения о персонажах и ваши указания. Память можно перенести в другую установку.</p>
+            <p className="mt-2 text-[10px] leading-relaxed text-[#94A3B8]">Сюда сохраняются подтверждённые правила, сведения о персонажах и ваши указания. Архив переносит знания и диалоги, но не изменяет веса нейросети.</p>
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={exportMemory} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Download className="h-3.5 w-3.5" /> Экспорт .mangaai</button>
               <button type="button" onClick={() => importRef.current?.click()} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Upload className="h-3.5 w-3.5" /> Импорт</button>
