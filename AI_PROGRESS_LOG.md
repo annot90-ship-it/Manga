@@ -646,3 +646,5 @@ C17 / v1.10.13: в BubbleTrainingWorkspace добавлен повторный �
 Текущий tile viewer уже имел 1x/2x/3x zoom, вертикальный шаг 75% (25% overlap), исходные normalized coordinates и export pack. Четыре страницы «Некромант» зарегистрированы в demoSeries и в training/sources/necromant-pages.json. Их split_group — одна серия; не делить страницы между train/validation/test.
 
 Ограничение: это инструмент ручной разметки, не автоматическая генерация ground truth. На данный момент страницы не размечены, модель не обучалась. Перед training нужны подтверждённые транскрипции/полигоны и дополнительные независимые split_group.
+
+C17 refinement: when editing an existing annotation, preserve its original createdAt and do not append a second confirmedExamples record. Only a newly created annotation adds a new confirmation example. Commit: 3e5a389cfbb44d98da6f3219f97b634020fa7975.
