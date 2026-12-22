@@ -660,6 +660,14 @@ async function startServer() {
       message?: unknown;
       history?: Array<{ role?: unknown; text?: unknown }>;
       memory?: unknown[];
+      context?: {
+        series?: {
+          id?: string; title?: string; direction?: string; pageCount?: number;
+          pages?: Array<{ id?: string; index?: number; title?: string; caption?: string; bubbles?: Array<{ speaker?: string; text?: string }> }>;
+        } | null;
+        currentPage?: { id?: string; index?: number; title?: string; caption?: string; bubbles?: Array<{ speaker?: string; text?: string }> } | null;
+        settings?: Record<string, unknown>;
+      };
     };
     const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 2000) : '';
     if (!message) {
@@ -689,21 +697,90 @@ async function startServer() {
               item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
             ).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Manga AI'}: ${String(item.text).slice(0, 700)}`).join('\n')
           : '';
+        const safeContext = body.context && typeof body.context === 'object' ? body.context : {};
+        const series = safeContext.series && typeof safeContext.series === 'object' ? safeContext.series : null;
+        const pages = Array.isArray(series?.pages) ? series.pages.slice(0, 300) : [];
+        const currentPage = safeContext.currentPage && typeof safeContext.currentPage === 'object' ? safeContext.currentPage : null;
+        const settings = safeContext.settings && typeof safeContext.settings === 'object' ? safeContext.settings : {};
+        const toolNames = ['get_current_page_context', 'get_manga_overview', 'search_manga_pages', 'get_user_memory'];
+        const executeTool = (name: string, args: Record<string, unknown>) => {
+          if (name === 'get_current_page_context') {
+            return currentPage || { available: false, message: 'Страница не выбрана.' };
+          }
+          if (name === 'get_manga_overview') {
+            return {
+              seriesTitle: series?.title || 'Манга не выбрана',
+              direction: series?.direction || null,
+              pageCount: pages.length,
+              currentPageIndex: currentPage?.index ?? null,
+              pages: pages.slice(0, 60).map((page) => ({ index: page.index, id: page.id, title: page.title })),
+            };
+          }
+          if (name === 'search_manga_pages') {
+            const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
+            if (!query) return { error: 'Для поиска требуется непустой query.' };
+            const hits = pages.flatMap((page) => {
+              const text = [page.title, page.caption, ...(Array.isArray(page.bubbles) ? page.bubbles.map((bubble) => bubble.text) : [])]
+                .filter((value): value is string => typeof value === 'string').join(' ').toLocaleLowerCase('ru');
+              const at = text.indexOf(query);
+              return at >= 0 ? [{ index: page.index, id: page.id, title: page.title, excerpt: text.slice(Math.max(0, at - 90), Math.min(text.length, at + query.length + 130)) }] : [];
+            }).slice(0, 10);
+            return { query, matchCount: hits.length, hits };
+          }
+          if (name === 'get_user_memory') return memory.slice(-20);
+          return { error: 'Инструмент не разрешён.' };
+        };
         const systemPrompt = [
-          'Ты — Manga AI, локальный русскоязычный помощник внутри программы Manga.',
-          'Отвечай на русском языке, кратко и точно. Учитывай переданную долговременную память как предпочтения и подтверждённые факты пользователя.',
-          'Не утверждай, что обучил нейросеть, просмотрел изображение, изменил файлы или выполнил действие, если это не произошло.',
-          'Если вопрос касается текущего состояния программы или её файлов и данных недостаточно, прямо сообщи об ограничении.',
-          'Ты являешься компактной стартовой языковой моделью; не выдавай себя за специализированную обученную модель распознавания изображений.',
+          'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
+          'У тебя есть инструменты приложения. Используй их, когда вопрос требует сведений о текущей странице, манге, страницах, настройках или сохранённой памяти.',
+          'Протокол: отвечай СТРОГО одним JSON-объектом без Markdown. Для инструмента: {"type":"tool_call","name":"ИМЯ","arguments":{...}}. Для завершения: {"type":"final","answer":"текст"}.',
+          'Разрешённые инструменты: get_current_page_context, get_manga_overview, search_manga_pages (arguments.query), get_user_memory. Не придумывай другие инструменты.',
+          'После получения результата инструмента используй только его фактические данные. Максимум 3 вызова инструментов за ответ.',
+          'Не утверждай, что изменил страницу, обучил веса, распознал изображение или выполнил запись: доступные сейчас инструменты только читают переданный контекст.',
+          'Qwen является языковой моделью, не обученной визуальной OCR-моделью.',
+          'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: series ? { id: series.id, title: series.title, pageCount: series.pageCount } : null, currentPage, settings }),
           memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
         ].filter(Boolean).join('\n\n');
         const session = new LlamaChatSession({
           contextSequence: context.getSequence(),
           systemPrompt,
         });
-        const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'НОВОЕ СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ:\n' + message;
-        const answer = await session.prompt(prompt, { maxTokens: 240, temperature: 0.35 });
-        res.json({ answer: String(answer).trim() });
+        const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + message + '\n\nВерни JSON по протоколу. Если нужен контекст, сначала вызови инструмент.';
+        const toolsUsed: string[] = [];
+        let raw = String(await session.prompt(prompt, { maxTokens: 300, temperature: 0.15 })).trim();
+        let answer = '';
+        for (let step = 0; step < 3; step += 1) {
+          const jsonStart = raw.indexOf('{');
+          const jsonEnd = raw.lastIndexOf('}');
+          let parsed: { type?: string; name?: string; arguments?: Record<string, unknown>; answer?: string } | null = null;
+          if (jsonStart >= 0 && jsonEnd > jsonStart) {
+            try { parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)); } catch { parsed = null; }
+          }
+          if (!parsed || parsed.type !== 'tool_call') {
+            answer = parsed?.type === 'final' && typeof parsed.answer === 'string' ? parsed.answer.trim() : raw;
+            break;
+          }
+          if (typeof parsed.name !== 'string' || !toolNames.includes(parsed.name)) {
+            answer = 'Запрошен неизвестный инструмент. Выполнение запрещено.';
+            break;
+          }
+          const result = executeTool(parsed.name, parsed.arguments || {});
+          toolsUsed.push(parsed.name);
+          raw = String(await session.prompt(
+            'РЕЗУЛЬТАТ ИНСТРУМЕНТА ' + parsed.name + ': ' + JSON.stringify(result) +
+            '\\nИспользуй результат. Если нужны дополнительные данные, вызови следующий разрешённый инструмент; иначе верни {"type":"final","answer":"..."}',
+            { maxTokens: 300, temperature: 0.15 }
+          )).trim();
+        }
+        if (!answer) {
+          const jsonStart = raw.indexOf('{');
+          const jsonEnd = raw.lastIndexOf('}');
+          try {
+            const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as { type?: string; answer?: string };
+            answer = parsed.type === 'final' && typeof parsed.answer === 'string' ? parsed.answer.trim() : raw;
+          } catch { answer = raw; }
+        }
+        res.json({ answer: answer.slice(0, 6000), toolsUsed });
       } finally {
         await context.dispose();
       }
