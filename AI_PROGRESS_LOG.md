@@ -94,3 +94,16 @@
 - Поиск файлов аннотаций/manifest в текущем репозитории Manga не обнаружил готовых совпадений. Это согласуется с аудитом: реального подтверждённого dataset пока нет.
 - Для SHA `12d9119c06467f0833da9db7dd7b14e00fa59944` запрос связанных push workflow runs вернул пустой список; следовательно, CI результат не подтверждён. Локальные синтаксические и training tests также не запускались в этой сессии.
 - Версия приложения не повышалась: добавлены исследовательские инструменты подготовки и обучения, production runtime не менялся.
+
+
+## 2026-12-22 — Этап B2: импорт ручной разметки и тесты качества данных
+
+- Изучен полный Git tree Manga: в репозитории есть скриншоты OCR-ошибок, изображения-примеры и public/ocr-corrections.json, но в базе corrections только одно seed text rule; missedBubbles/frameTemplates/pageSnapshots пусты. Скриншоты не содержат подтверждённых структурированных координат/транскрипций и не могут автоматически стать ground truth.
+- Добавлен `training/import_human_annotations.py`: импорт JSON annotations с пиксельными полигонами, перевод координат в [0,1], привязка к исходным изображениям и split_group. Teacher proposals всегда остаются prediction; неподтверждённые метки остаются needs_review.
+- Добавлена `training/ANNOTATION_FORMAT.md` с форматом ручной разметки и командами импорта.
+- Валидатор `scripts/validate-manga-ai-dataset.mjs` дополнен проверкой, что одна page_id не попадает в несколько split_group.
+- Добавлены `tests/manga-ai-dataset.test.mjs` и `tests/test_manga_ai_importer.py`: защита от утечки страниц, отказ считать teacher prediction обучающей меткой, подтверждение pixel-to-normalized conversion и защита от path traversal.
+- package.json получил команду `test:ai-dataset`; Windows CI дополнен Python 3.11, node tests, py_compile importer/trainer и Python unittest.
+- Локальные тесты в этой среде не выполнялись; ожидается результат GitHub Actions после последнего коммита. Обучение не запускалось: нет реального датасета с подтверждёнными метками. Checkpoint/ONNX отсутствуют.
+- Production OCR/TTS не изменялись; версия приложения остаётся 1.8.0.
+- Следующий шаг: дождаться CI, исправить только обнаруженные ошибки; затем начать фактическую ручную разметку реальных страниц (bubble/text polygons + transcripts + speaker/person IDs) и повторить dataset audit. Не запускать обучение на непроверенных данных.
