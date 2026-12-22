@@ -77,6 +77,17 @@ async function createMainWindow() {
   process.env.NODE_ENV = 'production';
   process.env.PORT = String(port);
   process.env.MANGAREADER_DATA_DIR = app.getPath('userData');
+  const bundledMangaAiModel = path.join(
+    process.resourcesPath,
+    '.manga-ai-model',
+    'qwen2.5-0.5b-instruct-q4_0.gguf'
+  );
+  try {
+    await fs.access(bundledMangaAiModel);
+    process.env.MANGAREADER_MANGA_AI_MODEL_PATH = bundledMangaAiModel;
+  } catch {
+    // Development or recovery fallback: Manga AI can install the model into user data.
+  }
 
   await copyBundledModels(process.env.MANGAREADER_DATA_DIR);
   require(path.join(app.getAppPath(), 'server.cjs'));
