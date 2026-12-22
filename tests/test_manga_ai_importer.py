@@ -32,7 +32,7 @@ class ImportHumanAnnotationsTests(unittest.TestCase):
         import base64
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            png=b"\\x89PNG\\r\\n\\x1a\\n"+b"embedded-test"
+            png=b"\x89PNG\r\n\x1a\n"+b"embedded-test"
             payload={
                 "images":[{
                     "id":"embedded-page","file_name":"pages/embedded.png","width":100,"height":200,
