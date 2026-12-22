@@ -142,3 +142,13 @@ test('current-page OCR execution is proposed and never starts without confirmati
   assert.equal(result.pendingAction?.type, 'run_ocr_page');
   assert.equal((result.pendingAction as { pageId: string }).pageId, 'p1');
 });
+
+
+test('agent settings changes are proposals and are clamped to safe ranges', () => {
+  const result = executeMangaAiAgentTool('propose_agent_settings', {
+    temperature: 4, maxTokens: 900, maxToolCalls: 99, memoryItems: 50,
+  }, { settings: {} }, []);
+  assert.deepEqual((result.pendingAction as { settings: unknown }).settings, {
+    temperature: 0.8, maxTokens: 400, maxToolCalls: 5, memoryItems: 20,
+  });
+});
