@@ -730,3 +730,18 @@ C12: confirmed OCR execution on active page, navigation to page found by agent, 
 CI: last known Ubuntu 51062805039 and Windows 51062805012 both failure without steps/logs. No verified compile/tests/runtime. Need resolve Actions job log/runner issue.
 
 Next: CI + lint/test/Windows build; manual OCR smoke test and undo/redo; agent audit log; then dataset/training/held-out/ONNX/inference. Visual network not trained. No intermediate build.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C14a / пользовательский набор «Некромант»
+
+Исходный HEAD: d19427d91ce2aee0dd8ed0823820bcb7585d4834, main, package version 1.10.8. После коммита C14a обновить SHA/версию по факту.
+
+Пользователь добавил четыре изображения в `Некромант/`: `некро 1.jpg`, `некро 2.jpg`, `некро 3.jpg`, `некро 4.jpg`. Они подключаются в offline app через `public/training-sources/necromant/necromant-1.jpg` ... `necromant-4.jpg` и отдельную серию «Некромант» в `src/data/demoSeries.ts`. Исходные файлы не удалять и не изменять.
+
+В `BubbleTrainingWorkspace.tsx` уже реализован нужный базовый просмотр: 1×/2×/3×, crop полосы по вертикали, шаг 1350 на высоте окна 1800 (25% overlap), canvas сохраняет пропорции. Аннотации привязываются к полной исходной странице. Сначала проверить, что новая серия корректно открывается, затем использовать существующий viewer; не добавлять второй конкурирующий viewer.
+
+В `training/sources/necromant-pages.json` фиксируется source-only manifest. Все четыре страницы — одна source group; нет независимых групп для train/validation/test. Никаких автоматических ground-truth labels из OCR. Ручные polygons/text/speaker/person получают confirmed только после явного подтверждения пользователя.
+
+CI исходного HEAD: Ubuntu AI Tests run 51063824039 failed: один test fixture для propose_dialogue использует персонажа c1 без confirmed:true; production code требует подтверждённую карточку. В тестовой фикстуре поставить confirmed:true, не менять проверку tool. Type-check, OCR tests, dataset tests passed; 20/21 agent tests passed. Windows run 51063824041 был в сборке NSIS после успешных type-check/OCR/dataset tests; проверить конечный статус по Actions.
+
+Следующий технический шаг после C14a: анализировать актуальные GitHub Actions runs, затем продолжить реализацию полноценного агента (tool loop, аудит действий, review/undo для правок, долговременная структурированная память и полный архив). Visual network остаётся не обученной: checkpoint/ONNX и production inference отсутствуют. Не выдавать user build до полного завершения всех критериев master prompt.

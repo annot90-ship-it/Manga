@@ -75,7 +75,7 @@ test('dialogue proposal is tied to the current page and waits for confirmation',
     readerSnapshot: { seriesId: 'series-1', pageId: 'p1', pageTitle: 'Начало', blocks: [] },
   };
   const result = executeMangaAiAgentTool('propose_dialogue', { text: 'Я вернулся', speakerId: 'c1' }, contextWithSnapshot, [], {
-    characters: [{ id: 'c1', name: 'Артём' }],
+    characters: [{ id: 'c1', name: 'Артём', confirmed: true }],
   });
   assert.equal(result.pendingAction?.type, 'save_dialogue');
   assert.equal((result.pendingAction as { pageId: string }).pageId, 'p1');
