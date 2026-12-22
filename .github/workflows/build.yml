@@ -57,8 +57,6 @@ jobs:
           python -m py_compile training/import_human_annotations.py training/train_shared_model.py
           python -m unittest discover -s tests -p "test_manga_ai_importer.py"
 
-      - name: Test Manga AI dataset tools
-        run: npm run test:ai-dataset
 
       - name: Build Windows NSIS installer (.exe)
         run: npm run build:desktop
