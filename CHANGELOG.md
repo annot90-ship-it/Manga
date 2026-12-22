@@ -797,3 +797,10 @@
 - Corrected `training/train_shared_model.py` where the C29 import fallback was accidentally committed with literal `\\n` escape sequences, causing Python SyntaxError during CI `py_compile`.
 - Restored valid multiline `try/except ModuleNotFoundError` import syntax; no training logic, model architecture, production OCR or TTS changed.
 - Version 1.10.26 → 1.10.27. CI rerun is required to confirm the fix.
+
+
+## v1.10.28 — Fix newline literal in evaluation test
+
+- CI log on v1.10.27 revealed the normalization test contained a raw line break inside a quoted Python string, causing `SyntaxError: unterminated string literal`.
+- Replaced it with the intended escaped `\\n` inside the test input; expected normalization behavior unchanged.
+- Version 1.10.27 → 1.10.28. Production OCR/TTS and trainer logic unchanged; rerun CI required.
