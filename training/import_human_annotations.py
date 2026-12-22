@@ -56,7 +56,7 @@ def main():
             except Exception as exc: raise SystemExit(f"Invalid base64 image data: {iid}") from exc
             if not raw or len(raw)>100*1024*1024: raise SystemExit(f"Embedded image size is invalid: {iid}")
             mime=match.group(1)
-            valid=(mime=="png" and raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n")) or (mime=="jpeg" and raw.startswith(b"\\xff\\xd8\\xff")) or (mime=="webp" and raw.startswith(b"RIFF") and raw[8:12]==b"WEBP")
+            valid=(mime=="png" and raw.startswith(b"\x89PNG\r\n\x1a\n")) or (mime=="jpeg" and raw.startswith(b"\xff\xd8\xff")) or (mime=="webp" and raw.startswith(b"RIFF") and raw[8:12]==b"WEBP")
             if not valid: raise SystemExit(f"Embedded image signature does not match MIME type: {iid}")
             target.parent.mkdir(parents=True,exist_ok=True)
             target.write_bytes(raw)
