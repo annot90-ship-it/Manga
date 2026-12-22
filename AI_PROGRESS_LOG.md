@@ -798,3 +798,8 @@ Latest C32 AI Tests run 195 (GitHub run 51122634170, job 157872020982) failed af
 ## 2026-12-22 — C34 / CTC repeated-label alignment guard / v1.10.31
 
 Проверка C33: AI Tests run 200 (51123117372) и Windows Installer run 603 (51123117760) завершились `cancelled`, поэтому pass/build success не подтверждены. Продолжен аудит trainer: прежний CTC guard сравнивал только число символов с числом time steps, но CTC требует дополнительный blank между одинаковыми соседними labels. При image_size=256 доступно 16 шагов; строки с повторами могли иметь невозможное выравнивание и терять text loss через `zero_infinity=True`. `validate_ctc_lengths()` теперь учитывает repeated-label blanks, получает flattened targets и sample IDs в train/validation и held-out test. Добавлен regression test для feasible/infeasible границ. Version 1.10.30 → 1.10.31. Архитектура, production OCR/TTS и UI не менялись. Требуется свежий CI; visual checkpoint/data readiness без изменений.
+
+
+## 2026-12-22 — C35 / evaluation metrics CI corrections / v1.10.32
+
+CI run 51123913199 exposed three issues in Python evaluation tests: binary_mask_iou advertised array-like support but compared nested Python lists directly to float; CER fixture expected punctuation to be ignored although normalize_text only lowercases/collapses whitespace; whitespace test used literal backslash+n instead of an actual newline. Fixed IoU conversion using numpy.asarray after tensor conversion, corrected CER expectation to 1/6 (punctuation remains part of CER), and corrected the fixture newline. Earlier 33 Node agent tests passed in this run. Version 1.10.31 → 1.10.32. Production OCR/TTS and model architecture unchanged. Fresh CI required.
