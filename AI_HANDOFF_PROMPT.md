@@ -597,3 +597,16 @@ C1: agent loop, context выбранной манги/страницы/settings,
 6. После получения достаточного датасета — запускать training, held-out evaluation, checkpoint/ONNX и проверять production inference. Не переключать production OCR на невалидированную модель.
 
 Критически важно: текущий Qwen остаётся текстовым LLM, а не визуальной нейросетью. Полноценный автономный Manga AI ещё не готов. Не создавать version tag и не передавать пользователю промежуточные сборки. Workflow должен публиковать релиз только по явному version tag после завершения требований MASTER PROMPT.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C4 / внутренняя версия 1.9.3 (2026-12-22)
+
+Текущий кодовый HEAD: a007869b3cca52bb0f7c5969111c1ba0db8955d1, main. После него добавлены только журнальные записи; смотри актуальный HEAD в GitHub.
+
+C1/C2: agent loop и tool registry, контекст манги/страницы/OCR, подтверждаемые memory/correction/character/dialogue actions, structured character/dialogue memory, .mangaai v2 SHA-256 и merge.
+C3: ручной polygon annotation editor в BubbleTrainingWorkspace, экспорт image-embedded annotation JSON, Python importer, face-only annotations и training support.
+C4: search_character_dialogues и реально применяемые agent settings (temperature/maxTokens/maxToolCalls/memoryItems); CPU 2 threads/context 2048 фиксированы.
+
+Следующий шаг C5: получить реальный успешный CI с логами на актуальном HEAD. Последний доступный run 51058545062 — failure без steps/logs, причина не установлена; не выдумывать ошибку. После CI — archive integrity/merge tests, единый локальный annotation→manifest→validator workflow, robust tool-call parsing, адресные OCR actions, затем visual face model/inference and training on confirmed data.
+
+Внимание: v1.8.3 старого C0.2 commit был автоматически опубликован старым workflow до release gate; это не готовый агент и не выдавать как результат. Теперь релиз публикуется только по явному tag v*. Не создавать version tag до полной готовности. Не передавать пользователю промежуточные сборки.
