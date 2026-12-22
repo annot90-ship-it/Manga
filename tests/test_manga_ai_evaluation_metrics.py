@@ -1,0 +1,34 @@
+import unittest
+
+from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text
+
+
+class MangaAIEvaluationMetricsTests(unittest.TestCase):
+    def test_unicode_character_edit_distance(self):
+        self.assertEqual(edit_distance("кот", "кит"), 1)
+        self.assertEqual(character_error_rate("Привет, мир!", "привет мир"), 1 / 11)
+
+    def test_text_normalization_and_empty_reference(self):
+        self.assertEqual(normalize_text("  ДВЕ   строки\n текста "), "две строки текста")
+        self.assertEqual(character_error_rate("", ""), 0.0)
+        self.assertEqual(character_error_rate("", "лишнее"), 1.0)
+
+    def test_ctc_greedy_removes_blanks_and_repeated_runs(self):
+        import torch
+        # blank, а, а, blank, а, б, б -> "ааб"
+        indices = torch.tensor([0, 1, 1, 0, 1, 2, 2])
+        logits = torch.nn.functional.one_hot(indices, num_classes=3).float()
+        self.assertEqual(greedy_ctc_decode(logits, ["а", "б"]), "ааб")
+
+    def test_mask_iou_handles_overlap_and_empty_union(self):
+        self.assertEqual(binary_mask_iou([[1, 0], [1, 0]], [[1, 1], [0, 0]]), 1 / 3)
+        self.assertEqual(binary_mask_iou([[0, 0]], [[0, 0]]), 1.0)
+
+    def test_accuracy_reports_count_and_correct(self):
+        self.assertEqual(accuracy([1, 2, 2], [1, 1, 2]), (2, 3))
+        with self.assertRaises(ValueError):
+            accuracy([1], [1, 2])
+
+
+if __name__ == "__main__":
+    unittest.main()
