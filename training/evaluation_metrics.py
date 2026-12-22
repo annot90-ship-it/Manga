@@ -1,5 +1,6 @@
 """Held-out evaluation metrics for MangaNet, independent of the training loop."""
 import re
+import numpy as np
 
 
 def normalize_text(value):
@@ -52,6 +53,8 @@ def binary_mask_iou(prediction, target, threshold=0.5):
         prediction = prediction.detach().cpu().numpy()
     if hasattr(target, "detach"):
         target = target.detach().cpu().numpy()
+    prediction = np.asarray(prediction)
+    target = np.asarray(target)
     predicted = prediction >= threshold
     expected = target >= threshold
     intersection = int((predicted & expected).sum())
