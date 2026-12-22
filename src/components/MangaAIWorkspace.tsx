@@ -358,7 +358,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const confirmAgentAction = () => {
     if (!pendingAction || agentOcrRunning) return;
     if (pendingAction.type === 'run_ocr_page') {
-      void runAgentOcr(pendingAction);
+      const action = pendingAction;
+      setPendingAction(null);
+      void runAgentOcr(action);
+      return;
     } else if (pendingAction.type === 'update_agent_settings') {
       setAiSettings(pendingAction.settings);
       setStatusText('Настройки Manga AI обновлены и сохранены.');
