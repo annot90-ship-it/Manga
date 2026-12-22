@@ -847,3 +847,12 @@ C18 устраняет ложное `trainable: true`: валидатор теп
 C18 Windows run `51113231302` отменён при NSIS build из-за последующих push; не считать сборку завершённой. C18 AI test run `51113231218` SUCCESS, но новый HEAD требует собственного CI. Проверить latest push runs для HEAD `8f9f9c5ffbe12237e21660237299308ade6af1b2`.
 
 Не заявлять visual AI готовой: нет реальных размеченных страниц в достаточном количестве, checkpoint/ONNX/held-out evaluation нет. Четыре страницы «Некроманта» остаются одной split_group. Production OCR/TTS не менялись. Следующий шаг: дождаться CI C19; при успехе продолжить сквозной аудит архива и agent workflows, затем разработать и проверить held-out evaluation/export path для общей visual model. Не выдавать промежуточные сборки пользователю.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C20 / импорт истории .mangaai
+
+Репозиторий annot90-ship-it/Manga, ветка main, версия 1.10.16. C20 исправляет повторное дублирование истории при многократном импорте одного .mangaai: исходные message IDs и timestamps сохраняются; сообщения объединяются идемпотентно; legacy entries без ID получают стабильный fallback key. Добавлены regression tests в tests/manga-ai-archive.test.ts.
+
+Текущая версия C20 ещё не прошла CI/Windows build на момент создания этой записи. Последний AI test run для предыдущего HEAD завершился SUCCESS; последний Windows workflow был отменён до checkout, артефактов нет.
+
+Следующий шаг: проверить свежие AI и Windows workflows для C20. Затем продолжить end-to-end audit agent tool planner, confirm/execute, conversation/memory persistence, archive restore и training/export/inference path. Не объявлять visual AI обученной: подтверждённого multi-group dataset, checkpoint/ONNX и held-out metrics нет. Не выдавать промежуточную сборку.
