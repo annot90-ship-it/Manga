@@ -72,3 +72,13 @@ test('mangaai v2 validates optional action journal and persistent OCR undo snaps
   (invalid.actionLog[0] as { status: string }).status = 'unknown';
   assert.equal(validateMangaAiArchivePayload(invalid), false);
 });
+
+test('mangaai v2 accepts allowlisted undo snapshots and rejects unknown undo kinds', () => {
+  const valid = { format: 'manga-ai-memory', version: 2, memory: [], conversation: [],
+    actionLog: [{ id: 'a1', timestamp: 1, actionType: 'memory_note_add', status: 'confirmed', summary: 'Добавлена заметка',
+      undoData: { kind: 'memory_note_add', item: { id: 'm1', text: 'Правило', createdAt: 1 } } }] };
+  assert.equal(validateMangaAiArchivePayload(valid), true);
+  const invalid = structuredClone(valid);
+  (invalid.actionLog[0] as { undoData: { kind: string } }).undoData.kind = 'arbitrary';
+  assert.equal(validateMangaAiArchivePayload(invalid), false);
+});
