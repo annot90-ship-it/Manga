@@ -1,6 +1,6 @@
 import unittest
 
-from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_counts, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text\nfrom training.train_shared_model import encode_transcript, validate_ctc_lengths, CHAR
+from training.evaluation_metrics import accuracy, binary_mask_iou, character_error_counts, character_error_rate, edit_distance, greedy_ctc_decode, normalize_text\nfrom training.train_shared_model import encode_transcript, validate_ctc_lengths, CHAR, collate
 
 
 class MangaAIEvaluationMetricsTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class MangaAIEvaluationMetricsTests(unittest.TestCase):
         self.assertEqual(binary_mask_iou([[1, 0], [1, 0]], [[1, 1], [0, 0]]), 1 / 3)
         self.assertEqual(binary_mask_iou([[0, 0]], [[0, 0]]), 1.0)
 
-    def test_ctc_length_validation_rejects_impossible_targets(self):\n        validate_ctc_lengths([4, 12], 16, [\"short\", \"long\"])\n        with self.assertRaisesRegex(ValueError, \"sample-too-long\"):\n            validate_ctc_lengths([17], 16, [\"sample-too-long\"])\n\n    def test_transcript_encoding_rejects_silent_character_loss(self):\n        encoded = encode_transcript(\"Ёж, кот!\", \"sample-ru\")\n        self.assertEqual(\"\".join(next(key for key, value in CHAR.items() if value == index) for index in encoded), \"ёж, кот!\")\n        with self.assertRaisesRegex(ValueError, \"sample-latin\"):\n            encode_transcript(\"hello\", \"sample-latin\")\n\n    def test_accuracy_reports_count_and_correct(self):
+    def test_training_collate_preserves_sample_ids_for_ctc_errors(self):\n        import torch\n        batch = [(torch.zeros(3, 4, 4), torch.zeros(1, 4, 4), torch.tensor(0), torch.tensor([1, 2]), torch.tensor(0), torch.tensor(0), "page-a-region-1"), (torch.zeros(3, 4, 4), torch.zeros(1, 4, 4), torch.tensor(0), torch.tensor([1]), torch.tensor(0), torch.tensor(0), "page-b-region-2")]\n        result = collate(batch)\n        self.assertEqual(result[-1], ["page-a-region-1", "page-b-region-2"])\n\n    def test_ctc_length_validation_rejects_impossible_targets(self):\n        validate_ctc_lengths([4, 12], 16, [\"short\", \"long\"])\n        with self.assertRaisesRegex(ValueError, \"sample-too-long\"):\n            validate_ctc_lengths([17], 16, [\"sample-too-long\"])\n\n    def test_transcript_encoding_rejects_silent_character_loss(self):\n        encoded = encode_transcript(\"Ёж, кот!\", \"sample-ru\")\n        self.assertEqual(\"\".join(next(key for key, value in CHAR.items() if value == index) for index in encoded), \"ёж, кот!\")\n        with self.assertRaisesRegex(ValueError, \"sample-latin\"):\n            encode_transcript(\"hello\", \"sample-latin\")\n\n    def test_accuracy_reports_count_and_correct(self):
         self.assertEqual(accuracy([1, 2, 2], [1, 1, 2]), (2, 3))
         with self.assertRaises(ValueError):
             accuracy([1], [1, 2])
