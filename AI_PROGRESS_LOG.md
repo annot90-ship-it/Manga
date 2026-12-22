@@ -422,3 +422,21 @@
 5. Проверить реальный agent loop на Qwen Windows, включая invalid JSON, max tool calls, memory overflow, latency.
 6. Получить несколько размеченных независимых глав, запустить train/validation/test, held-out evaluation, ONNX export и production inference.
 7. Не выдавать промежуточную сборку.
+
+
+## 2026-12-22 — Этап C9: доступ к OCR correction memory и missed-bubble records
+
+- Инструмент get_ocr_corrections расширен: агент получает последние 50 text rules, frame templates, missedBubbles и число ignoredRegions. Клиент ограничивает передаваемые данные последними 100 записями.
+- Добавлены unit assertions для missedBubble и ignoredRegion результатов.
+- package.json version: 1.9.9 (внутренняя dev-версия).
+
+Коммиты:
+- tool data shape: edb8e27721497add3d2a5219cdf8691ad966eeab
+- server context: 654136936f14326d4046095d51793c04a8c06685
+- UI payload: ef25a99c1b481423f2a8c176f6c0ba9fb4113081
+- tests: 6f634623de4cee7bd406dd0f8239cd5f1e19e3e0
+- package 1.9.9: d0b633db4620179549d0c46aea2f8169945d9c09
+
+Проверки: GitHub Actions run для commit d0b633db4620179549d0c46aea2f8169945d9c09 не возвращён. Последний run 51060703914 завершился failure без steps/logs, повторный запуск также не предоставил подтверждённого результата. CI не считается успешным.
+
+Следующий шаг C10: получить реальный доступ к runner/логу; проверить сборку и все тесты; закончить атомарный import/export; добавить UI для review missedBubbles и tools для confirmed samples; проверить tool loop на реальной Qwen модели; далее визуальное обучение и production inference. Не выпускать промежуточную сборку.
