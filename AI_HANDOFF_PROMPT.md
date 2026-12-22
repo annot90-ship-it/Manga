@@ -567,3 +567,16 @@ B3: BubbleTrainingWorkspace preview увеличивает локальные cr
 - Изменения описаны в `CHANGELOG.md` и `AI_PROGRESS_LOG.md`.
 - Следующий шаг: проверить Actions run на новом HEAD. Если `lint` пройдёт, дождаться OCR/AI tests и Windows NSIS + ZIP packaging. Если появится новая ошибка — брать её из job logs и исправлять только точную причину.
 - Не заявлять готовность сборки, пока workflow не завершён `success` и не проверены Release assets. Даже успешная упаковка ещё не подтверждает runtime-тест чата на реальном ПК.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C1, внутренняя версия 1.8.6 (2026-12-22)
+
+HEAD после последнего исправления типов: 51e7e5722a7afcc72fa9783f5918636f01236462, ветка main.
+
+Реализовано: реальный контекст Manga/страницы/настроек в AI; OCR snapshot из ReaderWorkspace; серверный agent loop с белым списком tools; поиск по OCR и страницам; подтверждаемые действия записи памяти и OCR correction; отдельный test file для registry; CI включает test:ai-agent. См. конец AI_PROGRESS_LOG.md для полного списка коммитов C1.
+
+Не считать готовым: агент пока не управляет всем приложением; нет полноценной базы персонажей/лиц, полного toolset OCR/editor, AI settings catalog, полного .mangaai backup/restore, обученной visual network, checkpoint/ONNX и production visual inference. Qwen остаётся только LLM. Реальный запуск модели и tool calls ещё не проверены на Windows.
+
+Release gate: workflow публикует релиз/ссылки/artifact только на явном теге v*. Не создавать такой тег, пока все требования MASTER PROMPT не выполнены. Не передавать пользователю промежуточные сборки.
+
+Следующий шаг: дождаться CI на HEAD 51e7e5722a7afcc72fa9783f5918636f01236462; при ошибке исправить только подтверждённую причину. Затем начать C2 — долговременная структурированная память персонажей/реплик и полная версионированная .mangaai backup/restore, с integrity/hash и безопасным merge. Дальше — инструменты агента для подтверждённых действий приложения, настройки, dataset annotation/training and visual inference. Не просить пользователя тестировать до единой итоговой сборки.
