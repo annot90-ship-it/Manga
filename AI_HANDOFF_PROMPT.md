@@ -903,3 +903,12 @@ Repo `annot90-ship-it/Manga`, main, version 1.10.21. C24 added ONNX exporter/par
 Commits: C24 exporter `314a293`; contract test `e238c03`; output-shape assertion `e1a8b14`; README `c56f1b4`; v1.10.20 `c1e5bad`; changelog `648440f`; progress `a5f44cb`; handoff `17b7b45`; import fix `025f752`; test cleanup `e0f6d66`; v1.10.21 `453c340`; changelog `ee0eeb5`. Verify latest HEAD after progress/handoff updates.
 
 C24 workflow runs 51119834027 AI and 51119834136 Windows were pending at last check. Need current CI results; no claim success until finished and installer artifact verified. Next technical step: inspect CTC alphabet/decoder compatibility and ONNX dynamic axes/checkpoint metadata, then add reliable tests. No approved confirmed annotations from 3+ independent split_group and no trained checkpoint exist; do not run training on screenshots or teacher output, do not claim visual OCR quality, do not integrate into production OCR. Keep production OCR/TTS unchanged. No interim build for user testing.
+
+
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — C25 / strict CTC alphabet validation
+
+Repo `annot90-ship-it/Manga`, main, version 1.10.22. C24 ONNX exporter/parity harness (`training/export_onnx_and_check_parity.py`) added, but not executed on a trained checkpoint. C24.1 fixed trainer import so direct script and package tests both resolve evaluation_metrics. C25 added `encode_transcript(text, sample_id)` to `training/train_shared_model.py`; unsupported symbols are rejected with sample ID instead of silently dropped from confirmed transcript. Added regression test in `tests/test_manga_ai_evaluation_metrics.py`; README/CHANGELOG/package version updated.
+
+C25 commits: trainer `c0ff368`; test `af00406`; version `0d704ed`; changelog `a1e9bb4`; README `43b05f1`; progress/handoff to be checked after updates. Latest HEAD expected progress/handoff.
+
+C24.1 Windows run 51119963250 cancelled by newer push before build; AI run superseded/cancelled. Check fresh C25 CI results, do not describe cancellation as failure or success. Continue audit CER aggregation, checkpoint metadata and ONNX alphabet consistency. No confirmed annotations from 3+ independent split_group or trained checkpoint. No fake labels, no production visual OCR integration, keep existing OCR/TTS unchanged, no intermediate build for user testing.
