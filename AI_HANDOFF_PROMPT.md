@@ -628,3 +628,14 @@ C4: search_character_dialogues и реально применяемые agent se
 - Только после выполнения MASTER PROMPT создать version tag и выдать один итоговый installer.
 
 Текущий ИИ ещё НЕ полноценный автономный продукт: Qwen — текстовый LLM; визуальная модель не обучена, нет checkpoint/ONNX/production visual inference и полного toolset. Не выдавать промежуточную сборку и не называть систему готовой.
+
+
+# АКТУАЛЬНАЯ ПЕРЕДАЧА — C6 / внутренняя версия 1.9.5 (2026-12-22)
+
+Кодовый HEAD после C6: 612c52013e39824b23171d6d6e4f9d8a282bccbf, main. После него обновляются только документы/логи.
+
+Сделано: C1-C5 agent tools/context/confirmed writes/structured memory/polygon training annotation/importer/agent settings; C6 вынес SHA-256 .mangaai v2 в mangaAiArchive.ts и добавил checksum/tamper/legacy v1 tests. package version 1.9.5.
+
+Следующий шаг C7: строгая schema validation и атомарный import .mangaai; annotation pack end-to-end до JSONL manifest + dataset validator; реальные CI и runtime checks; затем визуальная модель, обучение, held-out evaluation, checkpoint/ONNX, production inference.
+
+Последний доступный workflow ранее завершался failure без steps/logs; для HEAD 612c52013e39824b23171d6d6e4f9d8a282bccbf необходимо получить реальный CI. Не заявлять успешную сборку без результатов. Qwen остаётся текстовым LLM; визуальная сеть не обучена. Не выпускать промежуточные сборки и не создавать version tag до полной готовности.
