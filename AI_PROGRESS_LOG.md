@@ -716,3 +716,12 @@ CI C18 для предыдущего HEAD был отменён новым push 
 Исправление: после обучения trainer загружает лучший validation checkpoint, выполняет отдельный no-grad проход по test split, считает общий multitask loss и записывает held_out_test_loss и held_out_test_samples в checkpoint metadata и training-report.json. Test split не используется для обучения и выбора checkpoint. Статус теперь EVALUATED_LOSS_ONLY.
 
 Ограничение: loss-only оценка не заменяет CER/WER, детекционные метрики, speaker/person metrics и регрессионный набор; ONNX экспорт и application inference не реализованы/не проверены этим этапом. Реальное обучение не запускалось — нет подтверждённого датасета. Версия 1.10.17 → 1.10.18.
+
+
+## 2026-12-22 — Этап C23: held-out OCR и multitask метрики / v1.10.19
+
+После C22 test split оценивался только общим loss. Добавлен `training/evaluation_metrics.py`: Unicode character edit distance/CER с нормализацией регистра и пробелов, greedy CTC decode (blank=0), бинарный mask IoU и helper accuracy с явным количеством меток. Trainer теперь считает на независимом test split после загрузки checkpoint, выбранного по validation loss: CER, mask IoU, region-kind accuracy, speaker/person accuracy только по confirmed IDs, а также sample counts. Если speaker/person в test не размечены, соответствующая accuracy остаётся null, без фиктивных значений. Checkpoint и report сохраняют `held_out_metrics`, статус `EVALUATED_WITH_TASK_METRICS`.
+
+Добавлен `tests/test_manga_ai_evaluation_metrics.py` на Unicode edit distance/CER, normalization, пустой transcript, CTC blank/repeat collapse, mask IoU и accuracy shape/count. Обновлены training README и CHANGELOG. Версия 1.10.18 → 1.10.19. Production OCR/TTS не менялись.
+
+Текущий этап committed в GitHub, но C23 AI CI/Windows build ещё не проверены. Не запускать training на неподтверждённых изображениях и не заявлять production readiness: реальных annotations из 3+ независимых split_group пока нет; checkpoint/ONNX/parity/application visual inference отсутствуют. Следующий шаг: проверить C23 CI и test metrics на synthetic unit cases, затем аудит ONNX export/parity (не включать ONNX в приложение без корректной parity и quality gate). Не выдавать промежуточную сборку.
