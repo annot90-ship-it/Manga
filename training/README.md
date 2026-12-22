@@ -81,3 +81,15 @@ node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl train
 ## Held-out test pass (C22)
 
 The trainer selects the checkpoint using validation loss only, then reloads that selected checkpoint and performs one no-gradient pass over the independent test split. It stores `held_out_test_loss` and `held_out_test_samples` in both the checkpoint metadata and `training-report.json`, with `test_status: EVALUATED_LOSS_ONLY`. The test split is not used for optimization or checkpoint selection. This is a loss-only measurement, not an OCR accuracy or production-quality claim; character error rate, region metrics, speaker/person metrics, ONNX export and application inference tests remain required.
+
+
+## Held-out task metrics (C23)
+
+After selecting and reloading the best checkpoint by validation loss, the trainer evaluates the independent test split without gradients and reports:
+
+- character_error_rate: character-level Levenshtein error after lowercase/whitespace normalization, decoded by greedy CTC (class 0 is blank).
+- region_mask_iou: mean binary IoU between predicted mask logits (threshold 0.5) and ground-truth masks.
+- region_kind_accuracy: accuracy for the seven region labels.
+- speaker_accuracy and person_accuracy: accuracy only over rows with confirmed IDs; report null when that task has no labeled test samples, alongside its sample count.
+
+Metrics are saved as held_out_metrics in the checkpoint and training-report.json; status is EVALUATED_WITH_TASK_METRICS. They are raw held-out metrics, not a production readiness claim. A tiny dataset, absent labels, and the current baseline architecture can produce misleadingly weak or incomplete scores. ONNX export/parity, application inference tests and real confirmed annotations remain required.
