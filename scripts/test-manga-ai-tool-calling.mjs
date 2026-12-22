@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getLlama, LlamaChatSession, defineChatSessionFunction, LlamaLogLevel } from 'node-llama-cpp';
+import { getLlama, LlamaChatSession, defineChatSessionFunction, LlamaLogLevel, QwenChatWrapper } from 'node-llama-cpp';
 
 const root = process.cwd();
 const modelPath = path.join(root, '.manga-ai-model', 'qwen2.5-0.5b-instruct-q4_0.gguf');
@@ -21,6 +21,7 @@ try {
   try {
     const session = new LlamaChatSession({
       contextSequence: context.getSequence(),
+      chatWrapper: new QwenChatWrapper(),
       systemPrompt: 'Это проверка реального вызова функций. Чтобы получить секретный токен, обязательно вызови функцию get_test_value. Не выдумывай токен.',
     });
     const functions = {
@@ -38,8 +39,8 @@ try {
       { maxTokens: 96, temperature: 0, functions },
     )).trim();
 
-    if (!called) throw new Error('Qwen не вызвала зарегистрированную функцию get_test_value.');
-    if (!answer.includes(token)) throw new Error('Qwen вызвала функцию, но не вернула токен из результата.');
+    if (!called) throw new Error('Qwen не вызвала зарегистрированную функцию get_test_value. Ответ модели: ' + answer);
+    if (!answer.includes(token)) throw new Error('Qwen вызвала функцию, но не вернула токен из результата. Ответ модели: ' + answer);
     process.stdout.write('[ok] Qwen native function calling: handler invoked and tool result returned.\n');
   } finally {
     await context.dispose();

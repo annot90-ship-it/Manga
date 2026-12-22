@@ -697,7 +697,7 @@ async function startServer() {
       const model = await getMangaAiModel();
       const context = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
       try {
-        const { LlamaChatSession, defineChatSessionFunction } = await import('node-llama-cpp');
+        const { LlamaChatSession, defineChatSessionFunction, QwenChatWrapper } = await import('node-llama-cpp');
         const agentSettings = body.agentSettings || {};
         const temperature = typeof agentSettings.temperature === 'number' ? Math.max(0.05, Math.min(0.8, agentSettings.temperature)) : 0.15;
         const maxTokens = typeof agentSettings.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, agentSettings.maxTokens))) : 300;
@@ -770,6 +770,7 @@ async function startServer() {
         const session = new LlamaChatSession({
           contextSequence: context.getSequence(),
           systemPrompt,
+          chatWrapper: new QwenChatWrapper(),
         });
         const prompt = (history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history + '\n\n' : '') + 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + message;
         const answer = String(await session.prompt(prompt, { maxTokens, temperature, functions })).trim();
