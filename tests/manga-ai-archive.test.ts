@@ -24,6 +24,17 @@ const payload = () => ({
   agentSettings: { temperature: 0.15, maxTokens: 300, maxToolCalls: 3, memoryItems: 12 },
 });
 
+test('v2 archive accepts new visual annotation kinds for training memory', async () => {
+  const archive = await createMangaAiArchive({
+    ...payload(),
+    manualAnnotations: [
+      { id: 'glyphs', seriesId: 's1', pageId: 'p1', kind: 'text_glyphs', polygon: [[0.1, 0.1], [0.8, 0.1], [0.8, 0.4]], text: 'Слово' },
+      { id: 'ignore', seriesId: 's1', pageId: 'p1', kind: 'ignore_region', polygon: [[0.1, 0.5], [0.8, 0.5], [0.8, 0.8]], text: '' },
+    ],
+  });
+  assert.equal(validateMangaAiArchivePayload(archive), true);
+});
+
 test('v2 archive checksum verifies and detects payload changes', async () => {
   const archive = await createMangaAiArchive(payload());
   assert.equal(validateMangaAiArchivePayload(archive), true);

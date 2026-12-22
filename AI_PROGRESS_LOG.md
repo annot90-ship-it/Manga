@@ -1,3 +1,9 @@
+## 2026-12-22 — C45 / тесты новых visual classes и архива / v1.10.42
+
+Аудит после C43/C44 выявил устаревшую фикстуру в `test_manga_ai_onnx_export_contract.py`: она ожидала 7 классов, хотя общий `KINDS` теперь содержит 9. Размер головы проверяется относительно `len(KINDS)`. Добавлены archive test для `text_glyphs`/`ignore_region` и dataset-validator test, подтверждающий, что пустая транскрипция ignore-region является trainable visual label. Version 1.10.41 → 1.10.42.
+
+Следующий шаг: проверить актуальные AI Tests/Windows Installer workflow; C43 Windows run был отменён новым push, C43 AI Tests ещё выполнялся при последней проверке. Проверить C45 test results; не выпускать installer до зелёного CI. Production OCR/TTS не менялись, trained checkpoint/full-page inference отсутствуют.
+
 ## 2026-12-22 — C44 / визуальная память подключена к Manga AI chat / v1.10.41
 
 Исправлена совместимость архива `.mangaai` с новыми классами C43: валидатор теперь принимает `text_glyphs` и `ignore_region`, иначе архив с новыми ручными метками отклонялся бы при импорте. В контекст локального диалогового агента передаются ограниченные последние 100 ручных annotations; добавлен read-only tool `get_visual_training_annotations`, который возвращает только области активной страницы, агрегированные количества классов и person ID. Добавлены описание/JSON schema инструмента и тест на фильтрацию по pageId и выдачу face/ignore labels. Изменение не запускает OCR, не редактирует labels и не утверждает, что визуальная сеть обучена. Версия 1.10.40 → 1.10.41.

@@ -44,6 +44,11 @@ test("confirmed face-only annotations count as trainable visual samples",()=>{
  assert.equal(report.confirmed_transcripts,0);assert.equal(report.trainable_samples,3);assert.equal(report.trainable,true);
 });
 
+test("confirmed ignore regions count as trainable visual samples without transcript",()=>{
+ const run=runValidator(["chapter-a","chapter-b","chapter-c"].map((group,i)=>row("ignore-"+i,{split_group:group,region:{kind:"ignore_region",polygon:[[0,0],[1,0],[1,1]]},transcript:{text:"",status:"confirmed"}})));
+ assert.equal(run.status,0,run.stderr);
+ assert.equal(JSON.parse(run.stdout).trainable_samples,3);
+});
 
 test("validator rejects teacher proposals forged as user-confirmed ground truth",()=>{
  const run=runValidator([row("forged",{source:{kind:"teacher_proposal",reference:"teacher",confirmed_by_user:true}})]);
