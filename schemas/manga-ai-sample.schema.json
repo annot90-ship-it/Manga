@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manga AI multi-task sample",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "sample_id",
+    "page_id",
+    "image",
+    "split_group",
+    "region",
+    "transcript",
+    "source"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "sample_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "page_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "image": {
+      "type": "string",
+      "minLength": 1
+    },
+    "split_group": {
+      "type": "string",
+      "minLength": 1
+    },
+    "region": {
+      "type": "object",
+      "required": [
+        "kind",
+        "polygon"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "speech_bubble",
+            "spiky_bubble",
+            "narrator_panel",
+            "system_panel",
+            "free_text",
+            "face",
+            "unknown"
+          ]
+        },
+        "polygon": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "tail_polygon": {
+          "type": "array"
+        },
+        "text_polygon": {
+          "type": "array"
+        }
+      }
+    },
+    "transcript": {
+      "type": "object",
+      "required": [
+        "text",
+        "status"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "needs_review",
+            "prediction",
+            "rejected"
+          ]
+        },
+        "language": {
+          "const": "ru"
+        }
+      }
+    },
+    "speaker": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "character",
+            "narrator",
+            "system",
+            "unknown"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "needs_review",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "person": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "needs_review",
+            "unknown"
+          ]
+        },
+        "age_category": {
+          "enum": [
+            "young",
+            "adult",
+            "elderly",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "kind",
+        "reference",
+        "confirmed_by_user"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "user_annotation",
+            "user_correction",
+            "imported_annotation",
+            "teacher_proposal"
+          ]
+        },
+        "reference": {
+          "type": "string"
+        },
+        "confirmed_by_user": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    }
+  }
+}
