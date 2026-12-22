@@ -87,7 +87,7 @@ export function executeMangaAiAgentTool(
     const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase('ru').slice(0, 120) : '';
     const characterId = typeof args.characterId === 'string' ? args.characterId : '';
     if (!query && !characterId) return { result: { error: 'Укажите текст поиска или ID персонажа.' } };
-    const dialogues = (structuredMemory?.dialogues || []).filter((item) =>
+    const dialogues = (structuredMemory?.dialogues || []).filter((item) => item.confirmed === true &&
       (!query || item.text.toLocaleLowerCase('ru').includes(query)) &&
       (!characterId || item.speakerId === characterId)
     ).slice(-30);
@@ -95,8 +95,9 @@ export function executeMangaAiAgentTool(
   }
   if (name === 'get_character_memory') {
     return { result: {
-      characters: (structuredMemory?.characters || []).slice(-100),
-      dialogues: (structuredMemory?.dialogues || []).slice(-100),
+      characters: (structuredMemory?.characters || []).filter((item) => item.confirmed === true).slice(-100),
+      dialogues: (structuredMemory?.dialogues || []).filter((item) => item.confirmed === true).slice(-100),
+      needsReviewCount: (structuredMemory?.characters || []).filter((item) => item.confirmed !== true).length + (structuredMemory?.dialogues || []).filter((item) => item.confirmed !== true).length,
     } };
   }
   if (name === 'propose_dialogue') {
@@ -104,7 +105,7 @@ export function executeMangaAiAgentTool(
     const snapshot = context.readerSnapshot;
     if (!text || !snapshot?.pageId) return { result: { error: 'Для сохранения реплики нужны текст и текущая страница.' } };
     const speakerId = typeof args.speakerId === 'string' ? args.speakerId : null;
-    const speakerExists = speakerId && (structuredMemory?.characters || []).some((character) => character.id === speakerId);
+    const speakerExists = speakerId && (structuredMemory?.characters || []).some((character) => character.id === speakerId && character.confirmed === true);
     if (speakerId && !speakerExists) return { result: { error: 'Указанный ID персонажа отсутствует в памяти.' } };
     const action: MangaAiPendingAction = {
       type: 'save_dialogue', text, speakerId,
