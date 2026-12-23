@@ -1,3 +1,4 @@
+import { readMangaAiData, writeMangaAiData } from './mangaAiUnifiedStore';
 import {
   analyzeDialogueLine,
   collapseOcrRepetitionLoops,
@@ -954,9 +955,7 @@ function normalizeDb(parsed: Partial<OcrCorrectionsDatabase> | null | undefined)
 export function loadCorrectionsDb(): OcrCorrectionsDatabase {
   if (typeof window === 'undefined') return createEmptyDb();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyDb();
-    return normalizeDb(JSON.parse(raw) as Partial<OcrCorrectionsDatabase>);
+    return normalizeDb(readMangaAiData<Partial<OcrCorrectionsDatabase> | null>(STORAGE_KEY, null));
   } catch {
     return createEmptyDb();
   }
@@ -970,7 +969,7 @@ export function saveCorrectionsDb(db: OcrCorrectionsDatabase): void {
       version: 2,
       updatedAt: Date.now(),
     };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    if (!writeMangaAiData(STORAGE_KEY, next)) return;
     emitChange();
   } catch {
     // ignore storage quota errors
