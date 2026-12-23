@@ -95,17 +95,21 @@ test('one canonical annotation package carries the entire shared dataset', () =>
 test('same annotation package import restores all shared records and remains idempotent', async () => {
   installStorage();
   const source = createMangaAiAnnotationPack([], []);
-  const file = new File([JSON.stringify({
-    ...source,
-    sharedData: {
-      version: 1,
-      updatedAt: 1,
-      data: {
-        'manga-ai-manual-annotations-v1': [{ id: 'ann-1', text: 'Текст' }],
-        'manga-ai-memory-v1': [{ id: 'memory-1', text: 'Правило' }],
+  const file = {
+    size: 512,
+    text: async () => JSON.stringify({
+      ...source,
+      sharedData: {
+        version: 1,
+        updatedAt: 1,
+        data: {
+          'manga-ai-manual-annotations-v1': [{ id: 'ann-1', text: 'Текст' }],
+          'manga-ai-memory-v1': [{ id: 'memory-1', text: 'Правило' }],
+        },
       },
-    },
-  })], 'Manga-AI-annotations.json', { type: 'application/json' });
+    }),
+    arrayBuffer: async () => new ArrayBuffer(0),
+  } as File;
   await importMangaAiAnnotationPack(file, 'merge');
   await importMangaAiAnnotationPack(file, 'merge');
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-manual-annotations-v1', []).length, 1);
