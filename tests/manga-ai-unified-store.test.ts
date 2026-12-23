@@ -32,6 +32,12 @@ test('migrates all legacy Manga AI datasets into one canonical document without 
     'mangareader_ocr_corrections_v1': legacyCorrections,
     'manga-ai-structured-memory-v1': legacyMemory,
     'manga-ai-chat-v1': JSON.stringify([{ id: 'chat-1', role: 'user', text: 'Привет' }]),
+    'manga-ai-memory-v1': JSON.stringify([{ id: 'memory-1', text: 'Правило' }]),
+    'manga-ai-agent-settings-v1': JSON.stringify({ temperature: 0.2 }),
+    'manga-ai-auto-speak-v1': 'false',
+    'manga-ai-action-log-v1': JSON.stringify([{ id: 'action-1' }]),
+    'manga-ai-ocr-undo-v1': JSON.stringify([{ seriesId: 's1', pageId: 'p1' }]),
+    'manga-ai-ocr-redo-v1': JSON.stringify([{ seriesId: 's1', pageId: 'p2' }]),
   });
 
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-manual-annotations-v1', []).length, 1);
@@ -44,6 +50,10 @@ test('migrates all legacy Manga AI datasets into one canonical document without 
   assert.equal(values.has('mangareader_ocr_corrections_v1'), false);
   assert.equal(values.has('manga-ai-structured-memory-v1'), false);
   assert.equal(values.has('manga-ai-chat-v1'), false);
+  for (const key of ['manga-ai-memory-v1', 'manga-ai-agent-settings-v1', 'manga-ai-auto-speak-v1', 'manga-ai-action-log-v1', 'manga-ai-ocr-undo-v1', 'manga-ai-ocr-redo-v1']) {
+    assert.equal(values.has(key), false);
+    assert.ok(Object.prototype.hasOwnProperty.call(readAllMangaAiData().data, key));
+  }
 });
 
 test('all components read and write through the same canonical data document', () => {
@@ -114,4 +124,28 @@ test('same annotation package import restores all shared records and remains ide
   await importMangaAiAnnotationPack(file, 'merge');
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-manual-annotations-v1', []).length, 1);
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-memory-v1', []).length, 1);
+});
+
+test('failed training projection import rolls back the unified store', async () => {
+  installStorage();
+  writeMangaAiData('manga-ai-memory-v1', [{ id: 'old', text: 'Старые данные' }]);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'test failure' }), { status: 500 })) as typeof fetch;
+  const file = {
+    size: 1024,
+    text: async () => JSON.stringify({
+      format: 'manga-ai-annotation-pack',
+      version: 2,
+      images: [{ id: 'p1' }],
+      annotations: [{ id: 'a1' }],
+      sharedData: { version: 1, updatedAt: 1, data: { 'manga-ai-memory-v1': [{ id: 'new', text: 'Новые данные' }] } },
+    }),
+    arrayBuffer: async () => new ArrayBuffer(8),
+  } as File;
+  try {
+    await assert.rejects(importMangaAiAnnotationPack(file, 'replace'), /test failure/);
+    assert.deepEqual(readMangaAiData('manga-ai-memory-v1', []), [{ id: 'old', text: 'Старые данные' }]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
