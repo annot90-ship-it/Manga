@@ -113,6 +113,66 @@ export function removeMangaAiData(key: string): boolean {
   }
 }
 
+
+function mergeArrayRecords(current: unknown[], incoming: unknown[]): unknown[] {
+  const merged = new Map<string, unknown>();
+  current.forEach((item, index) => {
+    const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : 'legacy-' + index;
+    merged.set(key, item);
+  });
+  incoming.forEach((item, index) => {
+    const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : 'incoming-' + index;
+    merged.set(key, item);
+  });
+  return [...merged.values()];
+}
+
+function mergeDataSlot(key: string, current: unknown, incoming: unknown): unknown {
+  if (Array.isArray(current) && Array.isArray(incoming)) return mergeArrayRecords(current, incoming);
+  if (!current || typeof current !== 'object' || !incoming || typeof incoming !== 'object' ||
+      Array.isArray(current) || Array.isArray(incoming)) return incoming;
+  const base = current as Record<string, unknown>;
+  const next = incoming as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...base, ...next };
+  if (key === 'mangareader_ocr_corrections_v1') {
+    for (const field of ['textRules', 'missedBubbles', 'frameTemplates', 'ignoredRegions']) {
+      if (Array.isArray(base[field]) && Array.isArray(next[field])) {
+        merged[field] = mergeArrayRecords(base[field] as unknown[], next[field] as unknown[]);
+      }
+    }
+    if (base.pageSnapshots && typeof base.pageSnapshots === 'object' &&
+        next.pageSnapshots && typeof next.pageSnapshots === 'object') {
+      merged.pageSnapshots = { ...(base.pageSnapshots as Record<string, unknown>), ...(next.pageSnapshots as Record<string, unknown>) };
+    }
+  } else if (key === 'manga-ai-structured-memory-v1') {
+    for (const field of ['characters', 'dialogues', 'confirmedExamples']) {
+      if (Array.isArray(base[field]) && Array.isArray(next[field])) {
+        merged[field] = mergeArrayRecords(base[field] as unknown[], next[field] as unknown[]);
+      }
+    }
+  }
+  return merged;
+}
+
+export function writeMangaAiDataBatch(values: Record<string, unknown>, mode: 'merge' | 'replace' = 'merge'): boolean {
+  if (typeof window === 'undefined') return false;
+  const store = loadStore();
+  const data = mode === 'replace' ? {} : { ...store.data };
+  for (const [key, value] of Object.entries(values)) {
+    data[key] = mode === 'replace' ? value : mergeDataSlot(key, data[key], value);
+  }
+  store.data = data;
+  store.updatedAt = Date.now();
+  try {
+    window.localStorage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(store));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function readAllMangaAiData(): MangaAiUnifiedStore {
   return loadStore();
 }
