@@ -1,3 +1,24 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.7: следующий этап — объединить пользовательский словарь
+
+Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.7`.
+
+### Текущий статус
+- AI annotations, OCR corrections/templates/snapshots, structured memory, agent memory/chat/settings/action log/undo-redo используют canonical `manga-ai-unified-data-v1`.
+- Основные export/import точки Manga AI, Training и OCR используют один `Manga-AI-annotations.json` и общий handler.
+- Server training dataset импортируется через staging/validation/atomic swap; manifest/images — производная проекция.
+- Отдельный server OCR corrections POST отключён; GET оставлен для миграции старых профилей.
+
+### Обязательный незавершённый пункт
+Пользовательский словарь в `src/utils/russianMangaDict.ts` всё ещё хранится отдельно: IndexedDB `mangareader_dictionary_db_v1` (store `dictionary`, key `custom_words_txt`) и legacy server file `custom-dictionary.txt`; он не включён в `sharedData`. Максимум 350 000 слов — не переносить его в localStorage без проверки размера/квоты. Следующий этап: единый IndexedDB/file-backed canonical store для всех пользовательских данных, миграция словаря, общий export/import, обновление UI Dictionary; удалить/отключить старые записи только после подтверждения round-trip и сохранности полного словаря.
+
+### Проверки перед готовым релизом
+1. Исправить/обойти GitHub Actions runner provisioning: последние AI Tests/Windows Installer jobs завершались без steps и логов.
+2. Успешно выполнить lint/TypeScript, OCR/AI tests, Python importer tests, Windows installer.
+3. Проверить migration старого localStorage + IndexedDB dictionary + server legacy files без потерь.
+4. Проверить один package export/import из всех UI точек, включая Dictionary, и проверить отсутствие дублей.
+5. Проверить staging/rollback training dataset на Windows.
+6. Проверить Release с EXE и ZIP. До этого не считать сборку готовой.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.6: OCR storage также унифицирован
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.6`.
