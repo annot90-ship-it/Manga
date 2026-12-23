@@ -1,3 +1,11 @@
+## 2026-12-23 — v1.16.7: аудит выявил отдельное хранилище словаря
+
+После унификации AI annotation/agent/OCR data дополнительно проверен `src/utils/russianMangaDict.ts`. Пользовательский русский словарь остаётся в IndexedDB `mangareader_dictionary_db_v1` и legacy server `custom-dictionary.txt`, а в общий пакет `sharedData` пока не входит. Лимит словаря — до 350 000, поэтому переносить его в текущий localStorage JSON без проверки квоты нельзя.
+
+Вывод: основная AI-разметка, OCR corrections, memory/chat/agent state и обучение переведены на canonical store/package, но требование «все пользовательские данные Manga в одном хранилище» ещё не завершено. Следующий этап — единый IndexedDB/file-backed backend для всех данных, миграция custom dictionary и удаление его отдельной активной записи после подтверждения успешного переноса. Сохранить IDB и server copy до успешной миграции.
+
+Версия 1.16.6 → 1.16.7. CI и Windows сборка всё ещё не подтверждены: jobs не выполняют steps и не предоставляют runner logs.
+
 ## 2026-12-23 — v1.16.6: OCR больше не пишет в отдельный серверный store
 
 - `persistCorrectionsToServer` теперь сохраняет только через `mangaAiUnifiedStore`; POST `/api/corrections` возвращает HTTP 410 и больше не создаёт пользовательскую копию OCR базы на сервере.
