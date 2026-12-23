@@ -162,6 +162,7 @@ import {
   DictionaryAndWindowsModal,
   type CatalogModalTab,
 } from './DictionaryAndWindowsModal';
+import { importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
 import { WindowShapePreview } from './WindowShapePreview';
 import {
   analyzeDialogueLine,
@@ -3502,7 +3503,7 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               type="button"
               onClick={() => {
                 exportCorrectionsJsonFile();
-                setTrainingStatus('Файл ocr-corrections.json скачан');
+                setTrainingStatus('Единый пакет Manga-AI-annotations.json скачан');
               }}
               className="flex items-center justify-center gap-1 rounded-lg bg-[#2563EB] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
             >
@@ -3525,22 +3526,31 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
-                void file.text().then((raw) => {
+                void file.text().then(async (raw) => {
                   try {
+                    const parsed = JSON.parse(raw) as { format?: string };
+                    if (parsed.format === 'manga-ai-annotation-pack') {
+                      setTrainingStatus('Импорт общего пакета Manga AI и обучающего набора...');
+                      const result = await importMangaAiAnnotationPack(file, 'merge');
+                      const next = loadCorrectionsDb();
+                      handleCorrectionsDbUpdated(next);
+                      setTrainingStatus(
+                        result.imageCount > 0
+                          ? `Импортировано: ${result.imageCount} стр., ${result.annotationCount} областей, ${next.textRules.length} правил, ${next.frameTemplates.length} рамок`
+                          : `Импортирован общий пакет (${result.sharedDataKeys} разделов): ${next.textRules.length} правил, ${next.frameTemplates.length} рамок`
+                      );
+                      return;
+                    }
                     const next = importCorrectionsJsonText(raw);
                     handleCorrectionsDbUpdated(next);
+                    await persistCorrectionsToServer(next);
                     setTrainingStatus(
-                      `Применено: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок — сохранение...`
+                      `Импортирован старый JSON: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок`
                     );
-                    void persistCorrectionsToServer(next).then((saved) => {
-                      setTrainingStatus(
-                        saved
-                          ? `Импортировано и сохранено: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок`
-                          : `Импортировано локально: ${next.textRules.length} правил, ${next.missedBubbles.length} окон, ${next.frameTemplates.length} рамок`
-                      );
-                    });
-                  } catch {
-                    setTrainingStatus('Ошибка чтения JSON файла');
+                  } catch (err) {
+                    setTrainingStatus(
+                      err instanceof Error ? err.message : 'Ошибка чтения JSON файла'
+                    );
                   }
                 });
                 e.target.value = '';
@@ -3567,8 +3577,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </button>
 
           <p className="text-[10px] leading-snug text-[#64748B]">
-            Кнопка «Сохранить обучение» записывает все правки, рамки и шаблоны прямо в программу и в{' '}
-            <span className="text-[#94A3B8]">public/ocr-corrections.json</span>.
+            Правки, рамки и шаблоны сохраняются в единое хранилище Manga AI и экспортируются одним файлом{' '}
+            <span className="text-[#94A3B8]">Manga-AI-annotations.json</span>.
           </p>
         </div>
       ) : (

@@ -404,7 +404,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                     {busyDict ? 'Загрузка и подключение к OCR...' : 'Нажмите или перетащите файл словаря (.txt, .csv, .json)'}
                   </div>
                   <div className="text-[10.5px] text-[#64748B]">
-                    Слова автоматически дедуплицируются, сохраняются в память и файл программы (public/custom-dictionary.txt) и сразу подключаются к OCR.
+                    Слова автоматически дедуплицируются, сохраняются в единое хранилище Manga AI (IndexedDB) и сразу подключаются к OCR.
                   </div>
                   <input
                     ref={dictFileRef}

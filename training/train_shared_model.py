@@ -509,20 +509,26 @@ def compute_multiclass_iou(logits: torch.Tensor, targets: torch.Tensor, num_clas
 def train_segmentation(args, rows):
     parts = split(rows, args.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    loaders = {
-        k: DataLoader(
-            PageTileSegDataset(
-                v,
-                tile_size=args.size,
-                overlap_ratio=0.25,
-                augment=(k == "train" and args.augment),
-                seed=args.seed,
-            ),
-            batch_size=args.batch_size,
-            shuffle=(k == "train"),
-            num_workers=0,
+    device_label = f"{device} ({torch.cuda.get_device_name(0)})" if device == "cuda" else device
+    datasets = {
+        k: PageTileSegDataset(
+            v,
+            tile_size=args.size,
+            overlap_ratio=0.25,
+            augment=(k == "train" and args.augment),
+            seed=args.seed,
         )
         for k, v in parts.items()
+    }
+    loaders = {
+        k: DataLoader(
+            ds,
+            batch_size=args.batch_size,
+            shuffle=(k == "train"),
+            drop_last=(k == "train" and len(ds) > args.batch_size),
+            num_workers=0,
+        )
+        for k, ds in datasets.items()
     }
     model = MangaSegNet(num_classes=len(SEG_CLASSES)).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=5e-4, weight_decay=1e-4)
@@ -538,9 +544,11 @@ def train_segmentation(args, rows):
 
     print(
         f"Segmentation mode: classes={len(SEG_CLASSES)}, tile_size={args.size}, "
-        f"augment={args.augment}, device={device}, "
-        f"tiles={{train:{len(loaders['train'].dataset)}, val:{len(loaders['validation'].dataset)}, test:{len(loaders['test'].dataset)}}}"
+        f"augment={args.augment}, device={device_label}, "
+        f"tiles={{train:{len(datasets['train'])}, val:{len(datasets['validation'])}, test:{len(datasets['test'])}}}"
     )
+
+    bn_modules = [m for m in model.modules() if isinstance(m, nn.BatchNorm2d)]
 
     for epoch in range(1, args.epochs + 1):
         for phase in ("train", "validation"):
@@ -550,6 +558,10 @@ def train_segmentation(args, rows):
             for x, target, _tile_ids in loaders[phase]:
                 x = x.to(device)
                 target = target.to(device)
+                use_eval_bn = phase == "train" and x.size(0) == 1
+                if use_eval_bn:
+                    for bn in bn_modules:
+                        bn.eval()
                 with torch.set_grad_enabled(phase == "train"):
                     logits = model(x)
                     loss = ce(logits, target)
@@ -557,6 +569,9 @@ def train_segmentation(args, rows):
                         opt.zero_grad()
                         loss.backward()
                         opt.step()
+                if use_eval_bn:
+                    for bn in bn_modules:
+                        bn.train()
                 total += loss.item() * x.size(0)
                 count += x.size(0)
             avg = total / max(1, count)
@@ -580,6 +595,8 @@ def train_segmentation(args, rows):
                         ckpt_path,
                     )
 
+    if not ckpt_path.is_file():
+        raise RuntimeError("Training finished without saving a valid checkpoint (check for NaN validation loss).")
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     model.load_state_dict(ckpt["state_dict"])
     model.eval()

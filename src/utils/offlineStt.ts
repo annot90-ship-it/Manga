@@ -11,14 +11,47 @@ export type OfflineSttStatus = {
   cachedInBrowser?: boolean;
 };
 
+export type OfflineSttModelState = 'idle' | 'loading' | 'ready' | 'error';
+
 const STT_CACHE_NAME = 'mangareader-offline-stt-v1';
 const BUNDLED_STT_MODEL_URL = '/models/vosk-model-small-ru-0.22.tar.gz';
 const STT_MODEL_URL = '/api/manga-ai/stt/model';
 export const STT_MODEL_FALLBACK_BYTES = 46_105_474;
 
+const MODEL_LOAD_TIMEOUT_MS = 90_000;
+
 let cachedModel: Model | null = null;
 let modelLoadPromise: Promise<Model> | null = null;
 let cachedObjectUrl: string | null = null;
+let lastKnownLocalUrl: string | null = null;
+let currentModelState: OfflineSttModelState = 'idle';
+const modelStateListeners = new Set<(state: OfflineSttModelState) => void>();
+
+function setModelState(next: OfflineSttModelState): void {
+  if (currentModelState === next) return;
+  currentModelState = next;
+  for (const listener of modelStateListeners) {
+    try {
+      listener(next);
+    } catch {
+      // ignore subscriber errors
+    }
+  }
+}
+
+export function getOfflineSttModelState(): OfflineSttModelState {
+  if (cachedModel && cachedModel.ready) return 'ready';
+  return currentModelState;
+}
+
+export function onOfflineSttModelStateChange(
+  listener: (state: OfflineSttModelState) => void
+): () => void {
+  modelStateListeners.add(listener);
+  return () => {
+    modelStateListeners.delete(listener);
+  };
+}
 
 function combineDictationText(base: string, finalized: string, partial: string): string {
   const parts: string[] = [];
@@ -62,6 +95,7 @@ export async function fetchOfflineSttStatus(): Promise<OfflineSttStatus> {
     isBundledSttModelAvailable(),
   ]);
   if (bundledAvailable) {
+    lastKnownLocalUrl = BUNDLED_STT_MODEL_URL;
     return {
       installed: true,
       downloading: false,
@@ -78,6 +112,9 @@ export async function fetchOfflineSttStatus(): Promise<OfflineSttStatus> {
       throw new Error('Сервер офлайн-распознавания речи недоступен.');
     }
     const data = (await response.json()) as OfflineSttStatus;
+    if (data.installed) {
+      lastKnownLocalUrl = STT_MODEL_URL;
+    }
     return { ...data, cachedInBrowser };
   } catch (error) {
     if (cachedInBrowser) {
@@ -104,96 +141,182 @@ export async function requestInstallOfflineSttModel(): Promise<string> {
   return data.message || 'Загрузка офлайн-модели речи началась.';
 }
 
-async function resolveLocalModelSource(onStatus?: (message: string) => void): Promise<string> {
-  if (cachedObjectUrl) return cachedObjectUrl;
+/**
+ * Returns a stable relative local URL whenever possible so vosk-browser:
+ * 1) streams the archive directly inside its Web Worker (no 44 MB main-thread copy / cache.put stall),
+ * 2) gets a deterministic IDBFS path (`/vosk/_models_...`) instead of leaking random `blob:` UUID folders.
+ * Falls back to Cache API blob URL only when neither local HTTP endpoint is available.
+ */
+async function resolveLocalModelSource(
+  onStatus?: (message: string) => void
+): Promise<{ url: string; isObjectUrl: boolean }> {
+  if (lastKnownLocalUrl) {
+    return { url: lastKnownLocalUrl, isObjectUrl: false };
+  }
+
+  if (await isBundledSttModelAvailable()) {
+    lastKnownLocalUrl = BUNDLED_STT_MODEL_URL;
+    return { url: BUNDLED_STT_MODEL_URL, isObjectUrl: false };
+  }
+
+  try {
+    const statusResp = await fetch('/api/manga-ai/stt/status');
+    if (statusResp.ok) {
+      const data = (await statusResp.json()) as OfflineSttStatus;
+      if (data.installed) {
+        lastKnownLocalUrl = STT_MODEL_URL;
+        return { url: STT_MODEL_URL, isObjectUrl: false };
+      }
+    }
+  } catch {
+    // Fallback to browser cache below
+  }
+
+  if (cachedObjectUrl) {
+    return { url: cachedObjectUrl, isObjectUrl: true };
+  }
 
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {
       const cache = await window.caches.open(STT_CACHE_NAME);
-      const cachedResponse = (await cache.match(BUNDLED_STT_MODEL_URL)) || (await cache.match(STT_MODEL_URL));
+      const cachedResponse =
+        (await cache.match(BUNDLED_STT_MODEL_URL)) || (await cache.match(STT_MODEL_URL));
       if (cachedResponse && cachedResponse.ok) {
         onStatus?.('Загрузка встроенной офлайн-модели речи из кэша…');
         const blob = await cachedResponse.blob();
         if (blob.size > 5 * 1024 * 1024) {
           cachedObjectUrl = URL.createObjectURL(blob);
-          return cachedObjectUrl;
+          return { url: cachedObjectUrl, isObjectUrl: true };
         }
       }
     } catch {
-      // Cache API недоступен или переполнен — читаем встроенный файл программы
+      // Cache API недоступен
     }
   }
 
-  onStatus?.('Загрузка встроенной офлайн-модели речи…');
-  let blob: Blob | null = null;
-  let usedUrl = BUNDLED_STT_MODEL_URL;
+  throw new Error('Офлайн-модель речи ещё не установлена.');
+}
 
-  const isGzipBlob = async (candidate: Blob): Promise<boolean> => {
-    if (candidate.size < 5 * 1024 * 1024) return false;
-    const head = new Uint8Array(await candidate.slice(0, 2).arrayBuffer());
-    return head[0] === 0x1f && head[1] === 0x8b;
-  };
-
-  for (const candidateUrl of [BUNDLED_STT_MODEL_URL, STT_MODEL_URL]) {
-    try {
-      const response = await fetch(candidateUrl);
-      if (!response.ok) continue;
-      const ct = (response.headers.get('content-type') || '').toLowerCase();
-      if (ct.includes('text/html')) continue;
-      const nextBlob = await response.blob();
-      if (await isGzipBlob(nextBlob)) {
-        blob = nextBlob;
-        usedUrl = candidateUrl;
-        break;
+/**
+ * Instantiates Vosk.Model directly so worker 'error' events reject cleanly
+ * (vosk-browser's createModel helper only listens to 'load' and hangs forever on error).
+ */
+async function createVoskModelSafely(sourceUrl: string): Promise<Model> {
+  const Vosk = await import('vosk-browser');
+  return new Promise<Model>((resolve, reject) => {
+    let settled = false;
+    let model: Model | null = null;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        model?.terminate();
+      } catch {
+        // ignore
       }
-    } catch {
-      // пробуем резервный локальный URL
-    }
-  }
+      reject(new Error('Превышено время запуска офлайн-модели речи. Попробуйте снова.'));
+    }, MODEL_LOAD_TIMEOUT_MS);
 
-  if (!blob) {
-    throw new Error('Офлайн-модель речи ещё не установлена.');
-  }
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      fn();
+    };
 
-  if (typeof window !== 'undefined' && 'caches' in window) {
     try {
-      const cache = await window.caches.open(STT_CACHE_NAME);
-      await cache.put(
-        usedUrl,
-        new Response(blob, {
-          headers: { 'Content-Type': 'application/gzip' },
-        })
-      );
-    } catch {
-      // Игнорируем ошибку квоты Cache API — модель всё равно работает из встроенного файла
+      model = new Vosk.Model(sourceUrl, -2);
+    } catch (error) {
+      finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+      return;
     }
-  }
 
-  cachedObjectUrl = URL.createObjectURL(blob);
-  return cachedObjectUrl;
+    model.on('load', (message) => {
+      if (message.event === 'load' && message.result && model) {
+        const readyModel = model;
+        finish(() => resolve(readyModel));
+      } else {
+        try {
+          model?.terminate();
+        } catch {
+          // ignore
+        }
+        finish(() => reject(new Error('Не удалось загрузить офлайн-модель речи (Vosk RU).')));
+      }
+    });
+
+    model.on('error', (message) => {
+      const detail = message.event === 'error' ? message.error : 'Неизвестная ошибка Vosk.';
+      try {
+        model?.terminate();
+      } catch {
+        // ignore
+      }
+      finish(() => reject(new Error(`Ошибка инициализации офлайн-модели речи: ${detail}`)));
+    });
+  });
 }
 
 export async function loadOfflineSttModel(onStatus?: (message: string) => void): Promise<Model> {
-  if (cachedModel && cachedModel.ready) return cachedModel;
+  if (cachedModel && cachedModel.ready) {
+    setModelState('ready');
+    return cachedModel;
+  }
   if (!modelLoadPromise) {
+    setModelState('loading');
     modelLoadPromise = (async () => {
-      const sourceUrl = await resolveLocalModelSource(onStatus);
+      const { url, isObjectUrl } = await resolveLocalModelSource(onStatus);
       onStatus?.('Инициализация офлайн-распознавания речи (Vosk RU)…');
-      const Vosk = await import('vosk-browser');
-      const model = await Vosk.createModel(sourceUrl, -2);
-      cachedModel = model;
-      return model;
-    })().catch((error) => {
-      if (cachedObjectUrl) {
-        URL.revokeObjectURL(cachedObjectUrl);
-        cachedObjectUrl = null;
+      try {
+        const model = await createVoskModelSafely(url);
+        cachedModel = model;
+        setModelState('ready');
+        return model;
+      } catch (error) {
+        if (isObjectUrl && cachedObjectUrl) {
+          URL.revokeObjectURL(cachedObjectUrl);
+          cachedObjectUrl = null;
+        }
+        // Reset cached URL so a retry re-checks both bundled and server paths
+        if (!isObjectUrl) {
+          lastKnownLocalUrl = null;
+        }
+        setModelState('error');
+        throw error;
       }
-      throw error;
-    }).finally(() => {
+    })().finally(() => {
       modelLoadPromise = null;
     });
   }
   return modelLoadPromise;
+}
+
+/**
+ * Silent background warm-up inside Vosk's Web Worker so clicking the microphone
+ * starts dictation instantaneously when the local model is already present.
+ */
+export async function preloadOfflineSttModel(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (cachedModel && cachedModel.ready) {
+    setModelState('ready');
+    return true;
+  }
+  if (modelLoadPromise) {
+    try {
+      await modelLoadPromise;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const status = await fetchOfflineSttStatus();
+    if (!status.installed && !status.cachedInBrowser) return false;
+    await loadOfflineSttModel();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isOfflineSttModelLoaded(): boolean {
@@ -209,17 +332,32 @@ export async function startOfflineDictation(params: {
   onTextChange: (fullText: string) => void;
   onStatus?: (message: string) => void;
   onError?: (message: string) => void;
+  signal?: AbortSignal;
 }): Promise<OfflineDictationSession> {
-  const { initialText, onTextChange, onStatus, onError } = params;
+  const { initialText, onTextChange, onStatus, onError, signal } = params;
 
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
     throw new Error('Браузер не предоставляет доступ к микрофону. Откройте приложение по HTTPS или localhost.');
   }
 
-  const model = await loadOfflineSttModel(onStatus);
-  onStatus?.('Запрос доступа к микрофону…');
+  const checkAborted = () => {
+    if (signal?.aborted) {
+      throw new DOMException('Подготовка микрофона отменена.', 'AbortError');
+    }
+  };
 
-  const mediaStream = await navigator.mediaDevices.getUserMedia({
+  checkAborted();
+
+  // Start microphone access immediately in parallel with model warm-up (if still loading).
+  // When the model is already preloaded in the Web Worker, this path starts instantaneously.
+  const modelReady = isOfflineSttModelLoaded();
+  onStatus?.(
+    modelReady
+      ? 'Подключение микрофона…'
+      : 'Подготовка микрофона и офлайн-модели речи (Vosk RU)…'
+  );
+
+  const micPromise = navigator.mediaDevices.getUserMedia({
     video: false,
     audio: {
       echoCancellation: true,
@@ -228,6 +366,27 @@ export async function startOfflineDictation(params: {
       channelCount: 1,
     },
   });
+
+  const modelPromise = loadOfflineSttModel(modelReady ? undefined : onStatus);
+
+  let mediaStream: MediaStream | null = null;
+  let model: Model;
+  try {
+    const [resolvedStream, resolvedModel] = await Promise.all([micPromise, modelPromise]);
+    mediaStream = resolvedStream;
+    model = resolvedModel;
+  } catch (error) {
+    // Ensure microphone hardware is released if either step failed or was aborted
+    void micPromise
+      .then((stream) => stream.getTracks().forEach((track) => track.stop()))
+      .catch(() => {});
+    throw error;
+  }
+
+  if (signal?.aborted) {
+    mediaStream.getTracks().forEach((track) => track.stop());
+    throw new DOMException('Подготовка микрофона отменена.', 'AbortError');
+  }
 
   let audioContext: AudioContext | null = null;
   let sourceNode: MediaStreamAudioSourceNode | null = null;
@@ -243,7 +402,9 @@ export async function startOfflineDictation(params: {
   };
 
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     audioContext = new AudioCtx();
     if (audioContext.state === 'suspended') {
       await audioContext.resume();

@@ -240,19 +240,18 @@ test('applyCorrectionsToText is single-pass, idempotent, and blocks self-duplica
   }
 });
 
-test('removing an ignored OCR region persists the updated list to the local corrections server', async () => {
+test('removing an ignored OCR region persists the updated list in the unified store without posting to legacy /api/corrections', async () => {
   const store = new Map<string, string>();
   const mockStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
   const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const prevFetch = globalThis.fetch;
-  let savedIgnoredCount = -1;
+  let legacyFetchCalls = 0;
   Object.defineProperty(globalThis, 'localStorage', { value: mockStorage, configurable: true });
   Object.defineProperty(globalThis, 'window', { value: { localStorage: mockStorage, dispatchEvent: () => true }, configurable: true });
-  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const payload = JSON.parse(String(init?.body ?? '{}')) as { ignoredRegions?: unknown[] };
-    savedIgnoredCount = payload.ignoredRegions?.length ?? -1;
-    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  globalThis.fetch = (async () => {
+    legacyFetchCalls += 1;
+    return new Response(JSON.stringify({ ok: false }), { status: 410 });
   }) as typeof fetch;
   try {
     clearCorrectionsDb();
@@ -261,7 +260,11 @@ test('removing an ignored OCR region persists the updated list to the local corr
     const removed = removeIgnoredRegion(added.ignoredRegions[0].id);
     assert.equal(removed.ignoredRegions.length, 0);
     assert.equal(await persistCorrectionsToServer(removed), true);
-    assert.equal(savedIgnoredCount, 0, 'server must receive the deletion, not the stale ignored region');
+    const rawUnified = mockStorage.getItem('manga-ai-unified-data-v1');
+    assert.ok(rawUnified, 'unified store document must be persisted');
+    const parsedUnified = JSON.parse(rawUnified) as { data?: { mangareader_ocr_corrections_v1?: { ignoredRegions?: unknown[] } } };
+    assert.equal(parsedUnified.data?.mangareader_ocr_corrections_v1?.ignoredRegions?.length, 0, 'unified store must record the deletion');
+    assert.equal(legacyFetchCalls, 0, 'must not post to deprecated /api/corrections endpoint');
   } finally {
     globalThis.fetch = prevFetch;
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage); else delete (globalThis as Record<string, unknown>).localStorage;

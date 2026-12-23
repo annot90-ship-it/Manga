@@ -30,8 +30,8 @@ import {
 import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } from '../types/manga';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
 import { importCorrectionsJsonText } from '../utils/ocrCorrectionsStore';
-import { readMangaAiData, writeMangaAiData } from '../utils/mangaAiUnifiedStore';
-import { downloadMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
+import { flushMangaAiUnifiedStore, readMangaAiData, writeMangaAiData } from '../utils/mangaAiUnifiedStore';
+import { createMangaAiAnnotationPack, downloadMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
 import {
   VISUAL_SEG_META,
   fetchVisualModelStatus,
@@ -510,6 +510,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [packImportBusy, setPackImportBusy] = useState(false);
   const [packImportMode, setPackImportMode] = useState<'merge' | 'replace'>('merge');
   const [packImportMessage, setPackImportMessage] = useState('');
+  const [syncDatasetBusy, setSyncDatasetBusy] = useState(false);
   const [exportOnnxBusy, setExportOnnxBusy] = useState(false);
   const [exportOnnxMessage, setExportOnnxMessage] = useState('');
   const [showGuide, setShowGuide] = useState(true);
@@ -572,6 +573,46 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     () => getUserLearnedWordSet(correctionsDb).size,
     [correctionsDb]
   );
+
+  const localDatasetStats = useMemo(() => {
+    const groupMap = new Map<string, { id: string; title: string; count: number; pages: Set<string> }>();
+    const pages = new Set<string>();
+    let exportableCount = 0;
+    const knownPageIds = new Set<string>();
+    const seriesTitleById = new Map<string, string>();
+    for (const s of seriesList) {
+      seriesTitleById.set(s.id, s.title);
+      for (const p of s.pages) knownPageIds.add(p.id);
+    }
+    for (const item of manualAnnotations) {
+      pages.add(item.pageId);
+      if (knownPageIds.has(item.pageId)) exportableCount += 1;
+      const existing = groupMap.get(item.seriesId);
+      if (existing) {
+        existing.count += 1;
+        existing.pages.add(item.pageId);
+      } else {
+        groupMap.set(item.seriesId, {
+          id: item.seriesId,
+          title: seriesTitleById.get(item.seriesId) || item.seriesId,
+          count: 1,
+          pages: new Set([item.pageId]),
+        });
+      }
+    }
+    const groups = [...groupMap.values()].sort((a, b) => b.count - a.count);
+    return {
+      groups,
+      groupCount: groups.length,
+      pagesCount: pages.size,
+      totalAnnotations: manualAnnotations.length,
+      exportableCount,
+      ocrSnapshotsCount: Object.keys(correctionsDb.pageSnapshots).length,
+      ocrRulesCount: correctionsDb.textRules.length,
+      templatesCount: learnedTemplates.length,
+      ignoredCount: correctionsDb.ignoredRegions.length,
+    };
+  }, [manualAnnotations, seriesList, correctionsDb, learnedTemplates.length]);
 
   // Reset scope when series changes
   useEffect(() => {
@@ -1174,20 +1215,26 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         ? manualAnnotations.find((item) => item.id === editingAnnotationId)?.createdAt ?? now
         : now,
     };
-    setManualAnnotations((current) =>
-      editingAnnotationId
-        ? current.map((item) => (item.id === editingAnnotationId ? nextAnnotation : item))
-        : [...current, nextAnnotation]
-    );
+    const nextAnnotations = editingAnnotationId
+      ? manualAnnotations.map((item) => (item.id === editingAnnotationId ? nextAnnotation : item))
+      : [...manualAnnotations, nextAnnotation];
+    const saveError = safeSaveManualAnnotations(nextAnnotations);
+    if (saveError) {
+      setAnnotationStatus(saveError);
+    }
+    setManualAnnotations(nextAnnotations);
     const memoryDb = loadMangaAiMemory();
+    const nextDialogues = nextAnnotation.text
+      ? [
+          ...memoryDb.dialogues.filter((item) => item.id !== nextAnnotation.id),
+          { id: nextAnnotation.id, seriesId: nextAnnotation.seriesId, pageId: nextAnnotation.pageId,
+            pageTitle: nextAnnotation.pageTitle, text: nextAnnotation.text,
+            speakerId: nextAnnotation.speakerId || null, confirmed: true, createdAt: now },
+        ]
+      : memoryDb.dialogues.filter((item) => item.id !== nextAnnotation.id);
     saveMangaAiMemory({
       ...memoryDb,
-      dialogues: [
-        ...memoryDb.dialogues.filter((item) => item.id !== nextAnnotation.id),
-        { id: nextAnnotation.id, seriesId: nextAnnotation.seriesId, pageId: nextAnnotation.pageId,
-          pageTitle: nextAnnotation.pageTitle, text: nextAnnotation.text,
-          speakerId: nextAnnotation.speakerId || null, confirmed: true, createdAt: now },
-      ],
+      dialogues: nextDialogues,
       confirmedExamples: editingAnnotationId ? memoryDb.confirmedExamples : [
         ...memoryDb.confirmedExamples,
         { id: crypto.randomUUID(), sampleId: nextAnnotation.id, pageId: activeSinglePage.id, status: 'confirmed', createdAt: now },
@@ -1198,31 +1245,54 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setEditingAnnotationId(null);
     setAnnotationStatus('Разметка сохранена локально. Синхронизация с общим набором Manga AI…');
     try {
+      await flushMangaAiUnifiedStore();
       const imageResponse = await fetch(activeSinglePage.imageSrc);
       if (!imageResponse.ok) throw new Error('Не удалось прочитать исходную страницу для общего набора.');
-      const imageBlob = await imageResponse.blob();
-      const bitmap = await createImageBitmap(imageBlob);
+      const rawBlob = await imageResponse.blob();
+      const bitmap = await createImageBitmap(rawBlob);
+      const imageWidth = bitmap.width;
+      const imageHeight = bitmap.height;
+      let imageBlob = rawBlob;
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(rawBlob.type)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = imageWidth;
+        canvas.height = imageHeight;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          bitmap.close();
+          throw new Error('Не удалось подготовить изображение для обучающего набора.');
+        }
+        context.drawImage(bitmap, 0, 0);
+        imageBlob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob(
+            (value) => (value ? resolve(value) : reject(new Error('Не удалось перекодировать изображение.'))),
+            'image/png'
+          )
+        );
+      }
+      bitmap.close();
       const mime = imageBlob.type === 'image/jpeg' ? 'image/jpeg' : imageBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
       const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
-      const pack = {
-        format: 'manga-ai-annotation-pack', version: 1, exportedAt: new Date().toISOString(),
-        images: [{
+      const pack = createMangaAiAnnotationPack(
+        [{
           id: activeSinglePage.id,
           file_name: `pages/${activeSinglePage.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
-          width: bitmap.width, height: bitmap.height, split_group: activeSeries.id,
+          width: imageWidth, height: imageHeight, split_group: activeSeries.id,
           data_url: await blobToDataUrl(imageBlob),
         }],
-        annotations: [{
+        [{
           id: nextAnnotation.id, image_id: activeSinglePage.id, kind: nextAnnotation.kind,
-          polygon: nextAnnotation.polygon.map(([x, y]) => [x * bitmap.width, y * bitmap.height]),
+          polygon: nextAnnotation.polygon.map(([x, y]) => [
+            Math.max(0, Math.min(imageWidth, x * imageWidth)),
+            Math.max(0, Math.min(imageHeight, y * imageHeight)),
+          ]),
           text: nextAnnotation.text, confirmed_by_user: true, source_kind: 'user_annotation',
           source_reference: 'Manga UI confirmed annotation',
           speaker: { kind: nextAnnotation.speakerKind, id: nextAnnotation.speakerId || null,
             status: nextAnnotation.speakerKind === 'unknown' ? 'unknown' : 'confirmed' },
           person: { id: nextAnnotation.personId || null, status: nextAnnotation.personId ? 'confirmed' : 'unknown', age_category: 'unknown' },
         }],
-      };
-      bitmap.close();
+      );
       const response = await fetch('/api/manga-ai/training/import-pack', {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
         body: JSON.stringify(pack),
@@ -1231,109 +1301,172 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       if (!response.ok) throw new Error(result.error || 'Не удалось синхронизировать разметку с общим набором.');
       const status = await fetch('/api/manga-ai/training/status');
       if (status.ok) setAiTrainingStatus(await status.json());
-      setAnnotationStatus('Разметка сохранена и добавлена в единый набор Manga AI.');
+      setAnnotationStatus('Разметка сохранена и добавлена в единый обучающий набор Manga AI.');
     } catch (error) {
       setAnnotationStatus('Разметка сохранена локально, но серверная синхронизация не выполнена: ' +
         (error instanceof Error ? error.message : 'неизвестная ошибка'));
     }
   };
 
+  const buildManualAnnotationPackPayload = async () => {
+    const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
+    const images: Array<{
+      id: string;
+      file_name: string;
+      width: number;
+      height: number;
+      split_group: string;
+      data_url: string;
+    }> = [];
+    let totalImageBytes = 0;
+    for (const pageId of pageIds) {
+      const pageSeries = seriesList.find((series) =>
+        series.pages.some((item) => item.id === pageId)
+      );
+      const page = pageSeries?.pages.find((item) => item.id === pageId);
+      if (!page || !pageSeries) continue;
+      const response = await fetch(page.imageSrc);
+      if (!response.ok) throw new Error(`Не удалось загрузить страницу ${page.title}`);
+      const blob = await response.blob();
+      totalImageBytes += blob.size;
+      if (totalImageBytes > 60 * 1024 * 1024) {
+        throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельными файлами.');
+      }
+      const bitmap = await createImageBitmap(blob);
+      const width = bitmap.width;
+      const height = bitmap.height;
+      let imageBlob = blob;
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          bitmap.close();
+          throw new Error(`Не удалось подготовить изображение: ${page.title}`);
+        }
+        context.drawImage(bitmap, 0, 0);
+        imageBlob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob(
+            (value) =>
+              value ? resolve(value) : reject(new Error('Не удалось перекодировать изображение.')),
+            'image/png'
+          )
+        );
+      }
+      bitmap.close();
+      const mime =
+        imageBlob.type === 'image/jpeg'
+          ? 'image/jpeg'
+          : imageBlob.type === 'image/webp'
+            ? 'image/webp'
+            : 'image/png';
+      const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+      images.push({
+        id: page.id,
+        file_name: `pages/${page.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
+        width,
+        height,
+        split_group: pageSeries.id,
+        data_url: await blobToDataUrl(imageBlob),
+      });
+    }
+    const imageById = new Map(images.map((item) => [item.id, item]));
+    const annotations = manualAnnotations.flatMap((item) => {
+      const image = imageById.get(item.pageId);
+      if (!image) return [];
+      return [
+        {
+          id: item.id,
+          image_id: item.pageId,
+          kind: item.kind,
+          polygon: item.polygon.map(([x, y]) => [
+            Math.max(0, Math.min(image.width, x * image.width)),
+            Math.max(0, Math.min(image.height, y * image.height)),
+          ]),
+          text: item.text,
+          confirmed_by_user: true,
+          source_kind: 'user_annotation',
+          source_reference: 'Manga UI manual annotation',
+          speaker:
+            item.speakerKind === 'character' && item.speakerId
+              ? { kind: 'character', id: item.speakerId, status: 'confirmed' }
+              : {
+                  kind: item.speakerKind || (item.speakerId ? 'character' : 'unknown'),
+                  id: null,
+                  status:
+                    (item.speakerKind || (item.speakerId ? 'character' : 'unknown')) === 'unknown'
+                      ? 'unknown'
+                      : 'confirmed',
+                },
+          person: item.personId
+            ? { id: item.personId, status: 'confirmed', age_category: 'unknown' }
+            : { id: null, status: 'unknown', age_category: 'unknown' },
+        },
+      ];
+    });
+    return {
+      images,
+      annotations,
+      splitGroupCount: new Set(images.map((item) => item.split_group)).size,
+    };
+  };
+
+  const syncAllManualAnnotationsToDataset = async () => {
+    if (!manualAnnotations.length) {
+      setPackImportMessage('Пока нет ручных полигонов. Сначала разметьте области во вкладке «Облачка → Ручная разметка».');
+      setAnnotationStatus('Сначала добавьте хотя бы одну ручную область на странице.');
+      return;
+    }
+    setSyncDatasetBusy(true);
+    setPackImportMessage('Отправка всей подтверждённой разметки в датасет нейросети (объединение без потери старых)…');
+    setAnnotationStatus('Синхронизация всех областей с датасетом нейросети…');
+    try {
+      await flushMangaAiUnifiedStore();
+      const { images, annotations, splitGroupCount } = await buildManualAnnotationPackPayload();
+      if (!images.length || !annotations.length) {
+        throw new Error('Исходные страницы для разметки не найдены в текущей библиотеке. Откройте эти серии в библиотеке и повторите отправку.');
+      }
+      const pack = createMangaAiAnnotationPack(images, annotations);
+      const response = await fetch('/api/manga-ai/training/import-pack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
+        body: JSON.stringify(pack),
+      });
+      const result = (await response.json()) as {
+        error?: string;
+        addedRows?: number;
+        totalRows?: number;
+        dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
+      };
+      if (!response.ok) {
+        throw new Error(result.error || 'Не удалось загрузить разметку в датасет нейросети.');
+      }
+      const statusResp = await fetch('/api/manga-ai/training/status');
+      if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
+      const groupsNow = result.dataset?.splitGroupCount ?? splitGroupCount;
+      const minGroups = result.dataset?.minimumSplitGroups ?? 3;
+      const readyNote = result.dataset?.readyForTraining
+        ? 'Датасет готов к обучению!'
+        : `Нужно ещё ${Math.max(0, minGroups - groupsNow)} разных серий (сейчас ${groupsNow}/${minGroups}).`;
+      const msg = `В датасет отправлено (объединено, старые данные сохранены): всего ${result.totalRows ?? annotations.length} областей (+${result.addedRows ?? 0} новых), серий: ${groupsNow}/${minGroups}. ${readyNote}`;
+      setPackImportMessage(msg);
+      setAnnotationStatus(msg);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Ошибка отправки разметки в датасет.';
+      setPackImportMessage(msg);
+      setAnnotationStatus(msg);
+    } finally {
+      setSyncDatasetBusy(false);
+    }
+  };
+
   const exportManualAnnotations = async () => {
     try {
-      const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
-      const images: Array<{
-        id: string;
-        file_name: string;
-        width: number;
-        height: number;
-        split_group: string;
-        data_url: string;
-      }> = [];
-      let totalImageBytes = 0;
-      for (const pageId of pageIds) {
-        const pageSeries = seriesList.find((series) =>
-          series.pages.some((item) => item.id === pageId)
-        );
-        const page = pageSeries?.pages.find((item) => item.id === pageId);
-        if (!page || !pageSeries) continue;
-        const response = await fetch(page.imageSrc);
-        if (!response.ok) throw new Error(`Не удалось загрузить страницу ${page.title}`);
-        const blob = await response.blob();
-        totalImageBytes += blob.size;
-        if (totalImageBytes > 60 * 1024 * 1024) {
-          throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельными файлами.');
-        }
-        const bitmap = await createImageBitmap(blob);
-        const width = bitmap.width;
-        const height = bitmap.height;
-        let imageBlob = blob;
-        if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) {
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const context = canvas.getContext('2d');
-          if (!context) throw new Error(`Не удалось подготовить изображение: ${page.title}`);
-          context.drawImage(bitmap, 0, 0);
-          imageBlob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob(
-              (value) =>
-                value ? resolve(value) : reject(new Error('Не удалось перекодировать изображение.')),
-              'image/png'
-            )
-          );
-        }
-        bitmap.close();
-        const mime =
-          imageBlob.type === 'image/jpeg'
-            ? 'image/jpeg'
-            : imageBlob.type === 'image/webp'
-              ? 'image/webp'
-              : 'image/png';
-        const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
-        images.push({
-          id: page.id,
-          file_name: `pages/${page.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
-          width,
-          height,
-          split_group: pageSeries.id,
-          data_url: await blobToDataUrl(imageBlob),
-        });
+      const { images, annotations, splitGroupCount } = await buildManualAnnotationPackPayload();
+      if (!images.length || !annotations.length) {
+        throw new Error('Исходные страницы для разметки не найдены в текущей библиотеке.');
       }
-      const imageById = new Map(images.map((item) => [item.id, item]));
-      const annotations = manualAnnotations.flatMap((item) => {
-        const image = imageById.get(item.pageId);
-        if (!image) return [];
-        return [
-          {
-            id: item.id,
-            image_id: item.pageId,
-            kind: item.kind,
-            polygon: item.polygon.map(([x, y]) => [
-              Math.max(0, Math.min(image.width, x * image.width)),
-              Math.max(0, Math.min(image.height, y * image.height)),
-            ]),
-            text: item.text,
-            confirmed_by_user: true,
-            source_kind: 'user_annotation',
-            source_reference: 'Manga UI manual annotation',
-            speaker:
-              item.speakerKind === 'character' && item.speakerId
-                ? { kind: 'character', id: item.speakerId, status: 'confirmed' }
-                : {
-                    kind: item.speakerKind || (item.speakerId ? 'character' : 'unknown'),
-                    id: null,
-                    status:
-                      (item.speakerKind || (item.speakerId ? 'character' : 'unknown')) === 'unknown'
-                        ? 'unknown'
-                        : 'confirmed',
-                  },
-            person: item.personId
-              ? { id: item.personId, status: 'confirmed', age_category: 'unknown' }
-              : { id: null, status: 'unknown', age_category: 'unknown' },
-          },
-        ];
-      });
-      const splitGroupCount = new Set(images.map((item) => item.split_group)).size;
       downloadMangaAiAnnotationPack(images, annotations);
       const groupNote =
         splitGroupCount < 3
@@ -1954,6 +2087,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               <BookOpen className="h-3.5 w-3.5" />
               Перенести исправление в словарь OCR
             </button>
+            <p className="mt-1.5 text-[9.5px] leading-snug text-[#64748B]">
+              Кнопка «Сохранить правило» сразу улучшает OCR-сканер. Для обучения весов нейросети (.onnx) обведите области во вкладке <strong>«Ручная разметка»</strong> минимум в 3 разных сериях.
+            </p>
             {recognitionStatus && (
               <p className="mt-2 text-[10px] leading-relaxed text-[#93C5FD]">{recognitionStatus}</p>
             )}
@@ -1978,22 +2114,47 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#243044] bg-[#0F1623] p-3">
             <div>
-              <div className="text-xs font-semibold text-white">
-                Выберите страницу для ручной разметки
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-white">
+                <span>Выберите страницу для ручной разметки</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                    localDatasetStats.groupCount >= 3
+                      ? 'bg-[#10B981]/20 text-[#6EE7B7]'
+                      : 'bg-[#F59E0B]/20 text-[#FCD34D]'
+                  }`}
+                >
+                  Серий: {localDatasetStats.groupCount}/3
+                </span>
               </div>
               <p className="mt-0.5 text-[10.5px] text-[#94A3B8]">
-                Всего в этой серии размечено областей: <strong className="text-white">{seriesAnnotations.length}</strong> (всего по всем сериям: <strong className="text-white">{manualAnnotations.length}</strong>).
+                В этой серии: <strong className="text-white">{seriesAnnotations.length}</strong> обл. · Всего: <strong className="text-white">{localDatasetStats.pagesCount}</strong> стр. / <strong className="text-white">{manualAnnotations.length}</strong> обл.
+                {localDatasetStats.groupCount < 3 && (
+                  <span className="ml-1 text-[#FCD34D]">
+                    (для обучения нужно ещё {3 - localDatasetStats.groupCount} разные серии/манги)
+                  </span>
+                )}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void exportManualAnnotations()}
-              disabled={!manualAnnotations.length}
-              className="flex items-center gap-1.5 rounded-lg border border-[#0F766E] bg-[#0F766E]/20 px-3 py-2 text-xs font-semibold text-[#99F6E4] hover:bg-[#0F766E]/35 disabled:opacity-40"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Экспорт датасета (.json)
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void syncAllManualAnnotationsToDataset()}
+                disabled={!manualAnnotations.length || syncDatasetBusy}
+                className="flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-40"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {syncDatasetBusy ? 'Отправка…' : `В датасет нейросети (${manualAnnotations.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportManualAnnotations()}
+                disabled={!manualAnnotations.length}
+                className="flex items-center gap-1.5 rounded-lg border border-[#0F766E] bg-[#0F766E]/20 px-3 py-2 text-xs font-semibold text-[#99F6E4] hover:bg-[#0F766E]/35 disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Скачать для Colab (.json)
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -2302,6 +2463,44 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 )}
               </div>
 
+              <div className="rounded-lg border border-[#1E293B] bg-[#0B0F17] p-2.5 text-[10px]">
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span className="text-[#CBD5E1]">Готовность к обучению нейросети</span>
+                  <span className={localDatasetStats.groupCount >= 3 ? 'text-[#6EE7B7]' : 'text-[#FCD34D]'}>
+                    Серий: {localDatasetStats.groupCount} / 3
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#1E293B]">
+                  <div
+                    className={`h-full rounded-full transition-all ${localDatasetStats.groupCount >= 3 ? 'bg-[#10B981]' : 'bg-[#F59E0B]'}`}
+                    style={{ width: `${Math.min(100, (localDatasetStats.groupCount / 3) * 100)}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 text-[#94A3B8]">
+                  Страниц с полигонами: <strong className="text-white">{localDatasetStats.pagesCount}</strong> · Обл.: <strong className="text-white">{localDatasetStats.totalAnnotations}</strong>
+                  {localDatasetStats.ocrSnapshotsCount > 0 && (
+                    <span className="block text-[#64748B]">
+                      OCR-снимков: {localDatasetStats.ocrSnapshotsCount} (правила OCR — это не полигоны нейросети).
+                    </span>
+                  )}
+                  {localDatasetStats.groupCount > 0 && localDatasetStats.groupCount < 3 && (
+                    <span className="mt-0.5 block text-[#FCD34D]">
+                      Нужно ещё {3 - localDatasetStats.groupCount} разные серии/манги (несколько страниц в одной серии = 1 группа).
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void syncAllManualAnnotationsToDataset()}
+                disabled={!manualAnnotations.length || syncDatasetBusy}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-2 text-[11px] font-semibold text-white hover:bg-[#166534] disabled:opacity-40"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {syncDatasetBusy ? 'Отправка…' : `Отправить в датасет нейросети (${manualAnnotations.length})`}
+              </button>
+
               <button
                 type="button"
                 onClick={() => void exportManualAnnotations()}
@@ -2309,7 +2508,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#0F766E] bg-[#0F766E]/20 px-3 py-2 text-[11px] font-semibold text-[#99F6E4] hover:bg-[#0F766E]/35 disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
-                Экспорт всех аннотаций ({manualAnnotations.length})
+                Скачать файл для Colab (.json)
               </button>
 
               {annotationStatus && (
@@ -2768,6 +2967,15 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             />
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncDatasetBusy || aiTrainingStatus?.running || !manualAnnotations.length}
+                onClick={() => void syncAllManualAnnotationsToDataset()}
+                className="flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-40"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {syncDatasetBusy ? 'Отправка…' : `Отправить разметку из программы (${manualAnnotations.length})`}
+              </button>
               <select
                 value={packImportMode}
                 onChange={(e) => setPackImportMode(e.target.value as 'merge' | 'replace')}
@@ -2825,6 +3033,55 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
             {aiTrainingMessage && <p className="mt-2 text-[11px] text-[#93C5FD]">{aiTrainingMessage}</p>}
             {aiTrainingStatus?.error && <p className="mt-2 text-[11px] text-[#FCA5A5]">{aiTrainingStatus.error}</p>}
 
+            {/* Live counter comparing local annotations vs server dataset vs instant OCR rules */}
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="rounded-lg border border-[#1E293B] bg-[#0B0F17] p-2.5 text-[10.5px]">
+                <div className="font-semibold text-[#93C5FD]">Разметка в программе</div>
+                <div className="mt-1 font-mono text-xs text-white">
+                  Серий: {localDatasetStats.groupCount}/3 · Стр.: {localDatasetStats.pagesCount}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#94A3B8]">
+                  Полигонов: {localDatasetStats.totalAnnotations}
+                  {localDatasetStats.totalAnnotations > localDatasetStats.exportableCount && (
+                    <span className="ml-1 text-[#FCA5A5]">
+                      (нет в библиотеке: {localDatasetStats.totalAnnotations - localDatasetStats.exportableCount})
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#1E293B] bg-[#0B0F17] p-2.5 text-[10.5px]">
+                <div className="font-semibold text-[#6EE7B7]">Датасет нейросети (сервер)</div>
+                <div className="mt-1 font-mono text-xs text-white">
+                  Серий: {aiTrainingStatus?.dataset?.splitGroupCount ?? 0}/{aiTrainingStatus?.dataset?.minimumSplitGroups ?? 3} · Стр.: {aiTrainingStatus?.dataset?.pagesCount ?? 0}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#94A3B8]">
+                  Подтвержд. строк: {aiTrainingStatus?.dataset?.confirmedCount ?? 0} из {aiTrainingStatus?.dataset?.rowCount ?? 0}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#1E293B] bg-[#0B0F17] p-2.5 text-[10.5px]">
+                <div className="font-semibold text-[#FCD34D]">Мгновенные правила OCR</div>
+                <div className="mt-1 font-mono text-xs text-white">
+                  Правил: {localDatasetStats.ocrRulesCount} · Окон: {localDatasetStats.templatesCount}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#64748B]">
+                  Снимков OCR: {localDatasetStats.ocrSnapshotsCount} (действуют сразу, но не учат веса .onnx)
+                </div>
+              </div>
+            </div>
+
+            {localDatasetStats.groups.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
+                {localDatasetStats.groups.map((g) => (
+                  <span
+                    key={g.id}
+                    className="rounded border border-[#334155] bg-[#161E2E] px-2 py-0.5 text-[#CBD5E1]"
+                  >
+                    {g.title}: {g.pages.size} стр. / {g.count} обл.
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div className="mt-3 rounded-lg border border-[#1E293B] bg-[#0B0F17] p-3 text-[11px] leading-relaxed text-[#94A3B8]">
               {aiTrainingStatus?.manifestExists && aiTrainingStatus?.dataset ? (
                 <div className="space-y-1.5">
@@ -2837,8 +3094,8 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                       }
                     >
                       {aiTrainingStatus.dataset.readyForTraining
-                        ? 'Датасет готов к обучению'
-                        : 'Нужно больше разных манг (split_group)'}
+                        ? 'Датасет готов к обучению (≥ 3 независимых серий)'
+                        : `Нужно ещё ${Math.max(0, (aiTrainingStatus.dataset.minimumSplitGroups ?? 3) - (aiTrainingStatus.dataset.splitGroupCount ?? 0))} разных серий (страницы одной серии считаются как 1 группа)`}
                     </span>
                     <span className="font-mono text-[10px] text-[#CBD5E1]">
                       Строк: {aiTrainingStatus.dataset.rowCount} · Страниц: {aiTrainingStatus.dataset.pagesCount} · Групп: {aiTrainingStatus.dataset.splitGroupCount}/{aiTrainingStatus.dataset.minimumSplitGroups ?? 3}
@@ -2866,7 +3123,12 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 </div>
               ) : (
                 <div>
-                  Датасет ещё не загружен. Разметьте страницы во вкладке <strong>«Облачка → Ручная разметка»</strong>, экспортируйте <span className="font-mono">.json</span> и загрузите его кнопкой выше.
+                  Датасет нейросети ещё пуст. Нажмите <strong>«Отправить разметку из программы»</strong> (если вы уже обвели области во вкладке <strong>«Облачка → Ручная разметка»</strong>) или загрузите файл <span className="font-mono">Manga-AI-annotations.json</span>.
+                  {localDatasetStats.totalAnnotations === 0 && localDatasetStats.ocrSnapshotsCount > 0 && (
+                    <span className="mt-1 block text-[#FCD34D]">
+                      Сейчас у вас есть {localDatasetStats.ocrSnapshotsCount} OCR-снимков из сканера, но 0 ручных полигонов. Сканер сохраняет правила OCR, а для обучения нейросети обведите облачка в «Облачка → Ручная разметка» минимум в 3 разных сериях.
+                    </span>
+                  )}
                 </div>
               )}
 

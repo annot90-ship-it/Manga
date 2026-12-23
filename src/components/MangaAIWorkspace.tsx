@@ -13,14 +13,19 @@ import { loadVoiceProfiles } from '../utils/voiceProfiles';
 import {
   STT_MODEL_FALLBACK_BYTES,
   fetchOfflineSttStatus,
+  getOfflineSttModelState,
+  onOfflineSttModelStateChange,
+  preloadOfflineSttModel,
   requestInstallOfflineSttModel,
   startOfflineDictation,
   type OfflineDictationSession,
+  type OfflineSttModelState,
   type OfflineSttStatus,
 } from '../utils/offlineStt';
 import {
-  AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
-  Download, LoaderCircle, MessageSquare, Mic, MicOff, Send, Settings2, Trash2, Upload,
+  AlertCircle, Archive, BookmarkPlus, BrainCircuit, Check, CheckCircle2, Cpu,
+  Download, LoaderCircle, MessageSquare, Mic, MicOff, Pencil, Send, Settings2,
+  Square, Trash2, Upload, Volume2, VolumeX, X,
 } from 'lucide-react';
 
 interface MangaAIWorkspaceProps {
@@ -133,9 +138,16 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiSettings, setAiSettings] = useState<MangaAiAgentSettings>(readAgentSettings);
   const [sttStatus, setSttStatus] = useState<OfflineSttStatus | null>(null);
+  const [sttModelState, setSttModelState] = useState<OfflineSttModelState>(() => getOfflineSttModelState());
   const [dictationState, setDictationState] = useState<'idle' | 'preparing' | 'listening'>('idle');
   const [pendingMicStart, setPendingMicStart] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingMessageText, setEditingMessageText] = useState('');
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [confirmClearChat, setConfirmClearChat] = useState(false);
   const dictationSessionRef = useRef<OfflineDictationSession | null>(null);
+  const dictationAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const draftRef = useRef(draft);
   const importRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -224,10 +236,18 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   }, [autoSpeak]);
   useEffect(() => () => {
     stopAllSpeech();
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    dictationAbortRef.current?.abort();
+    dictationAbortRef.current = null;
     if (dictationSessionRef.current) {
       void dictationSessionRef.current.stop();
       dictationSessionRef.current = null;
     }
+  }, []);
+  useEffect(() => {
+    setSttModelState(getOfflineSttModelState());
+    return onOfflineSttModelStateChange(setSttModelState);
   }, []);
   useEffect(() => {
     void refreshStatus();
@@ -298,6 +318,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     try {
       const next = await fetchOfflineSttStatus();
       setSttStatus(next);
+      if ((next.installed || next.cachedInBrowser) && !next.downloading && !next.extracting) {
+        void preloadOfflineSttModel();
+      }
       return next;
     } catch {
       return null;
@@ -317,6 +340,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
 
   const stopDictation = async () => {
     setPendingMicStart(false);
+    if (dictationAbortRef.current) {
+      dictationAbortRef.current.abort();
+      dictationAbortRef.current = null;
+    }
     const session = dictationSessionRef.current;
     dictationSessionRef.current = null;
     if (session) {
@@ -326,7 +353,9 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   };
 
   const startDictationNow = async () => {
-    if (dictationSessionRef.current) return;
+    if (dictationSessionRef.current || dictationAbortRef.current) return;
+    const controller = new AbortController();
+    dictationAbortRef.current = controller;
     setDictationState('preparing');
     try {
       stopAllSpeech();
@@ -335,13 +364,22 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         onTextChange: (fullText) => setDraft(fullText),
         onStatus: (message) => setStatusText(message),
         onError: (message) => setStatusText(message),
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) {
+        void session.stop();
+        return;
+      }
+      dictationAbortRef.current = null;
       dictationSessionRef.current = session;
       setDictationState('listening');
-      void refreshSttStatus();
     } catch (error) {
+      dictationAbortRef.current = null;
       dictationSessionRef.current = null;
       setDictationState('idle');
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
       const raw = error instanceof Error ? error.message : String(error);
       if (/Permission|NotAllowed|denied/i.test(raw)) {
         setStatusText('Доступ к микрофону запрещён. Разрешите микрофон в настройках браузера и попробуйте снова.');
@@ -384,6 +422,86 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     }
   };
 
+  const stopThinking = () => {
+    const controller = chatAbortRef.current;
+    chatAbortRef.current = null;
+    if (controller) {
+      controller.abort();
+    }
+    stopAllSpeech();
+    setSpeakingMessageId(null);
+    void fetch('/api/manga-ai/chat/stop', { method: 'POST' }).catch(() => {});
+    setBusy(false);
+    setStatusText('Размышление остановлено. Ресурсы процессора освобождены — можно задать следующий вопрос.');
+  };
+
+  const speakMessage = (messageId: string, rawText: string) => {
+    const cleanText = rawText.replace(/\n\n\[Использованы инструменты:[^\]]*\]\s*$/u, '').trim();
+    if (!cleanText) return;
+    if (speakingMessageId === messageId) {
+      stopAllSpeech();
+      setSpeakingMessageId(null);
+      return;
+    }
+    stopAllSpeech();
+    setSpeakingMessageId(messageId);
+    void speakSingleBlockAwaitable({
+      block: { id: Date.now(), text: cleanText, gender: 'neutral', emotion: 'calm' },
+      lang: 'rus',
+      voiceMode: 'auto',
+      rate: 1,
+      voiceProfiles: loadVoiceProfiles(),
+      expressiveMode: false,
+    })
+      .catch((error: unknown) => {
+        setStatusText(
+          error instanceof Error
+            ? 'Не удалось озвучить сообщение: ' + error.message
+            : 'Не удалось озвучить сообщение Silero.'
+        );
+      })
+      .finally(() => {
+        setSpeakingMessageId((current) => (current === messageId ? null : current));
+      });
+  };
+
+  const startEditMessage = (item: ChatMessage) => {
+    setEditingMessageId(item.id);
+    setEditingMessageText(item.text);
+  };
+
+  const cancelEditMessage = () => {
+    setEditingMessageId(null);
+    setEditingMessageText('');
+  };
+
+  const saveEditMessage = () => {
+    if (!editingMessageId) return;
+    const trimmed = editingMessageText.trim();
+    if (!trimmed) {
+      deleteMessage(editingMessageId);
+      cancelEditMessage();
+      return;
+    }
+    setMessages((current) =>
+      current.map((item) => (item.id === editingMessageId ? { ...item, text: trimmed } : item))
+    );
+    cancelEditMessage();
+    setStatusText('Текст сообщения обновлён.');
+  };
+
+  const deleteMessage = (messageId: string) => {
+    if (speakingMessageId === messageId) {
+      stopAllSpeech();
+      setSpeakingMessageId(null);
+    }
+    if (editingMessageId === messageId) {
+      cancelEditMessage();
+    }
+    setMessages((current) => current.filter((item) => item.id !== messageId));
+    setStatusText('Сообщение удалено из чата.');
+  };
+
   const sendMessage = async () => {
     const text = draft.trim();
     if (!text || busy) return;
@@ -394,16 +512,20 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       setStatusText('Сначала установите локальную языковую модель.');
       return;
     }
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
     const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text, createdAt: Date.now() };
     const next = [...messages, userMessage];
     setMessages(next);
     setDraft('');
+    setConfirmClearChat(false);
     setBusy(true);
     setStatusText('');
     try {
       const response = await fetch('/api/manga-ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: text,
           history: next.slice(-9, -1).map(({ role, text: itemText }) => ({ role, text: itemText })),
@@ -414,23 +536,36 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           agentSettings: aiSettings,
         }),
       });
-      const data = await response.json() as { answer?: string; error?: string; toolsUsed?: string[]; pendingAction?: PendingAgentAction | null };
+      const data = await response.json() as { aborted?: boolean; answer?: string; error?: string; toolsUsed?: string[]; pendingAction?: PendingAgentAction | null };
+      if (controller.signal.aborted || data.aborted) {
+        return;
+      }
       if (!response.ok || !data.answer) throw new Error(data.error || 'Модель не смогла сформировать ответ.');
       setPendingAction(data.pendingAction || null);
+      const assistantId = crypto.randomUUID();
       setMessages((current) => [...current, {
-        id: crypto.randomUUID(), role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\n\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
+        id: assistantId, role: 'assistant', text: data.answer! + (data.toolsUsed?.length ? '\n\n[Использованы инструменты: ' + data.toolsUsed.join(', ') + ']' : ''), createdAt: Date.now(),
       }]);
       if (autoSpeak) {
+        setSpeakingMessageId(assistantId);
         void speakSingleBlockAwaitable({
           block: { id: Date.now(), text: data.answer, gender: 'neutral', emotion: 'calm' },
           lang: 'rus', voiceMode: 'auto', rate: 1, voiceProfiles: loadVoiceProfiles(), expressiveMode: false,
-        }).catch((error: unknown) => setStatusText(error instanceof Error ? 'Не удалось озвучить ответ: ' + error.message : 'Не удалось озвучить ответ Silero.'));
+        })
+          .catch((error: unknown) => setStatusText(error instanceof Error ? 'Не удалось озвучить ответ: ' + error.message : 'Не удалось озвучить ответ Silero.'))
+          .finally(() => setSpeakingMessageId((current) => (current === assistantId ? null : current)));
       }
       await refreshStatus();
     } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+        return;
+      }
       setStatusText(error instanceof Error ? error.message : 'Ошибка обращения к Manga AI.');
     } finally {
-      setBusy(false);
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -697,7 +832,10 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         if (!image || !Array.isArray(item.polygon)) return [];
         return [{
           id: String(item.id || crypto.randomUUID()), image_id: String(item.pageId), kind: String(item.kind || 'unknown'),
-          polygon: (item.polygon as Array<[number, number]>).map(([x, y]) => [x * image.width, y * image.height]),
+          polygon: (item.polygon as Array<[number, number]>).map(([x, y]) => [
+            Math.max(0, Math.min(image.width, x * image.width)),
+            Math.max(0, Math.min(image.height, y * image.height)),
+          ]),
           text: typeof item.text === 'string' ? item.text : '', confirmed_by_user: true,
           source_kind: 'user_annotation', source_reference: 'Manga AI unified export',
           speaker: { kind: String(item.speakerKind || 'unknown'), id: typeof item.speakerId === 'string' && item.speakerId ? item.speakerId : null,
@@ -837,10 +975,46 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden p-3 xl:grid-cols-[minmax(0,1fr)_310px]">
         <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-[#243044] bg-[#0F1623]">
-          <div className="flex shrink-0 items-center gap-2 border-b border-[#243044] px-4 py-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#243044] px-4 py-3">
             <MessageSquare className="h-4 w-4 text-[#60A5FA]" />
             <div className="text-xs font-semibold text-white">Диалог с Manga AI</div>
             <span className="ml-auto text-[9px] text-[#64748B]">Контекст: {activeSeries?.title || 'манга не выбрана'} · стр. {activePage ? pageIndex + 1 : '—'} / {activeSeries?.pages.length || 0}</span>
+            {messages.length > 0 && (
+              confirmClearChat ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopAllSpeech();
+                      setSpeakingMessageId(null);
+                      cancelEditMessage();
+                      setMessages([]);
+                      setConfirmClearChat(false);
+                      setStatusText('Чат очищен.');
+                    }}
+                    className="rounded border border-red-600/70 bg-red-950/50 px-2 py-1 text-[9px] font-semibold text-red-200 hover:bg-red-900/60"
+                  >
+                    Удалить всё
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearChat(false)}
+                    className="rounded border border-[#334155] px-2 py-1 text-[9px] text-[#CBD5E1] hover:bg-[#1E293B]"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearChat(true)}
+                  title="Очистить историю сообщений"
+                  className="inline-flex items-center gap-1 rounded border border-[#334155] px-2 py-1 text-[9px] text-[#94A3B8] hover:border-red-500/60 hover:text-red-300"
+                >
+                  <Trash2 className="h-3 w-3" /> Очистить
+                </button>
+              )
+            )}
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             {messages.length === 0 && (
@@ -851,16 +1025,115 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                 {!status?.installed && <p className="mt-3 text-[10px] text-amber-300">Для начала установите модель справа. Загрузка выполняется только после нажатия кнопки.</p>}
               </div>
             )}
-            {messages.map((item) => (
-              <div key={item.id} className={'flex ' + (item.role === 'user' ? 'justify-end' : 'justify-start')}>
-                <div className={'max-w-[88%] rounded-xl px-3 py-2.5 ' + (item.role === 'user' ? 'bg-[#17345B] text-[#EAF2FF]' : 'border border-[#243044] bg-[#111722] text-[#E2E8F0]')}>
-                  <div className="mb-1 text-[9px] font-semibold text-[#94A3B8]">{item.role === 'user' ? 'Вы' : 'Manga AI'}</div>
-                  <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{item.text}</p>
-                  {item.role === 'assistant' && <button type="button" onClick={() => { const saved = saveMemory(item.text); if (saved) recordAgentAction('memory_note_add', 'confirmed', 'Сохранён ответ в память', undefined, undefined, { kind: 'memory_note_add', item: saved }); }} className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#93C5FD] hover:text-white"><BookmarkPlus className="h-3 w-3" /> Сохранить ответ в память</button>}
+            {messages.map((item) => {
+              const isEditing = editingMessageId === item.id;
+              const isSpeaking = speakingMessageId === item.id;
+              return (
+                <div key={item.id} className={'flex ' + (item.role === 'user' ? 'justify-end' : 'justify-start')}>
+                  <div className={'max-w-[88%] rounded-xl px-3 py-2.5 ' + (item.role === 'user' ? 'bg-[#17345B] text-[#EAF2FF]' : 'border border-[#243044] bg-[#111722] text-[#E2E8F0]')}>
+                    <div className="mb-1 flex items-center justify-between gap-3">
+                      <span className="text-[9px] font-semibold text-[#94A3B8]">{item.role === 'user' ? 'Вы' : 'Manga AI'}</span>
+                      {!isEditing && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditMessage(item)}
+                            title="Изменить или удалить слова в сообщении"
+                            aria-label="Изменить текст сообщения"
+                            className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] text-[#94A3B8] hover:bg-white/10 hover:text-white"
+                          >
+                            <Pencil className="h-2.5 w-2.5" />
+                            <span>Изменить</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteMessage(item.id)}
+                            title="Удалить сообщение"
+                            aria-label="Удалить сообщение"
+                            className="inline-flex items-center rounded px-1 py-0.5 text-[9px] text-[#94A3B8] hover:bg-red-500/20 hover:text-red-300"
+                          >
+                            <Trash2 className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <textarea
+                          value={editingMessageText}
+                          onChange={(event) => setEditingMessageText(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape') cancelEditMessage();
+                            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) saveEditMessage();
+                          }}
+                          rows={Math.min(8, Math.max(2, editingMessageText.split('\n').length + 1))}
+                          className="w-full min-w-[220px] resize-y rounded-lg border border-[#3B82F6] bg-[#080C12] px-2.5 py-1.5 text-xs leading-relaxed text-white outline-none"
+                          autoFocus
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={saveEditMessage}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#2563EB] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#1D4ED8]"
+                          >
+                            <Check className="h-3 w-3" /> Сохранить
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditMessage}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#475569] px-2.5 py-1 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"
+                          >
+                            <X className="h-3 w-3" /> Отмена
+                          </button>
+                          <span className="text-[9px] text-[#94A3B8]">Удалите лишние слова — пустое сообщение удалится</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{item.text}</p>
+                        <div className="mt-2 flex flex-wrap items-center gap-3">
+                          {item.role === 'assistant' && (
+                            <button
+                              type="button"
+                              onClick={() => speakMessage(item.id, item.text)}
+                              className={'inline-flex items-center gap-1 text-[9px] ' + (isSpeaking ? 'text-amber-300 hover:text-amber-200' : 'text-[#93C5FD] hover:text-white')}
+                            >
+                              {isSpeaking ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
+                              {isSpeaking ? 'Стоп озвучки' : 'Озвучить'}
+                            </button>
+                          )}
+                          {item.role === 'assistant' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const saved = saveMemory(item.text);
+                                if (saved) recordAgentAction('memory_note_add', 'confirmed', 'Сохранён ответ в память', undefined, undefined, { kind: 'memory_note_add', item: saved });
+                              }}
+                              className="inline-flex items-center gap-1 text-[9px] text-[#93C5FD] hover:text-white"
+                            >
+                              <BookmarkPlus className="h-3 w-3" /> Сохранить ответ в память
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
+              );
+            })}
+            {busy && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                <span>Manga AI формирует ответ на процессоре…</span>
+                <button
+                  type="button"
+                  onClick={stopThinking}
+                  className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-950/40 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-red-900/50"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" /> Остановить
+                </button>
               </div>
-            ))}
-            {busy && <div className="flex items-center gap-2 text-xs text-[#94A3B8]"><LoaderCircle className="h-4 w-4 animate-spin" /> Manga AI формирует ответ на процессоре…</div>}
+            )}
             <div ref={endRef} />
           </div>
           {pendingAction && (
@@ -903,9 +1176,44 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             </div>
           )}
           <div className="flex shrink-0 items-end gap-2 border-t border-[#243044] p-3">
-            <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }}
-              placeholder={dictationState === 'listening' ? 'Слушаю речь офлайн… Говорите по-русски' : status?.installed ? 'Напишите сообщение Manga AI или нажмите микрофон…' : 'Сначала установите модель… (микрофон доступен для проверки)'} rows={2}
-              className={'min-h-[48px] max-h-32 flex-1 resize-y rounded-lg border bg-[#080C12] px-3 py-2 text-xs text-white outline-none ' + (dictationState === 'listening' ? 'border-red-500/80 focus:border-red-400' : 'border-[#334155] focus:border-[#3B82F6]')} />
+            <div className="relative min-w-0 flex-1">
+              <textarea
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    if (!busy) void sendMessage();
+                  }
+                }}
+                placeholder={
+                  dictationState === 'listening'
+                    ? 'Слушаю речь офлайн… Говорите по-русски'
+                    : busy
+                      ? 'Модель думает… Нажмите «Остановить» или наберите следующий вопрос'
+                      : status?.installed
+                        ? 'Напишите сообщение Manga AI или нажмите микрофон…'
+                        : 'Сначала установите модель… (микрофон доступен для проверки)'
+                }
+                rows={2}
+                className={
+                  'min-h-[48px] max-h-32 w-full resize-y rounded-lg border bg-[#080C12] px-3 py-2 text-xs text-white outline-none ' +
+                  (draft ? 'pr-8 ' : '') +
+                  (dictationState === 'listening' ? 'border-red-500/80 focus:border-red-400' : 'border-[#334155] focus:border-[#3B82F6]')
+                }
+              />
+              {draft && (
+                <button
+                  type="button"
+                  onClick={() => setDraft('')}
+                  title="Очистить поле ввода"
+                  aria-label="Очистить поле ввода"
+                  className="absolute right-2 top-2 rounded p-0.5 text-[#64748B] hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => void toggleDictation()}
@@ -928,7 +1236,26 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                 <Mic className="h-4 w-4" />
               )}
             </button>
-            <button type="button" disabled={!draft.trim() || busy || !status?.installed} onClick={() => void sendMessage()} className="flex h-11 items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"><Send className="h-4 w-4" /> Отправить</button>
+            {busy ? (
+              <button
+                type="button"
+                onClick={stopThinking}
+                title="Остановить размышление ИИ и освободить процессор"
+                aria-label="Остановить размышление ИИ"
+                className="flex h-11 shrink-0 items-center gap-2 rounded-lg border border-red-500/70 bg-red-600/90 px-4 text-xs font-semibold text-white hover:bg-red-500"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" /> Остановить
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!draft.trim() || !status?.installed}
+                onClick={() => void sendMessage()}
+                className="flex h-11 shrink-0 items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Send className="h-4 w-4" /> Отправить
+              </button>
+            )}
           </div>
         </section>
 
@@ -1026,7 +1353,24 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
                 </div>
               </div>
             ) : sttStatus?.installed || sttStatus?.cachedInBrowser ? (
-              <div className="mt-3 flex items-center gap-2 text-[10px] text-emerald-300"><CheckCircle2 className="h-4 w-4" /> Встроенная модель речи готова к офлайн-диктовке</div>
+              <div className="mt-3 flex items-center gap-2 text-[10px] text-emerald-300">
+                {sttModelState === 'loading' ? (
+                  <>
+                    <LoaderCircle className="h-4 w-4 animate-spin text-amber-300" />
+                    <span className="text-amber-200">Прогрев офлайн-модели в фоне…</span>
+                  </>
+                ) : sttModelState === 'ready' ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Готова — микрофон запускается сразу</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Встроенная модель речи готова к офлайн-диктовке</span>
+                  </>
+                )}
+              </div>
             ) : (
               <button type="button" onClick={() => void installSttModel()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-[11px] font-semibold text-white hover:bg-[#1E293B]"><Download className="h-3.5 w-3.5" /> Подготовить голос (≈44 МБ)</button>
             )}

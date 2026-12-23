@@ -40,6 +40,7 @@ import { loadAppSettings, saveAppSettings } from './utils/appSettings';
 import { loadBundledCorrectionsOnce } from './utils/ocrCorrectionsStore';
 import { loadGenderRulesOnce } from './utils/genderRulesStore';
 import { loadCustomDictionaryOnce } from './utils/russianMangaDict';
+import { preloadOfflineSttModel } from './utils/offlineStt';
 import {
   addLibraryFiles,
   buildComicSeriesFromLibraryFolder,
@@ -162,6 +163,11 @@ export function App() {
     void (sampleUrl ? seedLibrarySampleIfNeeded(sampleUrl) : Promise.resolve())
       .then(() => refreshLibrary())
       .catch(() => {});
+
+    const sttWarmupTimer = window.setTimeout(() => {
+      void preloadOfflineSttModel();
+    }, 1200);
+    return () => window.clearTimeout(sttWarmupTimer);
   }, []);
 
   const handleUpdateSettings = (next: AppSettings) => {

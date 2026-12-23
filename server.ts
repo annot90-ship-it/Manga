@@ -68,6 +68,7 @@ let mangaAiRuntime: any = null;
 let mangaAiModel: any = null;
 let mangaAiModelLoad: Promise<any> | null = null;
 let mangaAiChatBusy = false;
+let mangaAiActiveChatController: AbortController | null = null;
 
 const STT_MODELS_DIR = path.join(MODEL_DATA_DIR, '.stt-models');
 const STT_MODEL_NAME = 'vosk-model-small-ru-0.22';
@@ -828,6 +829,7 @@ async function startServer() {
     try {
       const stat = await fsp.stat(existingPath);
       res.setHeader('Content-Type', 'application/gzip');
+      res.removeHeader('Content-Encoding');
       res.setHeader('Content-Length', String(stat.size));
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       fs.createReadStream(existingPath).pipe(res);
@@ -850,6 +852,14 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Не удалось освободить память модели.' });
     }
+  });
+
+  app.post('/api/manga-ai/chat/stop', (_req: Request, res: Response) => {
+    const wasActive = Boolean(mangaAiActiveChatController);
+    if (mangaAiActiveChatController) {
+      mangaAiActiveChatController.abort();
+    }
+    res.json({ ok: true, stopped: wasActive });
   });
 
   app.post('/api/manga-ai/chat', async (req: Request, res: Response) => {
@@ -880,9 +890,17 @@ async function startServer() {
       return;
     }
     if (mangaAiChatBusy) {
-      res.status(409).json({ error: 'Manga AI уже формирует ответ. Дождитесь завершения.' });
+      res.status(409).json({ error: 'Manga AI уже формирует ответ. Дождитесь завершения или нажмите «Остановить».' });
       return;
     }
+    const abortController = new AbortController();
+    const isAborted = () => abortController.signal.aborted;
+    const onResponseClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onResponseClose);
     try {
       const resolvedPath = await resolveMangaAiModelPath();
       if (!resolvedPath) {
@@ -890,7 +908,12 @@ async function startServer() {
         return;
       }
       mangaAiChatBusy = true;
+      mangaAiActiveChatController = abortController;
       const model = await getMangaAiModel();
+      if (isAborted()) {
+        if (!res.writableEnded) res.status(200).json({ aborted: true });
+        return;
+      }
       const context = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
       try {
         const { LlamaChatSession } = await import('node-llama-cpp');
@@ -1014,6 +1037,7 @@ async function startServer() {
 
         if (!isSimpleGreeting) {
           for (let callIndex = 0; callIndex < maxToolCalls; callIndex += 1) {
+            if (isAborted()) break;
             const plannerPrompt = [
               'Внутренний шаг планирования. Выбери ровно один инструмент из списка или none.',
               'Не повторяй уже вызванный инструмент. Если данных уже достаточно или инструмент не нужен, выбери none.',
@@ -1024,7 +1048,14 @@ async function startServer() {
               'Запрос пользователя: ' + message,
               'Верни только JSON с ключом tool. Для отсутствия необходимости в инструменте используй none.',
             ].filter(Boolean).join('\n\n');
-            const decisionText = await plannerSession.prompt(plannerPrompt, { grammar: toolDecisionGrammar, maxTokens: 48, temperature: 0 });
+            const decisionText = await plannerSession.prompt(plannerPrompt, {
+              grammar: toolDecisionGrammar,
+              maxTokens: 48,
+              temperature: 0,
+              signal: abortController.signal,
+              stopOnAbortSignal: false,
+            });
+            if (isAborted()) break;
             const decision = toolDecisionGrammar.parse(decisionText) as { tool?: string };
             const toolName = typeof decision?.tool === 'string' ? decision.tool : 'none';
             if (toolName === 'none') break;
@@ -1040,7 +1071,14 @@ async function startServer() {
                 toolResults.length ? 'Ранее полученные результаты:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 1800)).join('\n') : '',
                 'Верни только JSON-объект параметров. Если значение необязательно, используй null.',
               ].filter(Boolean).join('\n\n');
-              const argsText = await plannerSession.prompt(argsPrompt, { grammar: argsGrammar, maxTokens: 120, temperature: 0 });
+              const argsText = await plannerSession.prompt(argsPrompt, {
+                grammar: argsGrammar,
+                maxTokens: 120,
+                temperature: 0,
+                signal: abortController.signal,
+                stopOnAbortSignal: false,
+              });
+              if (isAborted()) break;
               const parsedArgs = argsGrammar.parse(argsText);
               args = parsedArgs && typeof parsedArgs === 'object' ? parsedArgs as Record<string, unknown> : {};
             }
@@ -1054,6 +1092,10 @@ async function startServer() {
           }
         }
         await context.dispose();
+        if (isAborted()) {
+          if (!res.writableEnded) res.status(200).json({ aborted: true });
+          return;
+        }
 
         // Отдельная чистая сессия для живого ответа на русском (без JSON-истории планировщика в KV-кэше!)
         const answerContext = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
@@ -1081,7 +1123,16 @@ async function startServer() {
             'Сообщение пользователя: ' + message,
             'Ответь кратко и по-русски обычным текстом.',
           ].filter(Boolean).join('\n\n');
-          let answer = String(await answerSession.prompt(finalPrompt, { maxTokens, temperature })).trim();
+          let answer = String(await answerSession.prompt(finalPrompt, {
+            maxTokens,
+            temperature,
+            signal: abortController.signal,
+            stopOnAbortSignal: false,
+          })).trim();
+          if (isAborted()) {
+            if (!res.writableEnded) res.status(200).json({ aborted: true });
+            return;
+          }
           // Защита от случайного JSON в ответе компактной модели 0.5B
           if (/^\s*\{\s*"tool"\s*:/.test(answer)) {
             if (isSimpleGreeting) {
@@ -1092,18 +1143,32 @@ async function startServer() {
               answer = 'Привет! Повтори, пожалуйста, вопрос чуть подробнее — я отвечу обычным текстом.';
             }
           }
-          res.json({ answer: answer.slice(0, 6000), toolsUsed, pendingAction });
+          if (!res.writableEnded) {
+            res.json({ answer: answer.slice(0, 6000), toolsUsed, pendingAction });
+          }
         } finally {
-          await answerContext.dispose();
+          await answerContext.dispose().catch(() => {});
         }
       } catch (innerError) {
         await context.dispose().catch(() => {});
         throw innerError;
       }
     } catch (error) {
-      const messageText = error instanceof Error ? error.message : 'Не удалось выполнить локальный запрос.';
-      res.status(500).json({ error: messageText });
+      if (isAborted() || (error instanceof Error && error.name === 'AbortError')) {
+        if (!res.writableEnded) {
+          res.status(200).json({ aborted: true });
+        }
+        return;
+      }
+      if (!res.writableEnded) {
+        const messageText = error instanceof Error ? error.message : 'Не удалось выполнить локальный запрос.';
+        res.status(500).json({ error: messageText });
+      }
     } finally {
+      res.off('close', onResponseClose);
+      if (mangaAiActiveChatController === abortController) {
+        mangaAiActiveChatController = null;
+      }
       mangaAiChatBusy = false;
     }
   });

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Export MangaNet-shared-v1 or MangaSegNet-v1 checkpoint to ONNX and verify runtime parity."""
 import argparse
+import inspect
 import json
 from pathlib import Path
 import numpy as np
@@ -33,6 +34,12 @@ class ExportSegOutputs(torch.nn.Module):
         return self.model(image)
 
 
+def _export_onnx_legacy(model, sample, output_path: Path, **kwargs):
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        kwargs.setdefault("dynamo", False)
+    torch.onnx.export(model, sample, str(output_path), **kwargs)
+
+
 def _export_segmentation(checkpoint, checkpoint_path: Path, output_path: Path, atol: float, rtol: float):
     required = {"state_dict", "class_labels", "kind_labels", "image_size", "architecture"}
     missing = sorted(required - set(checkpoint))
@@ -53,10 +60,10 @@ def _export_segmentation(checkpoint, checkpoint_path: Path, output_path: Path, a
     sample = torch.zeros((1, 3, image_size, image_size), dtype=torch.float32)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    torch.onnx.export(
+    _export_onnx_legacy(
         wrapped,
         sample,
-        str(output_path),
+        output_path,
         input_names=["image"],
         output_names=["logits"],
         opset_version=17,
@@ -148,10 +155,10 @@ def main():
     sample = torch.zeros((1, 3, image_size, image_size), dtype=torch.float32)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    torch.onnx.export(
+    _export_onnx_legacy(
         wrapped,
         sample,
-        str(output_path),
+        output_path,
         input_names=["image"],
         output_names=["mask", "kind", "text", "speaker", "person"],
         opset_version=17,
