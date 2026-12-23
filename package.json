@@ -18,7 +18,7 @@
     "test:contour": "tsx --test tests/adaptive-contour-and-dedupe.test.ts",
     "test:ocr": "npm run test:ocr-wrap && npm run test:ocr-selection && npm run test:contour",
     "test:ai-dataset": "node --test tests/manga-ai-dataset.test.mjs tests/manga-ai-colab-notebook.test.mjs",
-    "test:ai-agent": "tsx --test tests/manga-ai-agent-tools.test.ts tests/manga-ai-memory-store.test.ts tests/manga-ai-action-log.test.ts tests/manga-ai-archive.test.ts",
+    "test:ai-agent": "tsx --test tests/manga-ai-agent-tools.test.ts tests/manga-ai-memory-store.test.ts tests/manga-ai-action-log.test.ts tests/manga-ai-archive.test.ts tests/manga-ai-unified-store.test.ts",
     "test:manga-ai-toolcalling": "node scripts/test-manga-ai-tool-calling.mjs"
   },
   "dependencies": {
