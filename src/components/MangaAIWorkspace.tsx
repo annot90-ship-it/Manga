@@ -712,32 +712,17 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         integrity?: { algorithm?: string; checksum?: string };
       };
       if (data.format === 'manga-ai-annotation-pack') {
-        if (!Array.isArray(data.images) || !Array.isArray(data.annotations)) throw new Error('Общий пакет должен содержать images[] и annotations[].');
-        if (data.images.length && data.annotations.length) {
-          const response = await fetch('/api/manga-ai/training/import-pack', {
-            method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
-            body: await file.arrayBuffer(),
-          });
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || 'Не удалось импортировать общий обучающий пакет.');
-        }
-        if (data.agentMemory) setStructuredMemory((current) => mergeMangaAiMemory(current, data.agentMemory!));
-        if (data.ocrCorrections) importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
-        if (Array.isArray(data.manualAnnotations)) {
-          const current = readList<Record<string, unknown>>('manga-ai-manual-annotations-v1');
-          const merged = new Map<string, Record<string, unknown>>();
-          for (const item of current) if (typeof item.id === 'string') merged.set(item.id, item);
-          for (const item of data.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
-          if (!writeMangaAiData('manga-ai-manual-annotations-v1', [...merged.values()].slice(-5000))) throw new Error('Не удалось сохранить аннотации в общем наборе Manga AI.');
-        }
-        const agent = data.agent || {};
-        if (Array.isArray(agent.memory)) setMemory((current) => [...current, ...agent.memory!.filter((item) => item && typeof item.text === 'string')].slice(-500));
-        if (Array.isArray(agent.conversation)) setMessages((current) => mergeMangaAiConversation(current, agent.conversation!));
-        if (agent.agentSettings) setAiSettings((current) => ({ ...current, ...agent.agentSettings }));
-        if (Array.isArray(agent.actionLog)) setActionLog((current) => mergeMangaAiActionLog(current, agent.actionLog!));
-        if (Array.isArray(agent.ocrUndoHistory)) setOcrUndoHistory((current) => [...current, ...agent.ocrUndoHistory!].slice(-10));
-        if (Array.isArray(agent.ocrRedoHistory)) setOcrRedoHistory((current) => [...current, ...agent.ocrRedoHistory!].slice(-10));
-        setStatusText('Единый пакет Manga AI импортирован. Обучающий набор, память агента и OCR-база объединены.');
+        const result = await importMangaAiAnnotationPack(file, 'merge');
+        setStructuredMemory(loadMangaAiMemory());
+        setMemory(readList<MemoryItem>(MEMORY_KEY));
+        setMessages(readList<ChatMessage>(CHAT_KEY));
+        setAiSettings(readAgentSettings());
+        setActionLog(loadMangaAiActionLog());
+        setOcrUndoHistory(readList<OcrBubbleSnapshot[]>('manga-ai-ocr-undo-v1').flat());
+        setOcrRedoHistory(readList<OcrBubbleSnapshot[]>('manga-ai-ocr-redo-v1').flat());
+        setAutoSpeak(readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== false &&
+          readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== 'false');
+        setStatusText(`Общий пакет Manga AI импортирован: ${result.sharedDataKeys} разделов общего хранилища, ${result.imageCount} страниц, ${result.annotationCount} аннотаций.`);
         return;
       }
       if (!validateMangaAiArchivePayload(data)) throw new Error('Структура архива повреждена или не поддерживается. Импорт отменён.');
