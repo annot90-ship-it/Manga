@@ -176,6 +176,9 @@ export function writeMangaAiDataBatch(values: Record<string, unknown>, mode: 'me
   store.updatedAt = Date.now();
   try {
     window.localStorage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(store));
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('manga-ai-unified-store-imported'));
+    }
     return true;
   } catch {
     return false;
