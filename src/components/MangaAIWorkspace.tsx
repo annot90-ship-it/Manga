@@ -187,6 +187,22 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   };
 
   useEffect(() => {
+    const syncUnifiedData = () => {
+      setMessages(readList<ChatMessage>(CHAT_KEY));
+      setMemory(readList<MemoryItem>(MEMORY_KEY));
+      setStructuredMemory(loadMangaAiMemory());
+      setAiSettings(readAgentSettings());
+      setActionLog(loadMangaAiActionLog());
+      setOcrUndoHistory(readList<OcrBubbleSnapshot>('manga-ai-ocr-undo-v1'));
+      setOcrRedoHistory(readList<OcrBubbleSnapshot>('manga-ai-ocr-redo-v1'));
+      setAutoSpeak(readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== false &&
+        readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== 'false');
+    };
+    window.addEventListener('manga-ai-unified-store-imported', syncUnifiedData);
+    return () => window.removeEventListener('manga-ai-unified-store-imported', syncUnifiedData);
+  }, []);
+
+  useEffect(() => {
     if (!safeSetLocalStorage(CHAT_KEY, JSON.stringify(messages.slice(-80)))) {
       setStatusText('Недостаточно квоты памяти браузера для сохранения истории чата. Экспортируйте и очистите старые записи.');
     }
