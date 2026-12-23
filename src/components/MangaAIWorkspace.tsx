@@ -644,11 +644,31 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         totalImageBytes += imageBlob.size;
         if (totalImageBytes > 60 * 1024 * 1024) throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельно.');
         const bitmap = await createImageBitmap(imageBlob);
-        const mime = imageBlob.type === 'image/jpeg' ? 'image/jpeg' : imageBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
+        let exportBlob = imageBlob;
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(imageBlob.type)) {
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const context = canvas.getContext('2d');
+          if (!context) {
+            bitmap.close();
+            throw new Error('Не удалось подготовить изображение ' + page.title);
+          }
+          context.drawImage(bitmap, 0, 0);
+          exportBlob = await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob(
+              (value) => value ? resolve(value) : reject(new Error('Не удалось перекодировать изображение ' + page.title)),
+              'image/png',
+            )
+          );
+        }
+        bitmap.close();
+        totalImageBytes += exportBlob.size - imageBlob.size;
+        if (totalImageBytes > 60 * 1024 * 1024) throw new Error('Пакет изображений после подготовки превышает 60 МБ. Экспортируйте главы отдельно.');
+        const mime = exportBlob.type === 'image/jpeg' ? 'image/jpeg' : exportBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
         const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
         images.push({ id: page.id, file_name: `pages/${page.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
-          width: bitmap.width, height: bitmap.height, split_group: pageSeries.id, data_url: await blobToDataUrl(imageBlob) });
-        bitmap.close();
+          width: bitmap.width, height: bitmap.height, split_group: pageSeries.id, data_url: await blobToDataUrl(exportBlob) });
       }
       const imageById = new Map(images.map((image) => [image.id, image]));
       const annotations = manualAnnotations.flatMap((item) => {

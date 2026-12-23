@@ -1496,30 +1496,38 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setPackImportBusy(true);
     setPackImportMessage('');
     try {
-      const bytes = await file.arrayBuffer();
-      const resp = await fetch('/api/manga-ai/training/import-pack', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-Import-Mode': packImportMode,
-        },
-        body: bytes,
-      });
-      const data = (await resp.json()) as {
-        error?: string;
-        mode?: string;
-        addedRows?: number;
-        totalRows?: number;
-        importer?: { rows?: number; confirmed?: number };
-        dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
-      };
-      if (!resp.ok) throw new Error(data.error || 'Не удалось импортировать пакет разметки.');
       const imported = JSON.parse(await file.text()) as {
+        images?: unknown[];
+        annotations?: unknown[];
         manualAnnotations?: ManualAnnotation[];
         agentMemory?: Partial<ReturnType<typeof loadMangaAiMemory>>;
         ocrCorrections?: unknown;
         agent?: { memory?: Array<{ id?: string; text: string; createdAt?: number }>; conversation?: Array<{ id?: string; role: string; text: string; createdAt?: number }>; agentSettings?: Record<string, unknown>; actionLog?: Array<{ id?: string }>; ocrUndoHistory?: unknown[]; ocrRedoHistory?: unknown[] };
       };
+      if (!Array.isArray(imported.images) || !Array.isArray(imported.annotations)) {
+        throw new Error('Общий пакет должен содержать images[] и annotations[].');
+      }
+      let data: {
+        mode?: string;
+        addedRows?: number;
+        totalRows?: number;
+        importer?: { rows?: number; confirmed?: number };
+        dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
+      } = {};
+      if (imported.images.length && imported.annotations.length) {
+        const resp = await fetch('/api/manga-ai/training/import-pack', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Import-Mode': packImportMode,
+          },
+          body: await file.arrayBuffer(),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error((data as { error?: string }).error || 'Не удалось импортировать пакет разметки.');
+      } else if (imported.images.length || imported.annotations.length) {
+        throw new Error('Обучающий пакет должен содержать и исходные изображения, и аннотации.');
+      }
       if (Array.isArray(imported.manualAnnotations)) {
         const merged = new Map(manualAnnotations.map((item) => [item.id, item]));
         for (const item of imported.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
@@ -1569,7 +1577,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       const readyText = data.dataset?.readyForTraining
         ? 'Набор готов к обучению.'
         : `Нужно минимум ${minGroups} независимых манг (split_group), сейчас: ${groups}.`;
-      setPackImportMessage(`Пакет загружен — ${modeLabel}, подтверждено: ${confirmed}. ${readyText}`);
+      setPackImportMessage(imported.images.length && imported.annotations.length
+        ? `Пакет загружен — ${modeLabel}, подтверждено: ${confirmed}. ${readyText}`
+        : 'Локальные данные агента импортированы. Обучающий набор не изменялся: в пакете нет изображений и аннотаций.');
     } catch (err) {
       setPackImportMessage(err instanceof Error ? err.message : 'Ошибка импорта пакета разметки.');
     } finally {
