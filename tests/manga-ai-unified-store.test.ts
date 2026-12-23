@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MANGA_AI_UNIFIED_STORE_KEY,
+  readAllMangaAiData,
+  readMangaAiData,
+  writeMangaAiData,
+} from '../src/utils/mangaAiUnifiedStore';
+
+function installStorage(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, String(value)); },
+    removeItem: (key: string) => { values.delete(key); },
+    clear: () => values.clear(),
+    key: (index: number) => [...values.keys()][index] ?? null,
+    get length() { return values.size; },
+  };
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: storage } });
+  return values;
+}
+
+test('migrates all legacy Manga AI datasets into one canonical document without losing records', () => {
+  const legacyAnnotations = JSON.stringify([{ id: 'ann-1', text: 'Реплика' }]);
+  const legacyCorrections = JSON.stringify({ version: 2, textRules: [{ id: 'rule-1', from: 'тест', to: 'текст' }] });
+  const legacyMemory = JSON.stringify({ version: 1, characters: [{ id: 'char-1', name: 'Герой' }], dialogues: [], confirmedExamples: [] });
+  const values = installStorage({
+    'manga-ai-manual-annotations-v1': legacyAnnotations,
+    'mangareader_ocr_corrections_v1': legacyCorrections,
+    'manga-ai-structured-memory-v1': legacyMemory,
+    'manga-ai-chat-v1': JSON.stringify([{ id: 'chat-1', role: 'user', text: 'Привет' }]),
+  });
+
+  assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-manual-annotations-v1', []).length, 1);
+  const all = readAllMangaAiData();
+  assert.equal((all.data['mangareader_ocr_corrections_v1'] as { textRules: unknown[] }).textRules.length, 1);
+  assert.equal((all.data['manga-ai-structured-memory-v1'] as { characters: unknown[] }).characters.length, 1);
+  assert.equal((all.data['manga-ai-chat-v1'] as unknown[]).length, 1);
+  assert.ok(values.has(MANGA_AI_UNIFIED_STORE_KEY));
+  assert.equal(values.has('manga-ai-manual-annotations-v1'), false);
+  assert.equal(values.has('mangareader_ocr_corrections_v1'), false);
+  assert.equal(values.has('manga-ai-structured-memory-v1'), false);
+  assert.equal(values.has('manga-ai-chat-v1'), false);
+});
+
+test('all components read and write through the same canonical data document', () => {
+  const values = installStorage();
+  assert.equal(writeMangaAiData('manga-ai-memory-v1', [{ id: 'memory-1', text: 'Правило' }]), true);
+  assert.deepEqual(readMangaAiData('manga-ai-memory-v1', []), [{ id: 'memory-1', text: 'Правило' }]);
+  assert.deepEqual(readAllMangaAiData().data['manga-ai-memory-v1'], [{ id: 'memory-1', text: 'Правило' }]);
+  assert.equal([...values.keys()].filter((key) => key.startsWith('manga-ai-') || key.startsWith('mangareader_')).length, 1);
+});
+
+test('repeated reads do not duplicate or overwrite migrated data', () => {
+  installStorage({ 'manga-ai-action-log-v1': JSON.stringify([{ id: 'action-1' }]) });
+  assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-action-log-v1', []).length, 1);
+  assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-action-log-v1', []).length, 1);
+  assert.equal(readAllMangaAiData().data['manga-ai-action-log-v1'] instanceof Array, true);
+});
