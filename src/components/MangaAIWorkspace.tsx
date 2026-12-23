@@ -7,6 +7,7 @@ import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiM
 import { mergeMangaAiConversation, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus, type MangaAiUndoData } from '../utils/mangaAiActionLog';
 import { readMangaAiData, writeMangaAiData, removeMangaAiData } from '../utils/mangaAiUnifiedStore';
+import { downloadMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
 import { speakSingleBlockAwaitable, stopAllSpeech } from '../utils/ttsEngine';
 import { loadVoiceProfiles } from '../utils/voiceProfiles';
 import {
@@ -689,18 +690,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             status: item.personId ? 'confirmed' : 'unknown', age_category: 'unknown' },
         }];
       });
-      const payload = {
-        format: 'manga-ai-annotation-pack', version: 1, exportedAt: new Date().toISOString(),
-        images, annotations, agentMemory: structuredMemory, ocrCorrections: loadCorrectionsDb(), manualAnnotations,
-        agent: { memory, conversation: messages, agentSettings: aiSettings, actionLog, ocrUndoHistory, ocrRedoHistory },
-      };
-      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'Manga-AI-annotations.json';
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      downloadMangaAiAnnotationPack(images, annotations);
       setStatusText(`Единый пакет Manga AI создан: ${images.length} исходных страниц, ${annotations.length} подтверждённых областей, память агента и OCR-база включены.`);
     } catch (error) {
       setStatusText(error instanceof Error ? error.message : 'Не удалось создать единый пакет Manga AI.');
