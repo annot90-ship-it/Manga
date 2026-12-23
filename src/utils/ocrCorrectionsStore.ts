@@ -1997,8 +1997,10 @@ export function importCorrectionsJsonText(rawJson: string): OcrCorrectionsDataba
 export function exportWindowCatalogJsonFile(): number {
   if (typeof window === 'undefined') return 0;
   const db = loadCorrectionsDb();
+  const customIds = new Set(db.frameTemplates.map((template) => template.id));
+  const count = db.frameTemplates.length + BUILTIN_WINDOW_CATALOG.filter((template) => !customIds.has(template.id)).length;
   downloadMangaAiAnnotationPack([], []);
-  return db.frameTemplates.length;
+  return count;
 }
 
 export function importWindowCatalogJsonText(rawJson: string): {
