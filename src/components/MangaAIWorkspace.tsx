@@ -9,8 +9,16 @@ import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, sa
 import { speakSingleBlockAwaitable, stopAllSpeech } from '../utils/ttsEngine';
 import { loadVoiceProfiles } from '../utils/voiceProfiles';
 import {
+  STT_MODEL_FALLBACK_BYTES,
+  fetchOfflineSttStatus,
+  requestInstallOfflineSttModel,
+  startOfflineDictation,
+  type OfflineDictationSession,
+  type OfflineSttStatus,
+} from '../utils/offlineStt';
+import {
   AlertCircle, Archive, BookmarkPlus, BrainCircuit, CheckCircle2, Cpu,
-  Download, LoaderCircle, MessageSquare, Send, Settings2, Trash2, Upload,
+  Download, LoaderCircle, MessageSquare, Mic, MicOff, Send, Settings2, Trash2, Upload,
 } from 'lucide-react';
 
 interface MangaAIWorkspaceProps {
@@ -79,6 +87,15 @@ const readList = <T,>(key: string): T[] => {
   }
 };
 
+function safeSetLocalStorage(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   seriesList, selectedSeriesId, pageIndex, settings, readerSnapshot, onAiContextChange, onUpdatePageBubbles, onNavigateToPage,
 }) => {
@@ -104,8 +121,14 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [showMemory, setShowMemory] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiSettings, setAiSettings] = useState<MangaAiAgentSettings>(readAgentSettings);
+  const [sttStatus, setSttStatus] = useState<OfflineSttStatus | null>(null);
+  const [dictationState, setDictationState] = useState<'idle' | 'preparing' | 'listening'>('idle');
+  const [pendingMicStart, setPendingMicStart] = useState(false);
+  const dictationSessionRef = useRef<OfflineDictationSession | null>(null);
+  const draftRef = useRef(draft);
   const importRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  draftRef.current = draft;
   const agentContext = {
     series: activeSeries ? {
       id: activeSeries.id,
@@ -153,32 +176,56 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   };
 
   useEffect(() => {
-    localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-80)));
+    if (!safeSetLocalStorage(CHAT_KEY, JSON.stringify(messages.slice(-80)))) {
+      setStatusText('Недостаточно квоты памяти браузера для сохранения истории чата. Экспортируйте и очистите старые записи.');
+    }
   }, [messages]);
   useEffect(() => {
-    localStorage.setItem(MEMORY_KEY, JSON.stringify(memory.slice(-500)));
+    safeSetLocalStorage(MEMORY_KEY, JSON.stringify(memory.slice(-500)));
   }, [memory]);
   useEffect(() => {
     saveMangaAiMemory(structuredMemory);
   }, [structuredMemory]);
   useEffect(() => { saveMangaAiActionLog(actionLog); }, [actionLog]);
-  useEffect(() => { localStorage.setItem('manga-ai-ocr-undo-v1', JSON.stringify(ocrUndoHistory.slice(-10))); }, [ocrUndoHistory]);
-  useEffect(() => { localStorage.setItem('manga-ai-ocr-redo-v1', JSON.stringify(ocrRedoHistory.slice(-10))); }, [ocrRedoHistory]);
+  useEffect(() => { safeSetLocalStorage('manga-ai-ocr-undo-v1', JSON.stringify(ocrUndoHistory.slice(-10))); }, [ocrUndoHistory]);
+  useEffect(() => { safeSetLocalStorage('manga-ai-ocr-redo-v1', JSON.stringify(ocrRedoHistory.slice(-10))); }, [ocrRedoHistory]);
   useEffect(() => {
-    localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
+    safeSetLocalStorage(AI_SETTINGS_KEY, JSON.stringify(aiSettings));
   }, [aiSettings]);
   useEffect(() => {
-    localStorage.setItem(AUTO_SPEAK_KEY, String(autoSpeak));
+    safeSetLocalStorage(AUTO_SPEAK_KEY, String(autoSpeak));
   }, [autoSpeak]);
-  useEffect(() => () => stopAllSpeech(), []);
+  useEffect(() => () => {
+    stopAllSpeech();
+    if (dictationSessionRef.current) {
+      void dictationSessionRef.current.stop();
+      dictationSessionRef.current = null;
+    }
+  }, []);
   useEffect(() => {
     void refreshStatus();
+    void refreshSttStatus();
   }, []);
   useEffect(() => {
     if (!status?.downloading) return;
     const timer = window.setInterval(() => void refreshStatus(), 1000);
     return () => window.clearInterval(timer);
   }, [status?.downloading]);
+  useEffect(() => {
+    if (!sttStatus?.downloading && !sttStatus?.extracting) return;
+    const timer = window.setInterval(() => void refreshSttStatus(), 1000);
+    return () => window.clearInterval(timer);
+  }, [sttStatus?.downloading, sttStatus?.extracting]);
+  useEffect(() => {
+    if (pendingMicStart && sttStatus?.installed && !sttStatus.downloading && !sttStatus.extracting) {
+      setPendingMicStart(false);
+      void startDictationNow();
+    } else if (pendingMicStart && sttStatus?.error && !sttStatus.downloading && !sttStatus.extracting) {
+      setPendingMicStart(false);
+      setDictationState('idle');
+      setStatusText(sttStatus.error);
+    }
+  }, [pendingMicStart, sttStatus?.installed, sttStatus?.downloading, sttStatus?.extracting, sttStatus?.error]);
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, busy]);
@@ -220,9 +267,102 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     }
   };
 
+  const refreshSttStatus = async () => {
+    try {
+      const next = await fetchOfflineSttStatus();
+      setSttStatus(next);
+      return next;
+    } catch {
+      return null;
+    }
+  };
+
+  const installSttModel = async () => {
+    setStatusText('');
+    try {
+      const message = await requestInstallOfflineSttModel();
+      setStatusText(message);
+      await refreshSttStatus();
+    } catch (error) {
+      setStatusText(error instanceof Error ? error.message : 'Ошибка установки офлайн-модели речи.');
+    }
+  };
+
+  const stopDictation = async () => {
+    setPendingMicStart(false);
+    const session = dictationSessionRef.current;
+    dictationSessionRef.current = null;
+    if (session) {
+      await session.stop();
+    }
+    setDictationState('idle');
+  };
+
+  const startDictationNow = async () => {
+    if (dictationSessionRef.current) return;
+    setDictationState('preparing');
+    try {
+      stopAllSpeech();
+      const session = await startOfflineDictation({
+        initialText: draftRef.current,
+        onTextChange: (fullText) => setDraft(fullText),
+        onStatus: (message) => setStatusText(message),
+        onError: (message) => setStatusText(message),
+      });
+      dictationSessionRef.current = session;
+      setDictationState('listening');
+      void refreshSttStatus();
+    } catch (error) {
+      dictationSessionRef.current = null;
+      setDictationState('idle');
+      const raw = error instanceof Error ? error.message : String(error);
+      if (/Permission|NotAllowed|denied/i.test(raw)) {
+        setStatusText('Доступ к микрофону запрещён. Разрешите микрофон в настройках браузера и попробуйте снова.');
+      } else if (/NotFound|device/i.test(raw)) {
+        setStatusText('Микрофон не найден. Подключите микрофон и повторите попытку.');
+      } else {
+        setStatusText(raw || 'Не удалось запустить офлайн-голосовой ввод.');
+      }
+    }
+  };
+
+  const toggleDictation = async () => {
+    if (dictationState === 'listening') {
+      await stopDictation();
+      setStatusText('Диктовка остановлена. Текст оставлен в поле ввода — можно отредактировать или отправить.');
+      return;
+    }
+    if (dictationState === 'preparing') {
+      await stopDictation();
+      setStatusText('Подготовка микрофона отменена.');
+      return;
+    }
+
+    const current = sttStatus || (await refreshSttStatus());
+    if (current?.installed || current?.cachedInBrowser) {
+      await startDictationNow();
+      return;
+    }
+
+    setDictationState('preparing');
+    setPendingMicStart(true);
+    try {
+      const msg = await requestInstallOfflineSttModel();
+      setStatusText(msg + ' После подготовки диктовка запустится автоматически.');
+      await refreshSttStatus();
+    } catch (error) {
+      setPendingMicStart(false);
+      setDictationState('idle');
+      setStatusText(error instanceof Error ? error.message : 'Не удалось загрузить офлайн-модель речи.');
+    }
+  };
+
   const sendMessage = async () => {
     const text = draft.trim();
     if (!text || busy) return;
+    if (dictationState !== 'idle') {
+      await stopDictation();
+    }
     if (!status?.installed) {
       setStatusText('Сначала установите локальную языковую модель.');
       return;
@@ -255,7 +395,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       }]);
       if (autoSpeak) {
         void speakSingleBlockAwaitable({
-          block: { text: data.answer, gender: 'neutral', emotion: 'calm' },
+          block: { id: Date.now(), text: data.answer, gender: 'neutral', emotion: 'calm' },
           lang: 'rus', voiceMode: 'auto', rate: 1, voiceProfiles: loadVoiceProfiles(), expressiveMode: false,
         }).catch((error: unknown) => setStatusText(error instanceof Error ? 'Не удалось озвучить ответ: ' + error.message : 'Не удалось озвучить ответ Silero.'));
       }
@@ -684,8 +824,30 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           )}
           <div className="flex shrink-0 items-end gap-2 border-t border-[#243044] p-3">
             <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }}
-              placeholder={status?.installed ? 'Напишите сообщение Manga AI…' : 'Сначала установите локальную модель…'} rows={2}
-              className="min-h-[48px] max-h-32 flex-1 resize-y rounded-lg border border-[#334155] bg-[#080C12] px-3 py-2 text-xs text-white outline-none focus:border-[#3B82F6]" />
+              placeholder={dictationState === 'listening' ? 'Слушаю речь офлайн… Говорите по-русски' : status?.installed ? 'Напишите сообщение Manga AI или нажмите микрофон…' : 'Сначала установите модель… (микрофон доступен для проверки)'} rows={2}
+              className={'min-h-[48px] max-h-32 flex-1 resize-y rounded-lg border bg-[#080C12] px-3 py-2 text-xs text-white outline-none ' + (dictationState === 'listening' ? 'border-red-500/80 focus:border-red-400' : 'border-[#334155] focus:border-[#3B82F6]')} />
+            <button
+              type="button"
+              onClick={() => void toggleDictation()}
+              title={dictationState === 'listening' ? 'Остановить офлайн-диктовку' : dictationState === 'preparing' ? 'Отменить подготовку микрофона' : 'Офлайн-голосовой ввод (русский, Vosk)'}
+              aria-label={dictationState === 'listening' ? 'Остановить офлайн-диктовку' : 'Начать офлайн-голосовой ввод'}
+              aria-pressed={dictationState === 'listening'}
+              className={'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border transition-colors ' + (
+                dictationState === 'listening'
+                  ? 'animate-pulse border-red-500 bg-red-600/90 text-white hover:bg-red-500'
+                  : dictationState === 'preparing'
+                    ? 'border-amber-500/70 bg-amber-950/50 text-amber-200 hover:bg-amber-900/50'
+                    : 'border-[#334155] bg-[#161E2E] text-[#CBD5E1] hover:border-[#3B82F6] hover:bg-[#1E293B] hover:text-white'
+              )}
+            >
+              {dictationState === 'preparing' ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+              ) : dictationState === 'listening' ? (
+                <MicOff className="h-4 w-4" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
+            </button>
             <button type="button" disabled={!draft.trim() || busy || !status?.installed} onClick={() => void sendMessage()} className="flex h-11 items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"><Send className="h-4 w-4" /> Отправить</button>
           </div>
         </section>
@@ -745,6 +907,11 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             {status?.loaded && (
               <button type="button" onClick={() => void unloadModel()} className="mt-3 w-full rounded-lg border border-[#334155] px-3 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]">Выгрузить из оперативной памяти</button>
             )}
+            {status?.error && !status?.downloading && (
+              <div className="mt-3 rounded-lg border border-red-800/70 bg-red-950/30 p-2.5 text-[10px] leading-relaxed text-red-200">
+                {status.error}
+              </div>
+            )}
             {status?.downloading ? (
               <div className="mt-3">
                 <div className="flex justify-between text-[10px] text-[#CBD5E1]"><span>Загрузка модели</span><span>{progress}%</span></div>
@@ -757,6 +924,32 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
               <button type="button" onClick={() => void installModel()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"><Download className="h-4 w-4" /> Установить модель (≈429 МБ)</button>
             )}
             <p className="mt-3 text-[9px] leading-relaxed text-[#64748B]">В официальном Windows-установщике модель уже включена. В dev-сборке или при восстановлении её можно установить вручную. После установки работает без интернета.</p>
+          </section>
+
+          <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white"><Mic className="h-4 w-4 text-[#60A5FA]" /> Офлайн-голосовой ввод</div>
+            <div className="mt-2 rounded-lg bg-[#080C12] p-3">
+              <div className="text-xs font-semibold text-[#E2E8F0]">Vosk Small RU · 0.22</div>
+              <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">Встроенная в программу модель распознавания русской речи (≈44 МБ). Голос не отправляется в облако и работает полностью офлайн без докачки.</p>
+            </div>
+            {sttStatus?.error && !sttStatus.downloading && !sttStatus.extracting && (
+              <div className="mt-2 rounded-lg border border-red-800/70 bg-red-950/30 p-2 text-[10px] text-red-200">{sttStatus.error}</div>
+            )}
+            {sttStatus?.downloading || sttStatus?.extracting ? (
+              <div className="mt-3">
+                <div className="flex justify-between text-[10px] text-[#CBD5E1]">
+                  <span>{sttStatus.extracting ? 'Подготовка архива модели…' : 'Загрузка модели речи'}</span>
+                  <span>{sttStatus.extracting ? '…' : Math.min(100, Math.round((sttStatus.downloadedBytes / Math.max(sttStatus.totalBytes || STT_MODEL_FALLBACK_BYTES, 1)) * 100)) + '%'}</span>
+                </div>
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#243044]">
+                  <div className="h-full rounded-full bg-[#3B82F6]" style={{ width: (sttStatus.extracting ? 100 : Math.min(100, Math.round((sttStatus.downloadedBytes / Math.max(sttStatus.totalBytes || STT_MODEL_FALLBACK_BYTES, 1)) * 100))) + '%' }} />
+                </div>
+              </div>
+            ) : sttStatus?.installed || sttStatus?.cachedInBrowser ? (
+              <div className="mt-3 flex items-center gap-2 text-[10px] text-emerald-300"><CheckCircle2 className="h-4 w-4" /> Встроенная модель речи готова к офлайн-диктовке</div>
+            ) : (
+              <button type="button" onClick={() => void installSttModel()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-[11px] font-semibold text-white hover:bg-[#1E293B]"><Download className="h-3.5 w-3.5" /> Подготовить голос (≈44 МБ)</button>
+            )}
           </section>
 
           <section className="rounded-xl border border-[#243044] bg-[#0F1623] p-4">

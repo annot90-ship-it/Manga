@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, session, webContents } = require('electron');
+const { app, BrowserWindow, dialog, session } = require('electron');
 const fs = require('node:fs/promises');
 const net = require('node:net');
 const path = require('node:path');
@@ -15,17 +15,10 @@ function configureWebRequest(browserSession) {
       callback({ requestHeaders: { ...details.requestHeaders, 'User-Agent': CHROME_WINDOWS_USER_AGENT } });
     }
   );
-
 }
 
 function configureBrowserSession() {
   configureWebRequest(session.defaultSession);
-  configureWebRequest(session.fromPartition('persist:mangareader'));
-  ipcMain.handle('mangareader:capture-webview', async (_event, guestId) => {
-    const guest = webContents.fromId(Number(guestId));
-    if (!guest || guest.isDestroyed() || guest.getType() !== 'webview') throw new Error('Встроенная страница браузера недоступна для захвата.');
-    return (await guest.capturePage()).toDataURL();
-  });
 }
 
 function getAvailablePort() {
@@ -61,6 +54,11 @@ async function copyBundledModels(dataDirectory) {
   await fs.mkdir(dataDirectory, { recursive: true });
   for (const folder of ['.silero-models']) {
     const source = path.join(process.resourcesPath, folder);
+    try {
+      await fs.access(source);
+    } catch {
+      continue;
+    }
     const destination = path.join(dataDirectory, folder);
     await fs.cp(source, destination, {
       recursive: true,
@@ -105,7 +103,6 @@ async function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      webviewTag: true,
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });

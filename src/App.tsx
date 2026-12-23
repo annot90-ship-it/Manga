@@ -5,7 +5,6 @@ import {
   Folder,
   FolderHeart,
   FolderOpen,
-  Globe,
   GraduationCap,
   Info,
   Link2,
@@ -16,7 +15,6 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { BrowserWorkspace } from './components/BrowserWorkspace';
 import { BubbleTrainingWorkspace } from './components/BubbleTrainingWorkspace';
 import { LibraryExplorerView } from './components/LibraryExplorerView';
 import { MangaAIWorkspace } from './components/MangaAIWorkspace';
@@ -127,8 +125,6 @@ export function App() {
     void loadGenderRulesOnce();
     document.title = `Manga-Озвучка ${APP_VERSION_LABEL} — Чтение, обучение и офлайн-озвучка манги`;
   }, []);
-  const [addMangaUrl, setAddMangaUrl] = useState('');
-  const [externalBrowserUrl, setExternalBrowserUrl] = useState<string | null>(null);
 
   const [leftSidebarSlot, setLeftSidebarSlot] = useState<HTMLDivElement | null>(null);
   const [rightSidebarSlot, setRightSidebarSlot] = useState<HTMLDivElement | null>(null);
@@ -420,18 +416,18 @@ export function App() {
     const series: ComicSeries = {
       id,
       title: params.title,
-      nativeTitle: params.sourceUrl || 'Захват из браузера',
+      nativeTitle: params.sourceUrl || 'Сохранённая страница',
       origin: 'custom',
-      originLabel: 'Браузерный захват',
+      originLabel: 'Локальная страница',
       direction: settings.defaultDirection,
       defaultLang: settings.defaultOcrLang,
-      description: 'Кадр манги, захваченный через встроенный браузер.',
+      description: 'Страница манги, открытая из сохранённых записей.',
       pages: [
         {
           id: `page-${Date.now()}`,
           title: params.title,
           imageSrc,
-          caption: params.sourceUrl || 'Захвачено из браузерного режима',
+          caption: params.sourceUrl || 'Открыто из сохранённых записей',
         },
       ],
     };
@@ -441,17 +437,16 @@ export function App() {
     setActiveTab('reader');
     setMobilePane('main');
 
-    // Also persist captured frame in IndexedDB Library under "Захваты из браузера"
     void (async () => {
       try {
         const current = await listLibraryData();
         let capturesFolder = current.folders.find(
-          (f) => f.parentId === null && f.name === 'Захваты из браузера'
+          (f) => f.parentId === null && f.name === 'Сохранённые страницы'
         );
         if (!capturesFolder) {
           capturesFolder = await createLibraryFolder({
             parentId: null,
-            name: 'Захваты из браузера',
+            name: 'Сохранённые страницы',
             kind: 'folder',
           });
         }
@@ -514,20 +509,18 @@ export function App() {
           ? `Облачка и рамки · ${activeSeries?.title || 'манга'}`
           : activeTab === 'library'
           ? `Проводник библиотеки (${libraryFiles.length} стр.)`
-          : activeTab === 'browser'
-            ? 'Браузерный режим'
-            : activeTab === 'saved'
-              ? `Сохранённые (${savedItems.length})`
-              : activeTab === 'ai'
-                ? 'Manga AI · локальный помощник'
-                : 'Настройки';
+          : activeTab === 'saved'
+            ? `Сохранённые (${savedItems.length})`
+            : activeTab === 'ai'
+              ? 'Manga AI · локальный помощник'
+              : 'Настройки';
 
   const totalSavedMb = (
     savedItems.reduce((acc, i) => acc + i.sizeBytes, 0) /
     (1024 * 1024)
   ).toFixed(1);
 
-  const showRightSidebar = activeTab !== 'browser' && activeTab !== 'bubbleTraining' && activeTab !== 'ai';
+  const showRightSidebar = activeTab !== 'bubbleTraining' && activeTab !== 'ai';
   const effectiveMobilePane =
     !showRightSidebar && mobilePane === 'right' ? 'main' : mobilePane;
 
@@ -580,13 +573,11 @@ export function App() {
               ? 'Обучение OCR'
               : activeTab === 'library'
               ? 'Библиотека'
-              : activeTab === 'browser'
-                ? 'Браузер'
-                : activeTab === 'saved'
-                  ? 'Архив'
-                  : activeTab === 'ai'
-                    ? 'Manga AI'
-                    : 'Настройки'}
+              : activeTab === 'saved'
+                ? 'Архив'
+                : activeTab === 'ai'
+                  ? 'Manga AI'
+                  : 'Настройки'}
         </button>
         {showRightSidebar && (
           <button
@@ -631,8 +622,8 @@ export function App() {
               </div>
             </div>
 
-            {/* Segmented Mode Tabs: Читалка | Библиотека | Браузер */}
-            <div className="flex items-center gap-0.5 rounded-lg border border-[#1E293B] bg-[#0B0F17] p-0.5">
+            {/* Segmented Mode Tabs: Читалка | Библиотека */}
+            <div className="flex items-center gap-1 rounded-lg border border-[#1E293B] bg-[#0B0F17] p-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -640,13 +631,13 @@ export function App() {
                   setActiveTab('reader');
                   setMobilePane('main');
                 }}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'reader'
                     ? 'bg-[#2563EB] text-white shadow-sm'
                     : 'text-[#94A3B8] hover:bg-[#161E2E] hover:text-white'
                 }`}
               >
-                <BookOpen className="h-3 w-3 shrink-0" />
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
                 <span>Читалка</span>
               </button>
               <button
@@ -656,30 +647,14 @@ export function App() {
                   setActiveTab('library');
                   setMobilePane('main');
                 }}
-                className={`flex flex-[1.2] items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'library'
                     ? 'bg-[#2563EB] text-white shadow-sm'
                     : 'text-[#94A3B8] hover:bg-[#161E2E] hover:text-white'
                 }`}
               >
-                <Folder className="h-3 w-3 shrink-0" />
+                <Folder className="h-3.5 w-3.5 shrink-0" />
                 <span>Библиотека</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeTab !== 'browser') stopAllSpeech();
-                  setActiveTab('browser');
-                  setMobilePane('main');
-                }}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
-                  activeTab === 'browser'
-                    ? 'bg-[#2563EB] text-white shadow-sm'
-                    : 'text-[#94A3B8] hover:bg-[#161E2E] hover:text-white'
-                }`}
-              >
-                <Globe className="h-3 w-3 shrink-0" />
-                <span>Браузер</span>
               </button>
             </div>
 
@@ -820,20 +795,6 @@ export function App() {
             effectiveMobilePane === 'main' ? 'flex' : 'hidden md:flex'
           } min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#080C12]`}
         >
-          {activeTab === 'browser' && (
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <BrowserWorkspace
-                sidebarSlot={rightSidebarSlot}
-                settings={settings}
-                voiceProfiles={voiceProfiles}
-                externalNavigateUrl={externalBrowserUrl}
-                onExternalNavigated={() => setExternalBrowserUrl(null)}
-                onSaveMediaItem={handleSaveMediaItem}
-                onAddCapturedPageToLibrary={handleAddCapturedPageToLibrary}
-              />
-            </div>
-          )}
-
           {activeTab === 'ai' && (
             <MangaAIWorkspace
               seriesList={seriesList}
@@ -959,6 +920,16 @@ export function App() {
                 }}
                 isDark={isDark}
                 onToggleDark={() => setIsDark((d) => !d)}
+                onOpenBubbleTraining={() => {
+                  stopAllSpeech();
+                  setActiveTab('bubbleTraining');
+                  setMobilePane('main');
+                }}
+                onOpenMangaAi={() => {
+                  stopAllSpeech();
+                  setActiveTab('ai');
+                  setMobilePane('main');
+                }}
               />
             </div>
           )}
@@ -1100,7 +1071,7 @@ export function App() {
                   Библиотека и добавление манги
                 </h2>
                 <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                  Выберите главу, загрузите файлы с компьютера или откройте ссылку в браузере
+                  Выберите существующую папку или загрузите страницы манги с компьютера
                 </p>
               </div>
               <button
@@ -1114,33 +1085,6 @@ export function App() {
             </div>
 
             <div className="mt-4 space-y-4">
-              {/* Open by URL in Browser */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const trimmed = addMangaUrl.trim();
-                  if (!trimmed) return;
-                  setExternalBrowserUrl(trimmed);
-                  setAddMangaUrl('');
-                  setShowAddMangaModal(false);
-                  setActiveTab('browser');
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={addMangaUrl}
-                  onChange={(e) => setAddMangaUrl(e.target.value)}
-                  placeholder="Вставьте URL сайта манги (например, https://mangalib.me/...)"
-                  className="flex-1 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs text-white placeholder:text-[#64748B] focus:border-[#2563EB] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#1D4ED8]"
-                >
-                  Открыть URL
-                </button>
-              </form>
 
               <div className="flex flex-wrap gap-2">
                 <button

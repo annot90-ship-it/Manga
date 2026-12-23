@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowRight,
+  BookOpen,
+  BrainCircuit,
   CheckCircle2,
+  Film,
   HardDrive,
   RefreshCw,
+  ScanText,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -14,7 +20,9 @@ import type {
   ReadingDirection,
   VoiceMode,
 } from '../types/manga';
+import { fetchOfflineSttStatus, type OfflineSttStatus } from '../utils/offlineStt';
 import { clearSileroOpfsCache } from '../utils/sileroOffline';
+import { fetchVisualModelStatus, type VisualModelStatus } from '../utils/visualModelInference';
 import type { SpeakerGender } from '../utils/voiceAi';
 import type { VoiceProfilesMap, VoiceRoleProfile } from '../utils/voiceProfiles';
 import { VoiceTuningPanels } from './VoiceTuningPanels';
@@ -32,7 +40,18 @@ interface SettingsViewProps {
   onStopSpeech: () => void;
   isDark: boolean;
   onToggleDark: () => void;
+  onOpenBubbleTraining?: () => void;
+  onOpenMangaAi?: () => void;
 }
+
+type SettingsTab = 'voice' | 'ocr' | 'video' | 'models';
+
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; desc: string; icon: React.ReactNode }> = [
+  { id: 'voice', label: 'Озвучка и голоса', desc: 'Тембр, скорость и роли', icon: <Volume2 className="h-4 w-4" /> },
+  { id: 'ocr', label: 'OCR и чтение', desc: 'Контраст, рамки и автоскролл', icon: <ScanText className="h-4 w-4" /> },
+  { id: 'video', label: 'Видео и запись', desc: 'Качество MP4 и субтитры', icon: <Film className="h-4 w-4" /> },
+  { id: 'models', label: 'Модели и ИИ', desc: 'Офлайн-файлы и обучение', icon: <HardDrive className="h-4 w-4" /> },
+];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
@@ -45,21 +64,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTestRole,
   onTestAllThree,
   onStopSpeech,
+  onOpenBubbleTraining,
+  onOpenMangaAi,
 }) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('voice');
   const [models, setModels] = useState<ModelReadinessItem[]>([]);
+  const [sttStatus, setSttStatus] = useState<OfflineSttStatus | null>(null);
+  const [visualStatus, setVisualStatus] = useState<VisualModelStatus | null>(null);
   const [loadingModels, setLoadingModels] = useState(true);
   const [cacheMessage, setCacheMessage] = useState<string | null>(null);
 
   const fetchModelStatus = async () => {
     setLoadingModels(true);
     try {
-      const res = await fetch('/api/models/status');
-      if (res.ok) {
+      const [res, stt, visual] = await Promise.all([
+        fetch('/api/models/status').catch(() => null),
+        fetchOfflineSttStatus().catch(() => null),
+        fetchVisualModelStatus().catch(() => null),
+      ]);
+      if (res && res.ok) {
         const data = (await res.json()) as { items?: ModelReadinessItem[] };
         setModels(data.items ?? []);
       }
-    } catch {
-      // ignore fetch error
+      setSttStatus(stt);
+      setVisualStatus(visual);
     } finally {
       setLoadingModels(false);
     }
@@ -76,138 +104,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleClearOpfs = async () => {
     await clearSileroOpfsCache();
     setCacheMessage(
-      'Локальный браузерный кэш OPFS очищен — модели подгрузятся повторно из встроенного хранилища при следующем озвучивании.'
+      'Локальный кэш OPFS очищен — модели подгрузятся повторно из встроенного хранилища при следующем озвучивании.'
     );
   };
 
   const readyCount = models.filter((m) => m.ready).length;
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1E293B] pb-5">
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1E293B] pb-4">
         <div>
-          <p className="text-xs font-medium text-[#94A3B8]">
-            Конфигурация озвучки, OCR-распознавания, видеозаписи и встроенных офлайн-моделей
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+          <h1 className="text-2xl font-bold tracking-tight text-white">
             Настройки студии
           </h1>
+          <p className="mt-1 text-xs text-[#94A3B8]">
+            Все параметры сохраняются автоматически и работают полностью офлайн
+          </p>
         </div>
       </div>
 
-      {/* Section 1: Independent Voice Tuning */}
-      <VoiceTuningPanels
-        profiles={voiceProfiles}
-        activeTestGender={activeTestGender}
-        onUpdateProfile={onUpdateVoiceProfile}
-        onResetProfile={onResetVoiceProfile}
-        onResetAll={onResetAllVoiceProfiles}
-        onTestRole={onTestRole}
-        onTestAllThree={onTestAllThree}
-        onStopSpeech={onStopSpeech}
-      />
+      {/* Clear section tabs */}
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {SETTINGS_TABS.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                active
+                  ? 'border-[#2563EB] bg-[#2563EB]/15 text-white'
+                  : 'border-[#243044] bg-[#111722] text-[#CBD5E1] hover:border-[#334155] hover:bg-[#161E2E]'
+              }`}
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  active ? 'bg-[#2563EB] text-white' : 'bg-[#161E2E] text-[#60A5FA]'
+                }`}
+              >
+                {tab.icon}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold">{tab.label}</span>
+                <span className="block truncate text-[10px] text-[#94A3B8]">{tab.desc}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
-      {/* AI settings and built-in reference guide */}
-      <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
-        <div className="border-b border-[#243044] pb-4">
-          <h2 className="text-lg font-semibold text-white">Настройки ИИ и справочник</h2>
-          <p className="mt-1 text-xs text-[#94A3B8]">
-            Здесь находятся основные переключатели OCR-процесса. Настройки сохраняются автоматически.
-            Подробные геометрические параметры отдельных шаблонов облачков остаются в разделе обучения.
-          </p>
-        </div>
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
-            <label className="block text-xs font-semibold text-[#E2E8F0]">Обработка изображения перед OCR</label>
-            <select value={settings.contrastMode} onChange={(e) => update('contrastMode', e.target.value as ContrastMode)}
-              className="mt-2 w-full rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs text-white">
-              <option value="normal">Оригинал — без усиления</option>
-              <option value="adaptive">Адаптивное усиление</option>
-              <option value="legacy178">Жёсткий порог 178</option>
-            </select>
-            <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
-              Меняет подготовку картинки перед распознаванием. Начинайте с «Оригинал»; адаптивный режим полезен для бледных/мелких букв, а жёсткий порог — для контрастных чёрно-белых страниц.
+      {/* TAB 1: Озвучка и голоса */}
+      {activeTab === 'voice' && (
+        <div className="space-y-6">
+          <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+            <h2 className="text-base font-semibold text-white">Общие параметры озвучки</h2>
+            <p className="mt-1 text-xs text-[#94A3B8]">
+              Базовый выбор диктора и скорости чтения для всех страниц в читалке.
             </p>
-          </div>
-          <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
-            <p className="text-xs font-semibold text-[#E2E8F0]">Выбор типов окон и рамок</p>
-            <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
-              Тип областей (облачка, прямоугольные панели или совместный режим), форма окна, отступы OCR, ограничение расширения и зазор до соседней области настраиваются в рабочем разделе «Обучение распознаванию». Там геометрия привязана к шаблону окна и применяется при сканировании.
-            </p>
-          </div>
-          <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
-            <label className="block text-xs font-semibold text-[#E2E8F0]">Группировка распознанных строк</label>
-            <label className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#161E2E] px-3 py-2 text-xs text-white">
-              <span>Объединять строки в реплики</span>
-              <input type="checkbox" checked={settings.pipelineMode === 'fixed'}
-                onChange={(e) => update('pipelineMode', (e.target.checked ? 'fixed' : 'legacy') as PipelineMode)}
-                className="h-4 w-4 accent-[#2563EB]" />
-            </label>
-            <p className="mt-2 text-[11px] leading-relaxed text-[#94A3B8]">
-              Включённый режим старается собрать несколько строк одного окна в цельную реплику. Выключайте только для сравнения, если строки склеиваются неверно.
-            </p>
-          </div>
-        </div>
-        <div className="mt-4 rounded-lg border border-[#243044] bg-[#0B0F17] p-4">
-          <h3 className="text-sm font-semibold text-white">Краткий справочник: что проверять при настройке</h3>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div><p className="text-xs font-medium text-[#CBD5E1]">Пропущены бледные или мелкие буквы</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Сравните «Оригинал» и «Адаптивное усиление». Увеличение контраста может проявить текст, но иногда усиливает шум и фоновые штрихи.</p></div>
-            <div><p className="text-xs font-medium text-[#CBD5E1]">Читаются символы или элементы рисунка</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Сначала ограничьте тип окон режимом «Только облачка» и проверьте границы в обучении. Не снижайте фильтры шума вслепую: это может добавить ложные реплики.</p></div>
-            <div><p className="text-xs font-medium text-[#CBD5E1]">Потеряны строки в прямоугольнике рассказчика</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Выберите «Облачка + панели» и проверьте геометрию конкретного шаблона. Для панели используйте прямоугольное окно, не речевое облачко.</p></div>
-            <div><p className="text-xs font-medium text-[#CBD5E1]">Одна реплика распалась на отдельные строки</p><p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">Проверьте группировку строк и шаблон окна. Она рассчитана на объединение текста внутри одного окна, но не должна соединять соседние реплики.</p></div>
-          </div>
-          <p className="mt-3 border-t border-[#243044] pt-3 text-[10px] leading-relaxed text-[#64748B]">
-            Критерии — ориентиры для диагностики, а не гарантированные пороги точности. Для отдельных облачков доступны более точные отступы, ограничение расширения и зазор до соседних окон в рабочем окне обучения.
-          </p>
-        </div>
-      </section>
-
-      {/* Section 2 & 3: OCR, Reading & Recording Settings */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
-          <h2 className="text-lg font-semibold text-white">
-            Распознавание (OCR) и чтение
-          </h2>
-          <p className="mt-1 text-xs text-[#94A3B8]">
-            Параметры по умолчанию для читалки и захваченных страниц из браузера.
-          </p>
-
-          <div className="mt-4 space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
-                  Язык OCR по умолчанию
-                </label>
-                <select
-                  value={settings.defaultOcrLang}
-                  onChange={(e) =>
-                    update('defaultOcrLang', e.target.value as OcrLanguage)
-                  }
-                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
-                >
-                  <option value="rus">Русский (rus)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
-                  Направление чтения
-                </label>
-                <select
-                  value={settings.defaultDirection}
-                  onChange={(e) =>
-                    update('defaultDirection', e.target.value as ReadingDirection)
-                  }
-                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
-                >
-                  <option value="vertical">Манхва · Сверху вниз</option>
-                  <option value="rtl">Манга · Справа налево</option>
-                  <option value="ltr">Маньхуа · Слева направо</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
               <div>
                 <label className="block text-xs font-medium text-[#CBD5E1]">
                   Режим диктора
@@ -215,98 +171,236 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <select
                   value={settings.voiceMode}
                   onChange={(e) => update('voiceMode', e.target.value as VoiceMode)}
-                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
                 >
                   <option value="auto">Авто (Ж / М / Рассказчик)</option>
                   <option value="female">Только женский голос</option>
                   <option value="male">Только мужской голос</option>
                 </select>
               </div>
+              <div>
+                <div className="flex items-center justify-between text-xs text-[#CBD5E1]">
+                  <span>Общий темп речи</span>
+                  <span className="font-mono-tabular font-semibold text-white">
+                    {settings.speechRate.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.75"
+                  max="1.4"
+                  step="0.05"
+                  value={settings.speechRate}
+                  onChange={(e) => update('speechRate', parseFloat(e.target.value))}
+                  className="mt-3 w-full accent-[#2563EB]"
+                />
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-2.5 text-xs text-[#E2E8F0]">
+                <span>
+                  <span className="block font-medium">Живая интонация</span>
+                  <span className="text-[10px] text-[#94A3B8]">Крик, вопрос, шёпот</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.expressiveMode}
+                  onChange={(e) => update('expressiveMode', e.target.checked)}
+                  className="h-4 w-4 accent-[#2563EB]"
+                />
+              </label>
+            </div>
+          </section>
+
+          <VoiceTuningPanels
+            profiles={voiceProfiles}
+            activeTestGender={activeTestGender}
+            onUpdateProfile={onUpdateVoiceProfile}
+            onResetProfile={onResetVoiceProfile}
+            onResetAll={onResetAllVoiceProfiles}
+            onTestRole={onTestRole}
+            onTestAllThree={onTestAllThree}
+            onStopSpeech={onStopSpeech}
+          />
+        </div>
+      )}
+
+      {/* TAB 2: OCR и чтение */}
+      {activeTab === 'ocr' && (
+        <div className="space-y-6">
+          <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+            <h2 className="text-base font-semibold text-white">Распознавание текста (OCR)</h2>
+            <p className="mt-1 text-xs text-[#94A3B8]">
+              Основные параметры сканирования страниц. Тонкая геометрия отдельных облачков и рамок настраивается в разделе «Обучение распознаванию».
+            </p>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">Язык OCR</label>
+                <select
+                  value={settings.defaultOcrLang}
+                  onChange={(e) => update('defaultOcrLang', e.target.value as OcrLanguage)}
+                  className="mt-1.5 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="rus">Русский (rus)</option>
+                </select>
+              </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
-                  Предобработка контраста
-                </label>
+                <label className="block text-xs font-medium text-[#CBD5E1]">Направление чтения</label>
+                <select
+                  value={settings.defaultDirection}
+                  onChange={(e) => update('defaultDirection', e.target.value as ReadingDirection)}
+                  className="mt-1.5 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="vertical">Манхва · Сверху вниз</option>
+                  <option value="rtl">Манга · Справа налево</option>
+                  <option value="ltr">Маньхуа · Слева направо</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">Какие окна искать</label>
+                <select
+                  value={settings.ocrSelectionMode}
+                  onChange={(e) => update('ocrSelectionMode', e.target.value as AppSettings['ocrSelectionMode'])}
+                  className="mt-1.5 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="combined">Облачка и панели</option>
+                  <option value="bubbles">Только облачка</option>
+                  <option value="rectangles">Только прямоугольные рамки</option>
+                  <option value="all_rectangles">Все найденные области</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1]">Контраст перед OCR</label>
                 <select
                   value={settings.contrastMode}
                   onChange={(e) => update('contrastMode', e.target.value as ContrastMode)}
-                  className="mt-1 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2 text-xs font-medium text-white focus:border-[#2563EB] focus:outline-none"
                 >
-                  <option value="normal">Оригинал страницы</option>
-                  <option value="adaptive">Адаптивное усиление текста</option>
+                  <option value="normal">Оригинал (без усиления)</option>
+                  <option value="adaptive">Адаптивное усиление</option>
                   <option value="legacy178">Жёсткий порог 178</option>
                 </select>
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between text-xs text-[#CBD5E1]">
-                <span>Общий темп речи</span>
-                <span className="font-mono-tabular font-semibold text-white">
-                  {settings.speechRate.toFixed(2)}x
+            <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#243044] pt-4 md:grid-cols-2">
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
+                <span>
+                  <span className="block font-medium">Объединять строки в цельную реплику</span>
+                  <span className="text-[10px] text-[#94A3B8]">Выключайте только для сравнения, если строки склеиваются неверно</span>
                 </span>
-              </div>
-              <input
-                type="range"
-                min="0.75"
-                max="1.4"
-                step="0.05"
-                value={settings.speechRate}
-                onChange={(e) => update('speechRate', parseFloat(e.target.value))}
-                className="mt-1.5 w-full accent-[#2563EB]"
-              />
-            </div>
-
-            <div className="space-y-2.5 border-t border-[#243044] pt-3">
-              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
-                <span>Эмоциональная окраска интонации (крик, вопрос, шёпот)</span>
-                <input
-                  type="checkbox"
-                  checked={settings.expressiveMode}
-                  onChange={(e) => update('expressiveMode', e.target.checked)}
-                  className="h-4 w-4 rounded accent-[#2563EB]"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
-                <span>ИИ-группировка облачков (озвучка кружочков / рассказчик)</span>
                 <input
                   type="checkbox"
                   checked={settings.pipelineMode === 'fixed'}
-                  onChange={(e) =>
-                    update('pipelineMode', (e.target.checked ? 'fixed' : 'legacy') as PipelineMode)
-                  }
-                  className="h-4 w-4 rounded accent-[#2563EB]"
+                  onChange={(e) => update('pipelineMode', (e.target.checked ? 'fixed' : 'legacy') as PipelineMode)}
+                  className="h-4 w-4 accent-[#2563EB]"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
-                <span>Автоматически озвучивать после захвата картинки в браузере</span>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
+                <span>
+                  <span className="block font-medium">Офлайн ONNX-сегментация вместо классического OCR</span>
+                  <span className="text-[10px] text-[#94A3B8]">
+                    {visualStatus?.available
+                      ? 'Обученная модель visual-model.onnx найдена'
+                      : 'Сначала обучите или импортируйте .onnx во вкладке «Обучение распознаванию»'}
+                  </span>
+                </span>
                 <input
                   type="checkbox"
-                  checked={settings.autoSpeakOnCapture}
-                  onChange={(e) => update('autoSpeakOnCapture', e.target.checked)}
-                  className="h-4 w-4 rounded accent-[#2563EB]"
+                  checked={settings.detectionEngine === 'onnx_segmentation'}
+                  disabled={!visualStatus?.available}
+                  onChange={(e) =>
+                    update('detectionEngine', e.target.checked ? 'onnx_segmentation' : 'classic_ocr')
+                  }
+                  className="h-4 w-4 accent-[#2563EB] disabled:opacity-40"
                 />
               </label>
             </div>
-          </div>
-        </section>
+          </section>
 
+          <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+            <h2 className="text-base font-semibold text-white">Чтение и отображение</h2>
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
+                <span>Автопрокрутка при озвучке</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoScrollEnabled}
+                  onChange={(e) => update('autoScrollEnabled', e.target.checked)}
+                  className="h-4 w-4 accent-[#2563EB]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
+                <span>Показывать субтитры</span>
+                <input
+                  type="checkbox"
+                  checked={settings.showSubtitles}
+                  onChange={(e) => update('showSubtitles', e.target.checked)}
+                  className="h-4 w-4 accent-[#2563EB]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
+                <span>Подсвечивать активную реплику</span>
+                <input
+                  type="checkbox"
+                  checked={settings.highlightCurrentLine}
+                  onChange={(e) => update('highlightCurrentLine', e.target.checked)}
+                  className="h-4 w-4 accent-[#2563EB]"
+                />
+              </label>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[#243044] bg-[#111722] p-5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <BookOpen className="h-4 w-4 text-[#60A5FA]" />
+              <span>Шпаргалка по диагностике OCR</span>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <p className="text-xs font-medium text-[#E2E8F0]">Пропущены мелкие или бледные буквы</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">
+                  Переключите контраст с «Оригинал» на «Адаптивное усиление». Для резкой чёрно-белой манги попробуйте «Жёсткий порог 178».
+                </p>
+              </div>
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <p className="text-xs font-medium text-[#E2E8F0]">Читаются рисунки или звуковые эффекты</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">
+                  Выберите режим «Только облачка» и проверьте отступы в разделе «Обучение распознаванию».
+                </p>
+              </div>
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <p className="text-xs font-medium text-[#E2E8F0]">Пропал текст рассказчика в прямоугольнике</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">
+                  Включите «Облачка и панели» — режим «Только облачка» намеренно пропускает квадратные плашки.
+                </p>
+              </div>
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <p className="text-xs font-medium text-[#E2E8F0]">Одна реплика распалась на несколько</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">
+                  Убедитесь, что включена опция «Объединять строки в цельную реплику», и проверьте правило нужного облачка.
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: Видео и запись */}
+      {activeTab === 'video' && (
         <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
-          <h2 className="text-lg font-semibold text-white">
-            Настройка видео и записи
-          </h2>
+          <h2 className="text-base font-semibold text-white">Настройка видео и записи</h2>
           <p className="mt-1 text-xs text-[#94A3B8]">
-            Запись экрана манги вместе с активной озвучкой из очереди: выберите разрешение, частоту кадров и качество.
+            Запись экрана манги вместе с озвучкой из очереди: выберите формат, частоту кадров и битрейт.
           </p>
 
-          <div className="mt-4 space-y-4">
+          <div className="mt-4 space-y-5">
             <div>
-              <label className="block text-xs font-medium text-[#CBD5E1]">
-                Разрешение видеозаписи
-              </label>
-              <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block text-xs font-medium text-[#CBD5E1]">Разрешение видеозаписи</label>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {(
                   [
                     { id: '720p', label: 'HD 1280×720', sub: 'Горизонтальное 16:9' },
@@ -320,7 +414,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     key={preset.id}
                     type="button"
                     onClick={() => update('videoQuality', preset.id)}
-                    className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                    className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
                       settings.videoQuality === preset.id
                         ? 'border-[#2563EB] bg-[#2563EB]/20 text-white'
                         : 'border-[#243044] bg-[#0B0F17] text-[#CBD5E1] hover:bg-[#1E293B]'
@@ -333,18 +427,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
-                  Частота кадров (FPS)
-                </label>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                <label className="block text-xs font-medium text-[#CBD5E1]">Частота кадров (FPS)</label>
+                <div className="mt-2 grid grid-cols-3 gap-2">
                   {([24, 30, 60] as const).map((fps) => (
                     <button
                       key={fps}
                       type="button"
                       onClick={() => update('videoFps', fps)}
-                      className={`rounded-lg border px-2 py-1.5 font-mono-tabular text-xs font-semibold transition-colors ${
+                      className={`rounded-lg border px-2 py-2 font-mono-tabular text-xs font-semibold transition-colors ${
                         settings.videoFps === fps
                           ? 'border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]'
                           : 'border-[#243044] bg-[#0B0F17] text-[#CBD5E1] hover:bg-[#1E293B]'
@@ -369,118 +461,201 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   max="12"
                   step="0.5"
                   value={settings.videoBitrateMbps}
-                  onChange={(e) =>
-                    update('videoBitrateMbps', parseFloat(e.target.value))
-                  }
-                  className="mt-2.5 w-full accent-[#2563EB]"
+                  onChange={(e) => update('videoBitrateMbps', parseFloat(e.target.value))}
+                  className="mt-3 w-full accent-[#2563EB]"
                 />
               </div>
             </div>
 
-            <div className="space-y-2.5 border-t border-[#243044] pt-3">
-              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
-                <span>Налагать субтитры с ролью диктора в видеофайле</span>
+            <div className="grid grid-cols-1 gap-2.5 border-t border-[#243044] pt-4 md:grid-cols-3">
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5 text-xs text-[#E2E8F0]">
+                <span>Вшивать субтитры в видео</span>
                 <input
                   type="checkbox"
                   checked={settings.burnSubtitlesInVideo}
                   onChange={(e) => update('burnSubtitlesInVideo', e.target.checked)}
-                  className="h-4 w-4 rounded accent-[#2563EB]"
+                  className="h-4 w-4 accent-[#2563EB]"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
-                <span>Подсвечивать активное облачко речи на странице в видео</span>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5 text-xs text-[#E2E8F0]">
+                <span>Подсвечивать облачко в видео</span>
                 <input
                   type="checkbox"
                   checked={settings.highlightBubbleInVideo}
                   onChange={(e) => update('highlightBubbleInVideo', e.target.checked)}
-                  className="h-4 w-4 rounded accent-[#2563EB]"
+                  className="h-4 w-4 accent-[#2563EB]"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 text-xs text-[#E2E8F0]">
-                <span>Автосохранять захваченные картинки манги в «Сохранённые»</span>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5 text-xs text-[#E2E8F0]">
+                <span>Автосохранять снимки страниц</span>
                 <input
                   type="checkbox"
                   checked={settings.autoSaveCapturedImages}
                   onChange={(e) => update('autoSaveCapturedImages', e.target.checked)}
-                  className="h-4 w-4 rounded accent-[#2563EB]"
+                  className="h-4 w-4 accent-[#2563EB]"
                 />
               </label>
             </div>
           </div>
         </section>
-      </div>
+      )}
 
-      {/* Section 4: Pre-bundled Offline Models */}
-      <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#243044] pb-4">
-          <div className="flex items-center gap-2.5">
-            <HardDrive className="h-5 w-5 text-[#3B82F6]" />
-            <div>
-              <h2 className="text-lg font-semibold text-white">
-                Встроенные офлайн-модели (готовы внутри программы)
-              </h2>
-              <p className="text-xs text-[#94A3B8]">
-                Голосовая модель Silero и русский словарь OCR упакованы в сборку и работают офлайн.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={fetchModelStatus}
-              className="flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
-              <span>Проверить ({readyCount}/{models.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleClearOpfs}
-              className="flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:bg-[#1E293B]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Сбросить кэш OPFS</span>
-            </button>
-          </div>
-        </div>
-
-        {cacheMessage && (
-          <div className="mt-3 rounded-lg border border-[#22C55E]/30 bg-[#22C55E]/10 px-3 py-2 text-xs text-[#4ADE80]">
-            {cacheMessage}
-          </div>
-        )}
-
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {models.map((item) => (
-            <div
-              key={item.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5"
-            >
-              <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-white">
-                  {item.label}
+      {/* TAB 4: Модели и ИИ (+ справочник по локальному обучению визуальной модели) */}
+      {activeTab === 'models' && (
+        <div className="space-y-6">
+          <section className="rounded-xl border border-[#2563EB]/35 bg-[#0F1B2E] p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2563EB]/20 text-[#60A5FA]">
+                  <BrainCircuit className="h-5 w-5" />
                 </div>
-                <div className="mt-0.5 text-[11px] text-[#94A3B8]">
-                  {item.group} · <span className="font-mono-tabular">{item.sizeMb} МБ</span>
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Как устроено локальное обучение визуальной модели
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#CBD5E1]">
+                    В программе есть <strong>две разные модели ИИ</strong>: языковая модель <strong>Qwen</strong> отвечает в чате Manga AI, а визуальная модель <strong>visual-model.onnx</strong> учится находить на картинках облачка, панели рассказчика, лица и отбрасывать фон.
+                  </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0 text-xs font-semibold">
-                {item.ready ? (
-                  <span className="flex items-center gap-1 text-[#4ADE80]">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Готова</span>
-                  </span>
-                ) : (
-                  <span className="text-[#FBBF24]">Ожидает</span>
+              <div className="flex flex-wrap gap-2">
+                {onOpenBubbleTraining && (
+                  <button
+                    type="button"
+                    onClick={onOpenBubbleTraining}
+                    className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                  >
+                    <span>Открыть обучение облачков</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {onOpenMangaAi && (
+                  <button
+                    type="button"
+                    onClick={onOpenMangaAi}
+                    className="flex items-center gap-1.5 rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-xs font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
+                  >
+                    <span>Чат Manga AI</span>
+                  </button>
                 )}
               </div>
             </div>
-          ))}
+
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+              {[
+                { step: 'Шаг 1', title: 'Выберите страницы', text: 'Откройте «Обучение распознаванию», выберите мангу и нужную страницу (или все страницы).' },
+                { step: 'Шаг 2', title: 'Разметьте области', text: 'Обведите точками облачка, плашки, лица или фон. Сохраните как подтверждённую разметку.' },
+                { step: 'Шаг 3', title: 'Соберите пакет', text: 'Нажмите «Экспорт набора (.json)». Для честного обучения нужно минимум 3 разные манги.' },
+                { step: 'Шаг 4', title: 'Запустите обучение', text: 'Обучите локально (Python + PyTorch) либо бесплатно на GPU через готовый блокнот Google Colab.' },
+                { step: 'Шаг 5', title: 'Подключите .onnx', text: 'Импортируйте visual-model.onnx и включите движок «Офлайн ONNX-сегментация».' },
+              ].map((item) => (
+                <div key={item.step} className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                  <div className="font-mono-tabular text-[10px] font-semibold text-[#60A5FA]">{item.step}</div>
+                  <div className="mt-1 text-xs font-semibold text-white">{item.title}</div>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-[#94A3B8]">{item.text}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#243044] pb-4">
+              <div className="flex items-center gap-2.5">
+                <HardDrive className="h-5 w-5 text-[#3B82F6]" />
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Встроенные офлайн-модели
+                  </h2>
+                  <p className="text-xs text-[#94A3B8]">
+                    Озвучка Silero, русский OCR, голосовой ввод Vosk RU и языковая модель Manga AI.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void fetchModelStatus()}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
+                  <span>Проверить ({readyCount}/{models.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearOpfs}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:bg-[#1E293B]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Сбросить кэш OPFS</span>
+                </button>
+              </div>
+            </div>
+
+            {cacheMessage && (
+              <div className="mt-3 rounded-lg border border-[#22C55E]/30 bg-[#22C55E]/10 px-3 py-2 text-xs text-[#4ADE80]">
+                {cacheMessage}
+              </div>
+            )}
+
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {/* Встроенный офлайн-голосовой ввод */}
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-medium text-white">Vosk Small RU (речь → текст)</div>
+                  <div className="mt-0.5 text-[11px] text-[#94A3B8]">
+                    Встроена · <span className="font-mono-tabular">44 МБ</span>
+                  </div>
+                </div>
+                <span className={`shrink-0 text-xs font-semibold ${sttStatus?.installed || sttStatus?.cachedInBrowser ? 'text-[#4ADE80]' : 'text-[#FBBF24]'}`}>
+                  {sttStatus?.installed || sttStatus?.cachedInBrowser ? 'Готова' : 'Ожидает'}
+                </span>
+              </div>
+
+              {/* Визуальная ONNX модель */}
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-medium text-white">Визуальная модель (.onnx)</div>
+                  <div className="mt-0.5 text-[11px] text-[#94A3B8]">
+                    Облачка и лица · {visualStatus?.available ? `${visualStatus.sizeMb} МБ` : 'не загружена'}
+                  </div>
+                </div>
+                <span className={`shrink-0 text-xs font-semibold ${visualStatus?.available ? 'text-[#4ADE80]' : 'text-[#94A3B8]'}`}>
+                  {visualStatus?.available ? 'Готова' : 'Опц.'}
+                </span>
+              </div>
+
+              {models.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-medium text-white">
+                      {item.label}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#94A3B8]">
+                      {item.group} · <span className="font-mono-tabular">{item.sizeMb} МБ</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1 text-xs font-semibold">
+                    {item.ready ? (
+                      <span className="flex items-center gap-1 text-[#4ADE80]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Готова</span>
+                      </span>
+                    ) : (
+                      <span className="text-[#FBBF24]">Ожидает</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
-      </section>
+      )}
     </div>
   );
 };

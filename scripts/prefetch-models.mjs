@@ -145,4 +145,58 @@ if (fs.existsSync(bundledVisualModel)) {
   console.log('[info] public/models/visual-model.onnx not bundled yet (optional — can be imported offline in UI after training).');
 }
 
-console.log('Russian Silero TTS, rus OCR and Manga AI starter language model are bundled and ready.');
+// Offline Russian Speech-to-Text model (Vosk small RU) bundled into public/models
+const bundledSttModel = path.join(ROOT, 'public', 'models', 'vosk-model-small-ru-0.22.tar.gz');
+if (fs.existsSync(bundledSttModel) && (await fsp.stat(bundledSttModel)).size > 5 * 1024 * 1024) {
+  const stat = await fsp.stat(bundledSttModel);
+  console.log(`[ok] public/models/vosk-model-small-ru-0.22.tar.gz (${(stat.size / 1024 / 1024).toFixed(1)} MB)`);
+} else {
+  console.log('[downloading] public/models/vosk-model-small-ru-0.22.tar.gz...');
+  await fsp.mkdir(path.dirname(bundledSttModel), { recursive: true });
+  const tmpZip = `${bundledSttModel}.zip.tmp`;
+  const tmpTar = `${bundledSttModel}.tmp`;
+  const sttUrl = 'https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip';
+  const res = await fetch(sttUrl, { redirect: 'follow' });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} downloading ${sttUrl}`);
+  const out = fs.createWriteStream(tmpZip);
+  const readable = Readable.fromWeb(res.body);
+  await new Promise((resolve, reject) => {
+    readable.pipe(out);
+    readable.on('error', reject);
+    out.on('finish', resolve);
+    out.on('error', reject);
+  });
+  const { spawn } = await import('node:child_process');
+  const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
+  const pyScript = [
+    'import io, sys, tarfile, zipfile',
+    'zip_path, tar_path = sys.argv[1], sys.argv[2]',
+    'with zipfile.ZipFile(zip_path, "r") as zf, tarfile.open(tar_path, "w:gz") as tf:',
+    '    for info in zf.infolist():',
+    '        name = info.filename.replace("\\\\", "/").lstrip("/")',
+    '        if not name or ".." in name.split("/"):',
+    '            continue',
+    '        ti = tarfile.TarInfo(name=name)',
+    '        ti.mtime = 0',
+    '        if info.is_dir():',
+    '            ti.type = tarfile.DIRTYPE',
+    '            ti.mode = 0o755',
+    '            tf.addfile(ti)',
+    '        else:',
+    '            data = zf.read(info)',
+    '            ti.size = len(data)',
+    '            ti.mode = 0o644',
+    '            tf.addfile(ti, io.BytesIO(data))',
+  ].join('\n');
+  await new Promise((resolve, reject) => {
+    const proc = spawn(python, ['-c', pyScript, tmpZip, tmpTar], { stdio: ['ignore', 'inherit', 'inherit'] });
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`Python exited with code ${code}`))));
+  });
+  await fsp.rename(tmpTar, bundledSttModel);
+  await fsp.rm(tmpZip, { force: true });
+  const stat = await fsp.stat(bundledSttModel);
+  console.log(`[saved] public/models/vosk-model-small-ru-0.22.tar.gz (${(stat.size / 1024 / 1024).toFixed(1)} MB)`);
+}
+
+console.log('Russian Silero TTS, rus OCR, offline Vosk RU STT and Manga AI starter language model are bundled and ready.');

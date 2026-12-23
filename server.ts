@@ -52,6 +52,13 @@ const inFlightModelDownloads = new Map<string, Promise<void>>();
 const MANGA_AI_DIR = path.join(MODEL_DATA_DIR, 'manga-ai');
 const MANGA_AI_MODEL_FILE = 'qwen2.5-0.5b-instruct-q4_0.gguf';
 const MANGA_AI_MODEL_PATH = process.env.MANGAREADER_MANGA_AI_MODEL_PATH || (process.env.NODE_ENV === 'production' ? path.join(MANGA_AI_DIR, MANGA_AI_MODEL_FILE) : path.join(currentDirname, '.manga-ai-model', MANGA_AI_MODEL_FILE));
+const MANGA_AI_MODEL_CANDIDATES = Array.from(new Set([
+  MANGA_AI_MODEL_PATH,
+  path.join(MANGA_AI_DIR, MANGA_AI_MODEL_FILE),
+  path.join(currentDirname, '.manga-ai-model', MANGA_AI_MODEL_FILE),
+  path.join(currentDirname, 'manga-ai', MANGA_AI_MODEL_FILE),
+  path.join(currentDirname, 'public', 'models', MANGA_AI_MODEL_FILE),
+]));
 const MANGA_AI_MODEL_URL = 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf';
 const MANGA_AI_MODEL_SHA256 = '7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed';
 const MANGA_AI_MODEL_BYTES = 429 * 1024 * 1024;
@@ -61,6 +68,28 @@ let mangaAiRuntime: any = null;
 let mangaAiModel: any = null;
 let mangaAiModelLoad: Promise<any> | null = null;
 let mangaAiChatBusy = false;
+
+const STT_MODELS_DIR = path.join(MODEL_DATA_DIR, '.stt-models');
+const STT_MODEL_NAME = 'vosk-model-small-ru-0.22';
+const STT_MODEL_FILE = `${STT_MODEL_NAME}.tar.gz`;
+const STT_MODEL_PATH = path.join(STT_MODELS_DIR, STT_MODEL_FILE);
+const STT_MODEL_CANDIDATES = Array.from(new Set([
+  path.join(currentDirname, 'public', 'models', STT_MODEL_FILE),
+  path.join(currentDirname, 'dist', 'models', STT_MODEL_FILE),
+  STT_MODEL_PATH,
+  path.join(currentDirname, '.stt-models', STT_MODEL_FILE),
+]));
+const STT_MODEL_URL = `https://alphacephei.com/vosk/models/${STT_MODEL_NAME}.zip`;
+const STT_MODEL_BYTES = 46_236_750;
+let sttDownload: Promise<void> | null = null;
+let sttDownloadState = {
+  downloading: false,
+  extracting: false,
+  downloadedBytes: 0,
+  totalBytes: STT_MODEL_BYTES,
+  error: '',
+};
+
 const MANGA_AI_TRAINING_ROOT = path.join(MANGA_AI_DIR, 'training');
 const MANGA_AI_DATASET_ROOT = path.join(MANGA_AI_TRAINING_ROOT, 'dataset');
 const MANGA_AI_MANIFEST_PATH = path.join(MANGA_AI_DATASET_ROOT, 'manifest.jsonl');
@@ -71,11 +100,62 @@ function appendMangaAiTrainingOutput(value: string): void {
   mangaAiTrainingState.output = (mangaAiTrainingState.output + value).slice(-12000);
 }
 
+function formatFsDownloadError(error: unknown, defaultText: string): string {
+  const err = error as NodeJS.ErrnoException | undefined;
+  const code = err?.code || '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'EDQUOT' || /quota/i.test(msg)) {
+    return 'Превышена квота дискового пространства при сохранении модели. Освободите место на диске или задайте MANGAREADER_DATA_DIR.';
+  }
+  if (code === 'ENOSPC' || /no space/i.test(msg)) {
+    return 'Недостаточно свободного места на диске для установки модели.';
+  }
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    return 'Нет прав на запись в папку моделей. Проверьте доступ к диску или переменную MANGAREADER_DATA_DIR.';
+  }
+  if (code === 'ENOENT') {
+    return `Не удалось найти или создать папку для модели: ${msg}`;
+  }
+  return msg || defaultText;
+}
+
+async function resolveExistingFile(candidates: string[], minBytes: number): Promise<string | null> {
+  for (const candidate of candidates) {
+    try {
+      const stat = await fsp.stat(candidate);
+      if (stat.isFile() && stat.size >= minBytes) return candidate;
+    } catch {
+      // проверяем следующий путь
+    }
+  }
+  return null;
+}
+
+async function resolveMangaAiModelPath(): Promise<string | null> {
+  return resolveExistingFile(MANGA_AI_MODEL_CANDIDATES, 100 * 1024 * 1024);
+}
+
+async function resolveSttModelPath(): Promise<string | null> {
+  return resolveExistingFile(STT_MODEL_CANDIDATES, 5 * 1024 * 1024);
+}
+
 async function downloadMangaAiModel(): Promise<void> {
-  await fsp.mkdir(MANGA_AI_DIR, { recursive: true });
-  mangaAiDownloadState = { downloading: true, downloadedBytes: 0, totalBytes: MANGA_AI_MODEL_BYTES, error: '' };
+  const targetDir = path.dirname(MANGA_AI_MODEL_PATH);
   const tmpPath = MANGA_AI_MODEL_PATH + '.part';
+  mangaAiDownloadState = { downloading: true, downloadedBytes: 0, totalBytes: MANGA_AI_MODEL_BYTES, error: '' };
   try {
+    await fsp.mkdir(targetDir, { recursive: true });
+    if (typeof fsp.statfs === 'function') {
+      try {
+        const fsInfo = await fsp.statfs(targetDir);
+        const freeBytes = Number(fsInfo.bavail) * Number(fsInfo.bsize);
+        if (freeBytes > 0 && freeBytes < MANGA_AI_MODEL_BYTES + 128 * 1024 * 1024) {
+          throw new Error(`Недостаточно места на диске для модели (нужно ≈560 МБ, свободно ${(freeBytes / 1048576).toFixed(0)} МБ).`);
+        }
+      } catch (statfsErr) {
+        if (statfsErr instanceof Error && statfsErr.message.includes('Недостаточно места')) throw statfsErr;
+      }
+    }
     const response = await fetch(MANGA_AI_MODEL_URL, { redirect: 'follow' });
     if (!response.ok || !response.body) throw new Error(`Не удалось загрузить Manga AI (HTTP ${response.status}).`);
     const total = Number(response.headers.get('content-length')) || MANGA_AI_MODEL_BYTES;
@@ -102,7 +182,103 @@ async function downloadMangaAiModel(): Promise<void> {
   } catch (error) {
     await fsp.rm(tmpPath, { force: true }).catch(() => {});
     mangaAiDownloadState.downloading = false;
-    mangaAiDownloadState.error = error instanceof Error ? error.message : String(error);
+    mangaAiDownloadState.error = formatFsDownloadError(error, 'Не удалось загрузить локальную модель Manga AI.');
+    throw error;
+  }
+}
+
+async function convertZipToTarGz(zipPath: string, tarGzPath: string): Promise<void> {
+  const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
+  const script = [
+    'import io, os, sys, tarfile, zipfile',
+    'zip_path, tar_path = sys.argv[1], sys.argv[2]',
+    'with zipfile.ZipFile(zip_path, "r") as zf, tarfile.open(tar_path, "w:gz") as tf:',
+    '    for info in zf.infolist():',
+    '        name = info.filename.replace("\\\\", "/").lstrip("/")',
+    '        if not name or ".." in name.split("/"):',
+    '            continue',
+    '        ti = tarfile.TarInfo(name=name)',
+    '        ti.mtime = 0',
+    '        if info.is_dir():',
+    '            ti.type = tarfile.DIRTYPE',
+    '            ti.mode = 0o755',
+    '            tf.addfile(ti)',
+    '        else:',
+    '            data = zf.read(info)',
+    '            ti.size = len(data)',
+    '            ti.mode = 0o644',
+    '            tf.addfile(ti, io.BytesIO(data))',
+  ].join('\n');
+
+  await new Promise<void>((resolve, reject) => {
+    const proc = spawn(python, ['-c', script, zipPath, tarGzPath], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-1500);
+    });
+    proc.on('error', (err) => reject(new Error(`Python не найден для распаковки модели речи: ${err.message}`)));
+    proc.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Ошибка подготовки архива модели речи (код ${code}): ${stderr || 'неизвестная ошибка'}`));
+    });
+  });
+}
+
+async function downloadSttModel(): Promise<void> {
+  const targetDir = path.dirname(STT_MODEL_PATH);
+  const tmpZip = path.join(targetDir, `${STT_MODEL_NAME}.zip.part`);
+  const tmpTar = STT_MODEL_PATH + '.part';
+  sttDownloadState = {
+    downloading: true,
+    extracting: false,
+    downloadedBytes: 0,
+    totalBytes: STT_MODEL_BYTES,
+    error: '',
+  };
+  try {
+    await fsp.mkdir(targetDir, { recursive: true });
+    if (typeof fsp.statfs === 'function') {
+      try {
+        const fsInfo = await fsp.statfs(targetDir);
+        const freeBytes = Number(fsInfo.bavail) * Number(fsInfo.bsize);
+        if (freeBytes > 0 && freeBytes < STT_MODEL_BYTES * 3 + 32 * 1024 * 1024) {
+          throw new Error(`Недостаточно места на диске для модели речи (нужно ≈180 МБ, свободно ${(freeBytes / 1048576).toFixed(0)} МБ).`);
+        }
+      } catch (statfsErr) {
+        if (statfsErr instanceof Error && statfsErr.message.includes('Недостаточно места')) throw statfsErr;
+      }
+    }
+    const response = await fetch(STT_MODEL_URL, { redirect: 'follow' });
+    if (!response.ok || !response.body) {
+      throw new Error(`Не удалось загрузить модель речи Vosk RU (HTTP ${response.status}).`);
+    }
+    const total = Number(response.headers.get('content-length')) || STT_MODEL_BYTES;
+    sttDownloadState.totalBytes = total;
+    const progress = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        sttDownloadState.downloadedBytes += chunk.length;
+        callback(null, chunk);
+      },
+    });
+    await pipeline(
+      Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream),
+      progress,
+      fs.createWriteStream(tmpZip)
+    );
+    sttDownloadState.downloading = false;
+    sttDownloadState.extracting = true;
+    await convertZipToTarGz(tmpZip, tmpTar);
+    await fsp.rename(tmpTar, STT_MODEL_PATH);
+    await fsp.rm(tmpZip, { force: true }).catch(() => {});
+    sttDownloadState.extracting = false;
+  } catch (error) {
+    await fsp.rm(tmpZip, { force: true }).catch(() => {});
+    await fsp.rm(tmpTar, { force: true }).catch(() => {});
+    sttDownloadState.downloading = false;
+    sttDownloadState.extracting = false;
+    sttDownloadState.error = formatFsDownloadError(error, 'Не удалось установить офлайн-модель речи Vosk RU.');
     throw error;
   }
 }
@@ -111,14 +287,19 @@ async function getMangaAiModel(): Promise<any> {
   if (mangaAiModel) return mangaAiModel;
   if (!mangaAiModelLoad) {
     mangaAiModelLoad = (async () => {
+      const resolvedPath = await resolveMangaAiModelPath();
+      if (!resolvedPath) {
+        throw new Error('Локальная модель ещё не установлена.');
+      }
       const { getLlama, LlamaLogLevel } = await import('node-llama-cpp');
       mangaAiRuntime = await getLlama({ gpu: false, maxThreads: 2, skipDownload: true, logLevel: LlamaLogLevel.error });
-      mangaAiModel = await mangaAiRuntime.loadModel({ modelPath: MANGA_AI_MODEL_PATH });
+      mangaAiModel = await mangaAiRuntime.loadModel({ modelPath: resolvedPath });
       return mangaAiModel;
     })().finally(() => { mangaAiModelLoad = null; });
   }
   return mangaAiModelLoad;
 }
+
 
 
 async function ensureLocalModelFile(filePath: string): Promise<void> {
@@ -433,6 +614,24 @@ async function startServer() {
     express.static(path.join(currentDirname, 'node_modules/onnxruntime-web/dist'), ortStaticOptions)
   );
 
+  // Serve bundled offline models (e.g. Vosk RU .tar.gz) without auto Content-Encoding: gzip
+  // so browser fetch() receives raw compressed bytes required by vosk-browser.
+  app.use(
+    '/models',
+    express.static(resolveStaticDir('models'), {
+      maxAge: '30d',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.tar.gz') || filePath.endsWith('.tgz')) {
+          res.setHeader('Content-Type', 'application/gzip');
+          res.removeHeader('Content-Encoding');
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith('.onnx')) {
+          res.setHeader('Content-Type', 'application/octet-stream');
+        }
+      },
+    })
+  );
+
   // Serve sample comic images for built-in browser demo page
   const sampleAssetsDir = fs.existsSync(path.join(currentDirname, 'src/assets/images'))
     ? path.join(currentDirname, 'src/assets/images')
@@ -613,13 +812,9 @@ async function startServer() {
 
   // Manga AI: explicit local model installation, status and offline chat.
   app.get('/api/manga-ai/status', async (_req: Request, res: Response) => {
-    let installed = false;
-    try {
-      const stat = await fsp.stat(MANGA_AI_MODEL_PATH);
-      installed = stat.isFile() && stat.size > 100 * 1024 * 1024;
-    } catch { /* model not installed */ }
+    const existingPath = await resolveMangaAiModelPath();
     res.json({
-      installed,
+      installed: Boolean(existingPath),
       loading: Boolean(mangaAiModelLoad),
       loaded: Boolean(mangaAiModel),
       downloading: mangaAiDownloadState.downloading,
@@ -635,18 +830,66 @@ async function startServer() {
       res.json({ ok: true, message: 'Загрузка модели уже выполняется.' });
       return;
     }
-    try {
-      const stat = await fsp.stat(MANGA_AI_MODEL_PATH);
-      if (stat.size > 100 * 1024 * 1024) {
-        res.json({ ok: true, message: 'Локальная модель уже установлена.' });
-        return;
-      }
-    } catch { /* start explicit download */ }
+    const existingPath = await resolveMangaAiModelPath();
+    if (existingPath) {
+      mangaAiDownloadState.error = '';
+      res.json({ ok: true, message: 'Локальная модель уже установлена.' });
+      return;
+    }
     if (!mangaAiDownload) {
       mangaAiDownload = downloadMangaAiModel().finally(() => { mangaAiDownload = null; });
     }
     void mangaAiDownload.catch(() => {});
     res.status(202).json({ ok: true, message: 'Начата загрузка модели. Она выполняется только по вашему нажатию.' });
+  });
+
+  // Manga AI: offline Russian speech-to-text model (Vosk small RU)
+  app.get('/api/manga-ai/stt/status', async (_req: Request, res: Response) => {
+    const existingPath = await resolveSttModelPath();
+    res.json({
+      installed: Boolean(existingPath),
+      downloading: sttDownloadState.downloading,
+      extracting: sttDownloadState.extracting,
+      downloadedBytes: sttDownloadState.downloadedBytes,
+      totalBytes: sttDownloadState.totalBytes,
+      error: sttDownloadState.error || undefined,
+      model: STT_MODEL_NAME,
+    });
+  });
+
+  app.post('/api/manga-ai/stt/install', async (_req: Request, res: Response) => {
+    if (sttDownloadState.downloading || sttDownloadState.extracting) {
+      res.json({ ok: true, message: 'Подготовка офлайн-модели речи уже выполняется.' });
+      return;
+    }
+    const existingPath = await resolveSttModelPath();
+    if (existingPath) {
+      sttDownloadState.error = '';
+      res.json({ ok: true, message: 'Офлайн-модель речи уже установлена.' });
+      return;
+    }
+    if (!sttDownload) {
+      sttDownload = downloadSttModel().finally(() => { sttDownload = null; });
+    }
+    void sttDownload.catch(() => {});
+    res.status(202).json({ ok: true, message: 'Начата загрузка офлайн-модели речи (≈44 МБ).' });
+  });
+
+  app.get('/api/manga-ai/stt/model', async (_req: Request, res: Response) => {
+    const existingPath = await resolveSttModelPath();
+    if (!existingPath) {
+      res.status(404).json({ error: 'Офлайн-модель речи не установлена.' });
+      return;
+    }
+    try {
+      const stat = await fsp.stat(existingPath);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      fs.createReadStream(existingPath).pipe(res);
+    } catch (error) {
+      res.status(500).json({ error: formatFsDownloadError(error, 'Не удалось прочитать модель речи.') });
+    }
   });
 
   app.post('/api/manga-ai/unload', async (_req: Request, res: Response) => {
@@ -697,8 +940,8 @@ async function startServer() {
       return;
     }
     try {
-      const stat = await fsp.stat(MANGA_AI_MODEL_PATH);
-      if (stat.size < 100 * 1024 * 1024) {
+      const resolvedPath = await resolveMangaAiModelPath();
+      if (!resolvedPath) {
         res.status(409).json({ error: 'Локальная модель ещё не установлена. Откройте Manga AI и нажмите «Установить модель».' });
         return;
       }
@@ -791,71 +1034,127 @@ async function startServer() {
           type: 'object',
           properties: { tool: { enum: [...MANGA_AI_TOOL_NAMES, 'none'] } },
         } as any);
-        const systemPrompt = [
-          'Ты — Manga AI, локальный автономный агент внутри программы Manga. Отвечай только по-русски.',
-          'Ты работаешь через пошаговый планировщик инструментов. Когда запрос требует фактических данных из приложения, выбери подходящий инструмент; не выдумывай результат и не отвечай по догадке.',
-          'Если для ответа не нужны данные или действия приложения, выбери none.',
-          'Все изменяющие действия, запуск OCR, переходы и изменение настроек только предлагай. Приложение запросит подтверждение пользователя; никогда не утверждай, что действие уже выполнено до подтверждения.',
-          'Используй только фактические результаты инструментов. Не придумывай страницы, реплики, ID, персонажей, уверенность или результаты обучения.',
-          'Qwen — языковая модель, не визуальная OCR-модель. Не утверждай, что видел изображение, если визуальный результат не передан через контекст или инструмент.',
-          'КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ И ПРИЛОЖЕНИЯ: ' + JSON.stringify({ series: safeContext.series ? { id: safeContext.series.id, title: safeContext.series.title, pageCount: safeContext.series.pageCount } : null, currentPage: safeContext.currentPage, readerSnapshot: safeContext.readerSnapshot ? { seriesTitle: safeContext.readerSnapshot.seriesTitle, pageTitle: safeContext.readerSnapshot.pageTitle, blockCount: safeContext.readerSnapshot.blocks?.length || 0 } : null, settings: safeContext.settings }),
-          memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
-        ].filter(Boolean).join('\n\n');
-        const session = new LlamaChatSession({
+        const roleRu = (r: unknown) =>
+          r === 'neutral' ? 'Рассказчик' : r === 'male' ? 'Мужской' : r === 'female' ? 'Женский' : 'Авто М/Ж';
+        const learnedRulesSummary = Array.isArray(body.ocrCorrections?.textRules)
+          ? (body.ocrCorrections!.textRules as Array<{ from?: string; to?: string }>).slice(-12).map((r) => `«${String(r.from || '').slice(0, 40)}»→«${String(r.to || '').slice(0, 40)}»`).filter(Boolean)
+          : [];
+        const learnedTemplatesSummary = Array.isArray(body.ocrCorrections?.frameTemplates)
+          ? (body.ocrCorrections!.frameTemplates as Array<{ label?: string; role?: string; shape?: string }>).slice(-10).map((t) => `${String(t.label || t.shape || 'окно').slice(0, 40)} [${roleRu(t.role)}]`)
+          : [];
+        const confirmedCharsSummary = Array.isArray(body.structuredMemory?.characters)
+          ? body.structuredMemory!.characters.filter((c) => c.confirmed).slice(-12).map((c) => c.name.slice(0, 40))
+          : [];
+        const manualAnnCount = Array.isArray((safeContext as { visualAnnotations?: unknown[] }).visualAnnotations)
+          ? (safeContext as { visualAnnotations?: unknown[] }).visualAnnotations!.length
+          : 0;
+        const learnedBlock = [
+          learnedRulesSummary.length ? `Выученные исправления OCR (${body.ocrCorrections?.textRules?.length || learnedRulesSummary.length}): ${learnedRulesSummary.join('; ')}` : '',
+          learnedTemplatesSummary.length ? `Выученные правила окон (${body.ocrCorrections?.frameTemplates?.length || learnedTemplatesSummary.length}): ${learnedTemplatesSummary.join('; ')}` : '',
+          confirmedCharsSummary.length ? `Подтверждённые персонажи: ${confirmedCharsSummary.join(', ')}` : '',
+          manualAnnCount > 0 ? `Сохранено ручных разметок областей: ${manualAnnCount}` : '',
+        ].filter(Boolean).join('\n');
+        const normalizedMsg = message.toLocaleLowerCase('ru').replace(/[.,!?…]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const isSimpleGreeting = /^(привет|приветик|здравствуй|здравствуйте|добрый день|добрый вечер|доброе утро|хай|ку|алло|как дела|что ты умеешь|кто ты|спасибо|благодарю|пока|до свидания|ок|окей|понял|понятно|хорошо|ладно|ясно)$/.test(normalizedMsg);
+
+        const plannerSystemPrompt = [
+          'Ты — внутренний планировщик инструментов Manga AI.',
+          'Выбирай инструмент ТОЛЬКО если запрос требует фактических данных из программы, поиска по страницам, чтения правил или предложения действия.',
+          'Для приветствий, общих вопросов и разговора всегда выбирай none.',
+        ].join('\n');
+        const plannerSession = new LlamaChatSession({
           contextSequence: context.getSequence(),
-          systemPrompt,
+          systemPrompt: plannerSystemPrompt,
         });
         const plannerDescriptions = MANGA_AI_TOOL_NAMES.map((name) => `- ${name}: ${toolDescriptions[name]}`).join('\n');
-        for (let callIndex = 0; callIndex < maxToolCalls; callIndex += 1) {
-          const plannerPrompt = [
-            'Внутренний шаг планирования. Выбери ровно один инструмент из списка или none.',
-            'Не повторяй уже вызванный инструмент. Если уже полученных результатов достаточно для ответа, выбери none.',
-            'Доступные инструменты:\n' + plannerDescriptions,
-            'Уже вызвано: ' + (toolsUsed.join(', ') || 'ничего'),
-            history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history : '',
-            toolResults.length ? 'Результаты уже вызванных инструментов:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 2200)).join('\n') : '',
-            'Запрос пользователя: ' + message,
-            'Верни только JSON с ключом tool. Для отсутствия необходимости в инструменте используй none.',
-          ].filter(Boolean).join('\n\n');
-          const decisionText = await session.prompt(plannerPrompt, { grammar: toolDecisionGrammar, maxTokens: 48, temperature: 0 });
-          const decision = toolDecisionGrammar.parse(decisionText) as { tool?: string };
-          const toolName = typeof decision?.tool === 'string' ? decision.tool : 'none';
-          if (toolName === 'none') break;
-          if (!MANGA_AI_TOOL_NAMES.includes(toolName as typeof MANGA_AI_TOOL_NAMES[number]) || toolsUsed.includes(toolName)) break;
-          if (pendingAction && writeTools.has(toolName)) break;
-          let args: Record<string, unknown> = {};
-          if (Object.keys(toolArgsSchemas[toolName].properties || {}).length > 0) {
-            const argsGrammar = await mangaAiRuntime.createGrammarForJsonSchema(toolArgsSchemas[toolName]);
-            const argsPrompt = [
-              'Сформируй параметры для выбранного инструмента ' + toolName + '.',
-              'Назначение: ' + toolDescriptions[toolName],
+
+        if (!isSimpleGreeting) {
+          for (let callIndex = 0; callIndex < maxToolCalls; callIndex += 1) {
+            const plannerPrompt = [
+              'Внутренний шаг планирования. Выбери ровно один инструмент из списка или none.',
+              'Не повторяй уже вызванный инструмент. Если данных уже достаточно или инструмент не нужен, выбери none.',
+              'Доступные инструменты:\n' + plannerDescriptions,
+              'Уже вызвано: ' + (toolsUsed.join(', ') || 'ничего'),
+              history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history : '',
+              toolResults.length ? 'Результаты уже вызванных инструментов:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 2200)).join('\n') : '',
               'Запрос пользователя: ' + message,
-              toolResults.length ? 'Ранее полученные результаты:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 1800)).join('\n') : '',
-              'Верни только JSON-объект параметров. Если значение необязательно, используй null.',
+              'Верни только JSON с ключом tool. Для отсутствия необходимости в инструменте используй none.',
             ].filter(Boolean).join('\n\n');
-            const argsText = await session.prompt(argsPrompt, { grammar: argsGrammar, maxTokens: 120, temperature: 0 });
-            const parsedArgs = argsGrammar.parse(argsText);
-            args = parsedArgs && typeof parsedArgs === 'object' ? parsedArgs as Record<string, unknown> : {};
-          }
-          const execution = executeMangaAiAgentTool(toolName, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
-          toolsUsed.push(toolName);
-          toolResults.push({ tool: toolName, result: execution.result });
-          if (execution.pendingAction) {
-            pendingAction = execution.pendingAction;
-            break;
+            const decisionText = await plannerSession.prompt(plannerPrompt, { grammar: toolDecisionGrammar, maxTokens: 48, temperature: 0 });
+            const decision = toolDecisionGrammar.parse(decisionText) as { tool?: string };
+            const toolName = typeof decision?.tool === 'string' ? decision.tool : 'none';
+            if (toolName === 'none') break;
+            if (!MANGA_AI_TOOL_NAMES.includes(toolName as typeof MANGA_AI_TOOL_NAMES[number]) || toolsUsed.includes(toolName)) break;
+            if (pendingAction && writeTools.has(toolName)) break;
+            let args: Record<string, unknown> = {};
+            if (Object.keys(toolArgsSchemas[toolName].properties || {}).length > 0) {
+              const argsGrammar = await mangaAiRuntime.createGrammarForJsonSchema(toolArgsSchemas[toolName]);
+              const argsPrompt = [
+                'Сформируй параметры для выбранного инструмента ' + toolName + '.',
+                'Назначение: ' + toolDescriptions[toolName],
+                'Запрос пользователя: ' + message,
+                toolResults.length ? 'Ранее полученные результаты:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 1800)).join('\n') : '',
+                'Верни только JSON-объект параметров. Если значение необязательно, используй null.',
+              ].filter(Boolean).join('\n\n');
+              const argsText = await plannerSession.prompt(argsPrompt, { grammar: argsGrammar, maxTokens: 120, temperature: 0 });
+              const parsedArgs = argsGrammar.parse(argsText);
+              args = parsedArgs && typeof parsedArgs === 'object' ? parsedArgs as Record<string, unknown> : {};
+            }
+            const execution = executeMangaAiAgentTool(toolName, args, safeContext, memory, body.structuredMemory, body.ocrCorrections);
+            toolsUsed.push(toolName);
+            toolResults.push({ tool: toolName, result: execution.result });
+            if (execution.pendingAction) {
+              pendingAction = execution.pendingAction;
+              break;
+            }
           }
         }
-        const finalPrompt = [
-          history ? 'ПРЕДЫДУЩИЙ ДИАЛОГ:\n' + history : '',
-          'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + message,
-          toolResults.length ? 'ФАКТИЧЕСКИЕ РЕЗУЛЬТАТЫ ИНСТРУМЕНТОВ:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 3000)).join('\n') : 'Инструменты не вызывались.',
-          pendingAction ? 'Предложенное действие ожидает подтверждения пользователя. Объясни, что будет сделано, но не утверждай, что действие уже выполнено.' : '',
-          'Ответь по-русски. Если инструмент вернул ошибку или данных нет, сообщи об этом прямо. Не выдумывай отсутствующие сведения.',
-        ].filter(Boolean).join('\n\n');
-        const answer = String(await session.prompt(finalPrompt, { maxTokens, temperature })).trim();
-        res.json({ answer: answer.slice(0, 6000), toolsUsed, pendingAction });
-      } finally {
         await context.dispose();
+
+        // Отдельная чистая сессия для живого ответа на русском (без JSON-истории планировщика в KV-кэше!)
+        const answerContext = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
+        try {
+          const answerSystemPrompt = [
+            'Ты — Manga AI, дружелюбный локальный помощник внутри программы Manga-Озвучка. Всегда отвечай только живым понятным русским языком.',
+            'Строго запрещено выводить JSON, фигурные скобки, служебные поля вроде {"tool":...} или технические теги.',
+            'Опирайся только на фактические данные ниже. Если чего-то нет — так и скажи прямо, не выдумывай.',
+            'Твои знания о правилах окон, исправлениях текста и ролях (Рассказчик / Мужской / Женский) обновляются сразу из базы правил и памяти ниже; веса самого файла GGUF не переписываются.',
+            safeContext.series?.title ? `Открытая манга: «${safeContext.series.title}» (${safeContext.series.pageCount || 0} стр.).` : '',
+            safeContext.currentPage?.title ? `Текущая страница: «${safeContext.currentPage.title}».` : '',
+            learnedBlock ? 'ВЫУЧЕННЫЕ ПРАВИЛА ПОЛЬЗОВАТЕЛЯ (уже применяются):\n' + learnedBlock : '',
+            memory.length ? 'ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n' + memory.map((item, index) => `${index + 1}. ${item}`).join('\n') : '',
+          ].filter(Boolean).join('\n\n');
+          const answerSession = new LlamaChatSession({
+            contextSequence: answerContext.getSequence(),
+            systemPrompt: answerSystemPrompt,
+          });
+          const finalPrompt = [
+            history ? 'Предыдущий диалог:\n' + history : '',
+            toolResults.length
+              ? 'Данные из программы:\n' + toolResults.map((item) => item.tool + ': ' + JSON.stringify(item.result).slice(0, 2200)).join('\n')
+              : '',
+            pendingAction ? 'Предложено действие (ещё НЕ выполнено, ждёт подтверждения пользователя): ' + JSON.stringify(pendingAction) : '',
+            'Сообщение пользователя: ' + message,
+            'Ответь кратко и по-русски обычным текстом.',
+          ].filter(Boolean).join('\n\n');
+          let answer = String(await answerSession.prompt(finalPrompt, { maxTokens, temperature })).trim();
+          // Защита от случайного JSON в ответе компактной модели 0.5B
+          if (/^\s*\{\s*"tool"\s*:/.test(answer)) {
+            if (isSimpleGreeting) {
+              answer = 'Привет! Я Manga AI — твой локальный офлайн-помощник. Чем могу помочь с мангой, озвучкой или обучением правил?';
+            } else if (toolResults.length > 0) {
+              answer = `Я проверил данные (${toolsUsed.join(', ')}), но не смог красиво сформулировать ответ. Спроси чуть конкретнее — например: «какие правила окон сохранены?» или «какие исправления OCR есть?».`;
+            } else {
+              answer = 'Привет! Повтори, пожалуйста, вопрос чуть подробнее — я отвечу обычным текстом.';
+            }
+          }
+          res.json({ answer: answer.slice(0, 6000), toolsUsed, pendingAction });
+        } finally {
+          await answerContext.dispose();
+        }
+      } catch (innerError) {
+        await context.dispose().catch(() => {});
+        throw innerError;
       }
     } catch (error) {
       const messageText = error instanceof Error ? error.message : 'Не удалось выполнить локальный запрос.';

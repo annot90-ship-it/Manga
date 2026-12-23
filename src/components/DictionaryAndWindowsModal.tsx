@@ -193,13 +193,19 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
 
   const customIds = new Set(correctionsDb.frameTemplates.map((t) => t.id));
   const toggleRole = (tpl: FrameTemplate) => {
-    const nextRole: FrameTemplateRole =
-      tpl.role === 'neutral' ? 'auto_character' : 'neutral';
+    const order: FrameTemplateRole[] = ['auto_character', 'neutral', 'male', 'female'];
+    const nextRole = order[(order.indexOf(tpl.role) + 1) % order.length];
     const nextDb = updateFrameTemplate(tpl.id, { role: nextRole });
     onUpdateCorrectionsDb(nextDb);
-    setWindowNotice(
-      `«${tpl.label}» → ${nextRole === 'neutral' ? 'Рассказчик' : 'Авто (М/Ж)'}`
-    );
+    const label =
+      nextRole === 'neutral'
+        ? 'Рассказчик'
+        : nextRole === 'male'
+          ? 'Мужской'
+          : nextRole === 'female'
+            ? 'Женский'
+            : 'Авто (М/Ж)';
+    setWindowNotice(`«${tpl.label}» → ${label}`);
   };
 
   const addBuiltinToCustom = (tpl: FrameTemplate) => {
@@ -643,10 +649,20 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                               className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                                 tpl.role === 'neutral'
                                   ? 'bg-[#F59E0B]/20 text-[#FCD34D] hover:bg-[#F59E0B]/30'
-                                  : 'bg-[#3B82F6]/20 text-[#93C5FD] hover:bg-[#3B82F6]/30'
+                                  : tpl.role === 'female'
+                                    ? 'bg-[#EC4899]/20 text-[#F9A8D4] hover:bg-[#EC4899]/30'
+                                    : tpl.role === 'male'
+                                      ? 'bg-[#38BDF8]/20 text-[#7DD3FC] hover:bg-[#38BDF8]/30'
+                                      : 'bg-[#3B82F6]/20 text-[#93C5FD] hover:bg-[#3B82F6]/30'
                               }`}
                             >
-                              {tpl.role === 'neutral' ? 'Рассказчик' : 'Авто (М/Ж)'}
+                              {tpl.role === 'neutral'
+                                ? 'Рассказчик'
+                                : tpl.role === 'female'
+                                  ? 'Женский'
+                                  : tpl.role === 'male'
+                                    ? 'Мужской'
+                                    : 'Авто (М/Ж)'}
                             </button>
                             <select
                               value={tpl.shape ?? 'oval'}
@@ -780,10 +796,20 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                               className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
                                 tpl.role === 'neutral'
                                   ? 'bg-[#F59E0B]/20 text-[#FCD34D]'
-                                  : 'bg-[#3B82F6]/20 text-[#93C5FD]'
+                                  : tpl.role === 'female'
+                                    ? 'bg-[#EC4899]/20 text-[#F9A8D4]'
+                                    : tpl.role === 'male'
+                                      ? 'bg-[#38BDF8]/20 text-[#7DD3FC]'
+                                      : 'bg-[#3B82F6]/20 text-[#93C5FD]'
                               }`}
                             >
-                              {tpl.role === 'neutral' ? 'Рассказчик' : 'Авто (М/Ж)'}
+                              {tpl.role === 'neutral'
+                                ? 'Рассказчик'
+                                : tpl.role === 'female'
+                                  ? 'Женский'
+                                  : tpl.role === 'male'
+                                    ? 'Мужской'
+                                    : 'Авто (М/Ж)'}
                             </span>
                             {alreadyAdded ? (
                               <span className="text-[9.5px] text-[#6EE7B7]">В правилах</span>

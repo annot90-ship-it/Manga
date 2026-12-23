@@ -10,7 +10,7 @@ import {
 } from './russianMangaDict';
 import type { OcrGroupedBlock } from '../types/manga';
 
-export type FrameTemplateRole = 'auto_character' | 'neutral';
+export type FrameTemplateRole = 'auto_character' | 'neutral' | 'male' | 'female';
 
 export type FrameShape =
   | 'oval'
@@ -915,7 +915,10 @@ function normalizeDb(parsed: Partial<OcrCorrectionsDatabase> | null | undefined)
               Boolean(
                 f &&
                   typeof f.id === 'string' &&
-                  (f.role === 'auto_character' || f.role === 'neutral') &&
+                  (f.role === 'auto_character' ||
+                    f.role === 'neutral' ||
+                    f.role === 'male' ||
+                    f.role === 'female') &&
                   f.fingerprint &&
                   Array.isArray(f.fingerprint.borderRgb) &&
                   Array.isArray(f.fingerprint.fillRgb)
@@ -1354,7 +1357,15 @@ export function recordFrameTemplate(params: {
   const behavior = normalizeTemplateBehavior(params);
   const tpl: FrameTemplate = {
     id: params.id || `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    label: params.label.trim() || (params.role === 'neutral' ? 'Рамка Рассказчика' : 'Рамка М/Ж (авто)'),
+    label:
+      params.label.trim() ||
+      (params.role === 'neutral'
+        ? 'Рамка Рассказчика'
+        : params.role === 'male'
+          ? 'Окно мужского персонажа'
+          : params.role === 'female'
+            ? 'Окно женского персонажа'
+            : 'Рамка М/Ж (авто)'),
     role: params.role,
     shape,
     description: params.description?.trim() || undefined,
@@ -1935,6 +1946,18 @@ export function resolveRoleForTemplate(
     return {
       gender: 'neutral',
       reason: `Шаблон рамки «${tpl.label}» (Рассказчик)`,
+    };
+  }
+  if (tpl.role === 'male') {
+    return {
+      gender: 'male',
+      reason: `Шаблон рамки «${tpl.label}» (Мужской персонаж)`,
+    };
+  }
+  if (tpl.role === 'female') {
+    return {
+      gender: 'female',
+      reason: `Шаблон рамки «${tpl.label}» (Женский персонаж)`,
     };
   }
   const analyzed = analyzeDialogueLine({

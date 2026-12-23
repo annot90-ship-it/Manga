@@ -11,3 +11,6 @@ coverage/
 !.env.example
 .piper-models/*.onnx
 .silero-models/*.onnx
+.stt-models/*.tar.gz
+.manga-ai-model/*.gguf
+manga-ai/*.gguf

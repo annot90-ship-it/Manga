@@ -162,7 +162,7 @@ export const SavedMediaView: React.FC<SavedMediaViewProps> = ({
             Здесь пока нет сохранённых записей
           </p>
           <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[#94A3B8]">
-            Захватите кадр манги в «Браузерном режиме» или запишите аудио (.wav) и видео
+            Сделайте снимок страницы в «Читалке» или запишите аудио (.wav) и видео
             (.mp4) прочитанной главы в «Библиотеке» — всё появится здесь.
           </p>
         </div>
