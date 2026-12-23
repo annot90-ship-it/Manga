@@ -114,23 +114,27 @@ export function removeMangaAiData(key: string): boolean {
 }
 
 
-function mergeArrayRecords(current: unknown[], incoming: unknown[]): unknown[] {
+function mergeArrayRecords(current: unknown[], incoming: unknown[], identity: 'id' | 'text' | 'from' | 'name' = 'id'): unknown[] {
   const merged = new Map<string, unknown>();
-  current.forEach((item, index) => {
+  const keyOf = (item: unknown, index: number, prefix: string) => {
     const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
-    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : typeof value.seriesId === 'string' && typeof value.pageId === 'string' ? value.seriesId + '/' + value.pageId : JSON.stringify(item) || 'legacy-' + index;
-    merged.set(key, item);
-  });
-  incoming.forEach((item, index) => {
-    const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
-    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : typeof value.seriesId === 'string' && typeof value.pageId === 'string' ? value.seriesId + '/' + value.pageId : JSON.stringify(item) || 'incoming-' + index;
-    merged.set(key, item);
-  });
+    if (identity === 'text' && typeof value.text === 'string') return value.text.trim().toLowerCase();
+    if (identity === 'from' && typeof value.from === 'string') return value.from.trim().toLowerCase();
+    if (identity === 'name' && typeof value.name === 'string') return value.name.trim().toLowerCase();
+    if (typeof value.id === 'string') return value.id;
+    if (typeof value.text === 'string') return value.text.trim().toLowerCase();
+    if (typeof value.seriesId === 'string' && typeof value.pageId === 'string') return value.seriesId + '/' + value.pageId;
+    return JSON.stringify(item) || prefix + index;
+  };
+  current.forEach((item, index) => merged.set(keyOf(item, index, 'legacy-'), item));
+  incoming.forEach((item, index) => merged.set(keyOf(item, index, 'incoming-'), item));
   return [...merged.values()];
 }
 
 function mergeDataSlot(key: string, current: unknown, incoming: unknown): unknown {
-  if (Array.isArray(current) && Array.isArray(incoming)) return mergeArrayRecords(current, incoming);
+  if (Array.isArray(current) && Array.isArray(incoming)) {
+    return mergeArrayRecords(current, incoming, key === 'manga-ai-memory-v1' ? 'text' : 'id');
+  }
   if (!current || typeof current !== 'object' || !incoming || typeof incoming !== 'object' ||
       Array.isArray(current) || Array.isArray(incoming)) return incoming;
   const base = current as Record<string, unknown>;
@@ -139,7 +143,7 @@ function mergeDataSlot(key: string, current: unknown, incoming: unknown): unknow
   if (key === 'mangareader_ocr_corrections_v1') {
     for (const field of ['textRules', 'missedBubbles', 'frameTemplates', 'ignoredRegions']) {
       if (Array.isArray(base[field]) && Array.isArray(next[field])) {
-        merged[field] = mergeArrayRecords(base[field] as unknown[], next[field] as unknown[]);
+        merged[field] = mergeArrayRecords(base[field] as unknown[], next[field] as unknown[], field === 'textRules' ? 'from' : 'id');
       }
     }
     if (base.pageSnapshots && typeof base.pageSnapshots === 'object' &&
