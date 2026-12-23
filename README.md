@@ -19,8 +19,10 @@
 ## 📂 Где лежат справочники, модели и файлы проекта
 * **`src/utils/russianMangaDict.ts`** — встроенный **Справочник слов** (1 640 базовых русских слов манги/фэнтези/LitRPG/мурим + разговорная лексика), двойной режим сверки (**печатный** / **прописной**), удаление дробей внутри слов (`П/ЛЕВАТЬ` → `ПЛЕВАТЬ`), быстрый поиск O(L×K) для **40 000–200 000+ слов**, экспорт/импорт **TXT/JSON**.
 * **`public/custom-dictionary.txt`** — сохранённый расширенный пользовательский словарь (читается/пишется через `GET/POST /api/dictionary` + кэш IndexedDB `mangareader_dictionary_db_v1`).
-* **`src/utils/ocrCorrectionsStore.ts`** — **Справочник окон** (`BUILTIN_WINDOW_CATALOG`: 26 стандартных типов облачков, плашек и системных окон LitRPG + ваши захваченные рамки с миниатюрами), правила замен OCR (`textRules`), пропущенные облачка (`missedBubbles`), снимки страниц (`pageSnapshots`), экспорт/импорт **`ocr-corrections.json`** и **`window-catalog.json`**.
-* **`public/ocr-corrections.json`** — сохранённая база правок, рамок и снимков страниц (`GET/POST /api/corrections`).
+* **`src/utils/mangaAiUnifiedStore.ts`** — единое хранилище Manga AI (`manga-ai-unified-data-v1`) для ручных аннотаций, OCR-коррекций/шаблонов/снимков, памяти и состояния агента. Старые ключи автоматически мигрируются без удаления до успешной записи.
+* **`src/utils/mangaAiAnnotationPack.ts`** — единый импорт/экспорт **`Manga-AI-annotations.json`**: обучающие изображения и аннотации плюс полный общий набор `sharedData`. Разделы Manga AI, Training и OCR используют общий формат.
+* **`src/utils/ocrCorrectionsStore.ts`** — **Справочник окон** (`BUILTIN_WINDOW_CATALOG`: 26 стандартных типов облачков, плашек и системных окон LitRPG + захваченные рамки), правила OCR, пропущенные облачка и снимки страниц; пользовательские данные сохраняются через единое хранилище.
+* **`public/ocr-corrections.json`** — встроенные стартовые OCR-правила, используемые как seed, а не отдельное пользовательское хранилище.
 * **`src/components/DictionaryAndWindowsModal.tsx`** и **`src/components/WindowShapePreview.tsx`** — визуальное окно управления «Справочник слов» и «Справочник окон».
 * **`public/tessdata/rus.traineddata.gz`** — офлайн-модель русского OCR Tesseract.
 * **`.silero-models/`** — локальные веса озвучки Silero v5 RU (ударения, исключения, акустика и вокодер).
