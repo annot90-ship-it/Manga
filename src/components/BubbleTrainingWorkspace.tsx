@@ -130,6 +130,15 @@ const ANNOTATION_KIND_LABELS: Record<ManualAnnotationKind, string> = {
   unknown: 'Неизвестная область',
 };
 
+function readStoredJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function readManualAnnotations(): ManualAnnotation[] {
   try {
     const value = JSON.parse(localStorage.getItem(MANUAL_ANNOTATIONS_KEY) || '[]');
@@ -1325,6 +1334,14 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         agentMemory: loadMangaAiMemory(),
         ocrCorrections: loadCorrectionsDb(),
         manualAnnotations,
+        agent: {
+          memory: readStoredJson('manga-ai-memory-v1', []),
+          conversation: readStoredJson('manga-ai-chat-v1', []),
+          agentSettings: readStoredJson('manga-ai-agent-settings-v1', {}),
+          actionLog: readStoredJson('manga-ai-action-log-v1', []),
+          ocrUndoHistory: readStoredJson('manga-ai-ocr-undo-v1', []),
+          ocrRedoHistory: readStoredJson('manga-ai-ocr-redo-v1', []),
+        },
       };
       const blob = new Blob([JSON.stringify(pack)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1501,6 +1518,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         manualAnnotations?: ManualAnnotation[];
         agentMemory?: Partial<ReturnType<typeof loadMangaAiMemory>>;
         ocrCorrections?: unknown;
+        agent?: { memory?: Array<{ id?: string; text: string; createdAt?: number }>; conversation?: Array<{ id?: string; role: string; text: string; createdAt?: number }>; agentSettings?: Record<string, unknown>; actionLog?: Array<{ id?: string }>; ocrUndoHistory?: unknown[]; ocrRedoHistory?: unknown[] };
       };
       if (Array.isArray(imported.manualAnnotations)) {
         const merged = new Map(manualAnnotations.map((item) => [item.id, item]));
@@ -1513,6 +1531,29 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       if (imported.ocrCorrections && typeof imported.ocrCorrections === 'object') {
         importCorrectionsJsonText(JSON.stringify(imported.ocrCorrections));
         setCorrectionsDb(loadCorrectionsDb());
+      }
+      if (imported.agent) {
+        const mergeStoredById = <T extends { id?: string }>(key: string, incoming: T[], limit: number) => {
+          const current = readStoredJson<T[]>(key, []);
+          const merged = new Map<string, T>();
+          current.forEach((item, index) => merged.set(item.id || `legacy-${index}`, item));
+          incoming.forEach((item, index) => merged.set(item.id || `incoming-${index}`, item));
+          localStorage.setItem(key, JSON.stringify([...merged.values()].slice(-limit)));
+        };
+        if (Array.isArray(imported.agent.memory)) {
+          const current = readStoredJson<Array<{ text: string }>>('manga-ai-memory-v1', []);
+          const merged = [...current];
+          for (const item of imported.agent.memory) if (item && typeof item.text === 'string' && !merged.some((entry) => entry.text.toLowerCase() === item.text.toLowerCase())) merged.push(item);
+          localStorage.setItem('manga-ai-memory-v1', JSON.stringify(merged.slice(-500)));
+        }
+        if (Array.isArray(imported.agent.conversation)) mergeStoredById('manga-ai-chat-v1', imported.agent.conversation, 80);
+        if (imported.agent.agentSettings) {
+          const current = readStoredJson<Record<string, unknown>>('manga-ai-agent-settings-v1', {});
+          localStorage.setItem('manga-ai-agent-settings-v1', JSON.stringify({ ...current, ...imported.agent.agentSettings }));
+        }
+        if (Array.isArray(imported.agent.actionLog)) mergeStoredById('manga-ai-action-log-v1', imported.agent.actionLog, 500);
+        if (Array.isArray(imported.agent.ocrUndoHistory)) mergeStoredById('manga-ai-ocr-undo-v1', imported.agent.ocrUndoHistory as Array<{ id?: string }>, 10);
+        if (Array.isArray(imported.agent.ocrRedoHistory)) mergeStoredById('manga-ai-ocr-redo-v1', imported.agent.ocrRedoHistory as Array<{ id?: string }>, 10);
       }
       const statusResp = await fetch('/api/manga-ai/training/status');
       if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
