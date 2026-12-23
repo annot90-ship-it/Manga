@@ -4,11 +4,11 @@
 - Добавлена обработка onblocked для открытия legacy IndexedDB.
 - Версия 1.16.8 → 1.16.9.
 
-CI после commit 604d258707084b0f894bfc9ecad6510822eb8f39:
-- Manga AI Tests run #340, run ID 51341669182, attempt 2, job 158614815596.
-- Windows Installer run #743, run ID 51341669095, attempt 2, job 158614801702.
-- Оба job завершились за несколько секунд до первого шага: runner_id=0, runner_name пустой, steps=[], logs_url отсутствует; artifacts=[].
-- Повторный запуск failed jobs не назначил runner. Нужна проверка GitHub Actions billing/budget и repository Actions policy либо обращение в GitHub Support. Код workflow не менялся, потому что YAML и steps не исполнялись.
+CI после commit v1.16.9 f6e2b1c5aeac60700d9bbc0e9df5b298fefe6acd:
+- Manga AI Tests run #341, run ID 51342180853, attempt 2, job 158616331446.
+- Windows Installer run #744, run ID 51342180809, attempt 2, job 158616344515.
+- Оба job завершились до первого шага: runner_id=0, runner_name пустой, steps=[], logs_url отсутствует; artifacts=[].
+- Повторный запуск failed jobs не назначил runner. GitHub Status на 23.12.2026 не сообщает об активном инциденте Actions. Нужна проверка GitHub Actions billing/budget и repository Actions policy либо обращение в GitHub Support. Код workflow не менялся, потому что YAML и steps не исполнялись.
 
 ## 2026-12-23 — v1.16.8: единое IndexedDB-хранилище и словарь
 

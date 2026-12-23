@@ -8,10 +8,10 @@
 - Тест round-trip пакета с 350 000 словами добавлен в tests/manga-ai-unified-store.test.ts.
 
 ### CI blocker
-Commit v1.16.8: 604d258707084b0f894bfc9ecad6510822eb8f39.
-- AI Tests #340, run ID 51341669182, attempt 2, job ID 158614815596.
-- Windows Installer #743, run ID 51341669095, attempt 2, job ID 158614801702.
-- В обоих job: runner_id=0, runner_name пустой, steps=[], logs отсутствуют, artifacts=[]; повтор failed jobs не помог. Runner не был назначен, исходники не запускались.
+Commit v1.16.9: f6e2b1c5aeac60700d9bbc0e9df5b298fefe6acd.
+- AI Tests #341, run ID 51342180853, attempt 2, job ID 158616331446.
+- Windows Installer #744, run ID 51342180809, attempt 2, job ID 158616344515.
+- В обоих job: runner_id=0, runner_name пустой, steps=[], logs отсутствуют, artifacts=[]; повтор failed jobs не помог. Runner не был назначен, исходники не запускались. Официальная страница GitHub Status на 23.12.2026 не показывает активного инцидента Actions.
 - Проверить GitHub Settings → Billing and plans → Budgets and alerts / Actions usage; Settings → Actions → General. Если ограничений нет, открыть обращение в GitHub Support с run/job IDs и временем UTC. Не переписывать workflow, пока runner не назначен.
 
 ### Не закрывать задачу до
