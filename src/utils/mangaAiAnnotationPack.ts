@@ -114,10 +114,6 @@ export async function importMangaAiAnnotationPack(
   const incomingData = shared?.data && typeof shared.data === 'object' && !Array.isArray(shared.data)
     ? shared.data
     : legacyDataFromPack(parsed);
-  if (!Object.keys(incomingData).length && !images.length) {
-    throw new Error('Пакет не содержит общего набора данных.');
-  }
-
   const previous = readAllMangaAiData();
   if (!writeMangaAiDataBatch(incomingData, mode)) {
     throw new Error('Не удалось сохранить общий набор Manga AI. Старые данные оставлены без изменений.');
