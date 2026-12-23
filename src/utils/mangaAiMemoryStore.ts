@@ -1,3 +1,4 @@
+import { readMangaAiData, writeMangaAiData } from './mangaAiUnifiedStore';
 export interface MangaAiCharacter {
   id: string;
   name: string;
@@ -104,14 +105,13 @@ export function mergeMangaAiMemory(
 export function loadMangaAiMemory(): MangaAiMemoryDatabase {
   if (typeof window === 'undefined') return createEmptyMangaAiMemory();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? normalizeMangaAiMemory(JSON.parse(raw) as Partial<MangaAiMemoryDatabase>) : createEmptyMangaAiMemory();
+    return normalizeMangaAiMemory(readMangaAiData<Partial<MangaAiMemoryDatabase> | null>(STORAGE_KEY, null));
   } catch { return createEmptyMangaAiMemory(); }
 }
 export function saveMangaAiMemory(db: MangaAiMemoryDatabase): MangaAiMemoryDatabase {
   const next = normalizeMangaAiMemory({ ...db, updatedAt: Date.now() });
   if (typeof window !== 'undefined') {
-    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* storage quota */ }
+    writeMangaAiData(STORAGE_KEY, next);
   }
   return next;
 }
