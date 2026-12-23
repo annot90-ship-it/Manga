@@ -7,6 +7,8 @@ import {
   writeMangaAiData,
   writeMangaAiDataBatch,
 } from '../src/utils/mangaAiUnifiedStore';
+import { createMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../src/utils/mangaAiAnnotationPack';
+// from '../src/utils/mangaAiUnifiedStore';
 
 function installStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -73,4 +75,40 @@ test('batch import commits all component data in one canonical write', () => {
   assert.equal((data['manga-ai-manual-annotations-v1'] as unknown[]).length, 1);
   assert.equal(((data['manga-ai-structured-memory-v1'] as { characters: unknown[] }).characters).length, 1);
   assert.equal(((data['mangareader_ocr_corrections_v1'] as { textRules: unknown[] }).textRules).length, 1);
+});
+
+test('one canonical annotation package carries the entire shared dataset', () => {
+  installStorage();
+  writeMangaAiDataBatch({
+    'manga-ai-manual-annotations-v1': [{ id: 'ann-1', text: 'Текст' }],
+    'manga-ai-structured-memory-v1': { characters: [{ id: 'char-1', name: 'Герой' }] },
+    'manga-ai-auto-speak-v1': true,
+  }, 'replace');
+  const pack = createMangaAiAnnotationPack([], []);
+  assert.equal(pack.format, 'manga-ai-annotation-pack');
+  assert.equal(pack.version, 2);
+  assert.equal(pack.sharedData.data['manga-ai-auto-speak-v1'], true);
+  assert.equal('manualAnnotations' in pack, false);
+  assert.equal('agentMemory' in pack, false);
+  assert.equal('ocrCorrections' in pack, false);
+});
+
+test('same annotation package import restores all shared records and remains idempotent', async () => {
+  installStorage();
+  const source = createMangaAiAnnotationPack([], []);
+  const file = new File([JSON.stringify({
+    ...source,
+    sharedData: {
+      version: 1,
+      updatedAt: 1,
+      data: {
+        'manga-ai-manual-annotations-v1': [{ id: 'ann-1', text: 'Текст' }],
+        'manga-ai-memory-v1': [{ id: 'memory-1', text: 'Правило' }],
+      },
+    },
+  })], 'Manga-AI-annotations.json', { type: 'application/json' });
+  await importMangaAiAnnotationPack(file, 'merge');
+  await importMangaAiAnnotationPack(file, 'merge');
+  assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-manual-annotations-v1', []).length, 1);
+  assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-memory-v1', []).length, 1);
 });
