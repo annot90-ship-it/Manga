@@ -1,3 +1,4 @@
+import { readMangaAiData, writeMangaAiData } from './mangaAiUnifiedStore';
 export type MangaAiActionStatus = 'confirmed' | 'rejected' | 'undone' | 'redone';
 export type MangaAiUndoData =
   | { kind: 'memory_note_add'; item: { id: string; text: string; createdAt: number } }
@@ -38,11 +39,11 @@ export function mergeMangaAiActionLog(current: unknown, incoming: unknown): Mang
 }
 export function loadMangaAiActionLog(): MangaAiActionLogEntry[] {
   if (typeof window === 'undefined') return [];
-  try { return normalizeMangaAiActionLog(JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]')); } catch { return []; }
+  try { return normalizeMangaAiActionLog(readMangaAiData<unknown>(STORAGE_KEY, [])); } catch { return []; }
 }
 export function saveMangaAiActionLog(value: unknown): MangaAiActionLogEntry[] {
   const next = normalizeMangaAiActionLog(value);
-  if (typeof window !== 'undefined') { try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* storage quota */ } }
+  if (typeof window !== 'undefined') writeMangaAiData(STORAGE_KEY, next);
   return next;
 }
 
