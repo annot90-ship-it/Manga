@@ -688,7 +688,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       } catch (applyError) {
         try { importCorrectionsJsonText(JSON.stringify(previousCorrections)); } catch { /* best-effort rollback */ }
         if (previousAnnotations === null) localStorage.removeItem('manga-ai-manual-annotations-v1');
-        else localStorage.setItem('manga-ai-manual-annotations-v1', previousAnnotations);
+        else { try { localStorage.setItem('manga-ai-manual-annotations-v1', previousAnnotations); } catch { /* best-effort rollback */ } }
         throw applyError;
       }
       setMemory((current) => {

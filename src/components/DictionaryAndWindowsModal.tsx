@@ -196,6 +196,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
     const order: FrameTemplateRole[] = ['auto_character', 'neutral', 'male', 'female'];
     const nextRole = order[(order.indexOf(tpl.role) + 1) % order.length];
     const nextDb = updateFrameTemplate(tpl.id, { role: nextRole });
+    void persistCorrectionsToServer(nextDb);
     onUpdateCorrectionsDb(nextDb);
     const label =
       nextRole === 'neutral'
@@ -633,6 +634,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                               aria-label="Удалить окно"
                               onClick={() => {
                                 const nextDb = removeFrameTemplate(tpl.id);
+                                void persistCorrectionsToServer(nextDb);
                                 onUpdateCorrectionsDb(nextDb);
                                 setWindowNotice(`Удалено: «${tpl.label}»`);
                               }}

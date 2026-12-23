@@ -1060,21 +1060,34 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     }
   };
 
-  const transferTextCorrection = () => {
+  const transferTextCorrection = async () => {
     const before = (initialRecognizedText || selectedWindow?.text || '').replace(/\s+/g, ' ').trim();
     const after = correctedText.replace(/\s+/g, ' ').trim();
     if (!before || !after || before === after) {
       setRecognitionStatus('Сначала измените распознанный текст в поле — затем сохраните его как правило исправления.');
       return;
     }
-    recordTextCorrection({
+    const effectiveGender =
+      selectedRole === 'male'
+        ? 'male'
+        : selectedRole === 'female'
+          ? 'female'
+          : selectedRole === 'neutral'
+            ? 'neutral'
+            : selectedWindow?.gender;
+    const nextDb = recordTextCorrection({
       from: before,
       to: after,
-      gender: selectedWindow?.gender,
+      gender: effectiveGender,
       note: 'Исправление добавлено из сканера окон.',
     });
+    const synced = await persistCorrectionsToServer(nextDb);
     setCorrectionsDb(loadCorrectionsDb());
-    setRecognitionStatus('Исправление добавлено в словарь и обучение текста.');
+    setRecognitionStatus(
+      synced
+        ? 'Исправление добавлено в словарь OCR и синхронизировано с сервером.'
+        : 'Исправление добавлено локально в словарь OCR (сервер недоступен).'
+    );
   };
 
   // Manual polygon handlers
@@ -3181,8 +3194,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                         <button
                           type="button"
                           onClick={() => {
-                            removeFrameTemplate(template.id);
-                            setCorrectionsDb(loadCorrectionsDb());
+                            const nextDb = removeFrameTemplate(template.id);
+                            void persistCorrectionsToServer(nextDb);
+                            setCorrectionsDb(nextDb);
                             setPendingDeleteRuleId(null);
                           }}
                           className="rounded-md bg-[#991B1B] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#B91C1C]"

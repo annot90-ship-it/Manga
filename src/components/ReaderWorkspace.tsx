@@ -3434,16 +3434,27 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold ${
                       tpl.role === 'neutral'
                         ? 'bg-[#F59E0B]/20 text-[#FBBF24]'
-                        : 'bg-[#3B82F6]/20 text-[#93C5FD]'
+                        : tpl.role === 'female'
+                          ? 'bg-[#EC4899]/20 text-[#F9A8D4]'
+                          : tpl.role === 'male'
+                            ? 'bg-[#38BDF8]/20 text-[#7DD3FC]'
+                            : 'bg-[#3B82F6]/20 text-[#93C5FD]'
                     }`}
                   >
-                    {tpl.role === 'neutral' ? 'Расск.' : 'М/Ж'}
+                    {tpl.role === 'neutral'
+                      ? 'Расск.'
+                      : tpl.role === 'female'
+                        ? 'Жен.'
+                        : tpl.role === 'male'
+                          ? 'Муж.'
+                          : 'М/Ж'}
                   </span>
                   <button
                     type="button"
                     aria-label="Удалить шаблон рамки"
                     onClick={() => {
-                      removeFrameTemplate(tpl.id);
+                      const nextDb = removeFrameTemplate(tpl.id);
+                      void persistCorrectionsToServer(nextDb);
                       setTrainingStatus(`Шаблон «${tpl.label}» удалён`);
                     }}
                     className="text-[#64748B] hover:text-[#FCA5A5]"

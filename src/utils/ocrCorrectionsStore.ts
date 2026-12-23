@@ -2048,7 +2048,10 @@ export function importWindowCatalogJsonText(rawJson: string): {
     const item = raw as Partial<FrameTemplate>;
     if (
       typeof item.id !== 'string' ||
-      (item.role !== 'auto_character' && item.role !== 'neutral') ||
+      (item.role !== 'auto_character' &&
+        item.role !== 'neutral' &&
+        item.role !== 'male' &&
+        item.role !== 'female') ||
       !item.fingerprint ||
       !Array.isArray(item.fingerprint.borderRgb) ||
       !Array.isArray(item.fingerprint.fillRgb)
