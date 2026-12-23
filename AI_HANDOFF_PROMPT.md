@@ -1345,3 +1345,8 @@ Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.34`. C37 found and fi
 Repo `annot90-ship-it/Manga`, branch `main`, version `1.10.35`. C37 (v1.10.34) added train-only speaker/person label dictionaries via `build_label_maps(parts["train"])`, preventing validation/test identities from influencing head dimensions or class indices; added `tests/test_manga_ai_training_splits.py` and CI invocation. C36 AI run 51124970472 failed after all earlier checks passed because ONNX contract test imported exporter as a package but exporter only imported top-level `train_shared_model`. C38 adds package import fallback. Also corrected held-out mask IoU: trainer now applies sigmoid to BCEWithLogits outputs before probability threshold 0.5; added regression test. Version 1.10.34 → 1.10.35. No model architecture or production OCR/TTS changes.
 
 Next: check AI workflow on v1.10.35; verify C37 split tests and C38 mask/import tests pass; check Windows workflow and only claim a build if a valid installer artifact exists. Continue auditing inference postprocessing. No confirmed dataset with 3+ independent groups or trained visual checkpoint; do not fake labels, claim model quality, or issue an intermediate installer.
+
+
+## Текущая точка v1.16.0 — единый пакет
+
+Репозиторий `annot90-ship-it/Manga`, ветка `main`. Подтверждённая ручная область синхронизируется в общий training manifest; текст/говорящий попадают в структурированную память. Единый JSON-пакет содержит изображения, аннотации, agentMemory, OCR corrections и ручные записи. Следующий шаг: проверить TypeScript, тесты, CI и Windows NSIS artifact. Не заявлять готовый установщик без успешного artifact.

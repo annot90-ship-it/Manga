@@ -58,3 +58,8 @@ node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl train
 Ручной редактор в разделе обучения может сформировать единый JSON annotation pack. Для каждой страницы в images[] включаются file_name, исходные width/height, split_group и data_url с исходными байтами изображения (поддерживаются PNG/JPEG/WebP). Импортёр безопасно проверяет MIME/signature, ограничивает размер встроенного изображения, проверяет путь и сохраняет его в --image-root до создания manifest JSONL.
 
 Каждая сохранённая в интерфейсе область получает confirmed_by_user=true только после явного нажатия «Подтвердить область». Полигон экспортируется в пикселях исходной страницы; нормализацию выполняет импортёр. Неподтверждённые OCR/teacher predictions не следует вручную маркировать как user_annotation.
+
+
+## Единый пакет программы и Manga AI (v1.16.0)
+
+Формат обмена — `manga-ai-annotation-pack`, файл `Manga-AI-annotations-YYYY-MM-DD.json`. В одном файле находятся исходные изображения, подтверждённые полигоны и тексты, структурированная память агента (`agentMemory`), OCR-база (`ocrCorrections`) и ручные записи (`manualAnnotations`). Импорт использует общий серверный training manifest. Старый `.mangaai` импорт поддерживается для обратной совместимости.

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } from '../types/manga';
 import { loadMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
+import { importCorrectionsJsonText } from '../utils/ocrCorrectionsStore';
 import {
   VISUAL_SEG_META,
   fetchVisualModelStatus,
@@ -1126,7 +1127,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setAnnotationStatus('Редактирование отменено.');
   };
 
-  const saveManualAnnotation = () => {
+  const saveManualAnnotation = async () => {
     if (!activeSeries || !activeSinglePage || annotationPoints.length < 3) {
       setAnnotationStatus('Для сохранения области нужно минимум три точки контура.');
       return;
@@ -1156,30 +1157,63 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         ? current.map((item) => (item.id === editingAnnotationId ? nextAnnotation : item))
         : [...current, nextAnnotation]
     );
-    if (!editingAnnotationId) {
-      const memoryDb = loadMangaAiMemory();
-      saveMangaAiMemory({
-        ...memoryDb,
-        confirmedExamples: [
-          ...memoryDb.confirmedExamples,
-          {
-            id: crypto.randomUUID(),
-            sampleId: `annotation-${now}`,
-            pageId: activeSinglePage.id,
-            status: 'confirmed',
-            createdAt: now,
-          },
-        ],
-      });
-    }
+    const memoryDb = loadMangaAiMemory();
+    saveMangaAiMemory({
+      ...memoryDb,
+      dialogues: [
+        ...memoryDb.dialogues.filter((item) => item.id !== nextAnnotation.id),
+        { id: nextAnnotation.id, seriesId: nextAnnotation.seriesId, pageId: nextAnnotation.pageId,
+          pageTitle: nextAnnotation.pageTitle, text: nextAnnotation.text,
+          speakerId: nextAnnotation.speakerId || null, confirmed: true, createdAt: now },
+      ],
+      confirmedExamples: editingAnnotationId ? memoryDb.confirmedExamples : [
+        ...memoryDb.confirmedExamples,
+        { id: crypto.randomUUID(), sampleId: nextAnnotation.id, pageId: activeSinglePage.id, status: 'confirmed', createdAt: now },
+      ],
+    });
     setAnnotationPoints([]);
     setAnnotationText('');
     setEditingAnnotationId(null);
-    setAnnotationStatus(
-      editingAnnotationId
-        ? 'Подтверждённая разметка обновлена.'
-        : 'Область сохранена. Она войдёт в экспорт датасета (.json).'
-    );
+    setAnnotationStatus('Разметка сохранена локально. Синхронизация с общим набором Manga AI…');
+    try {
+      const imageResponse = await fetch(activeSinglePage.imageSrc);
+      if (!imageResponse.ok) throw new Error('Не удалось прочитать исходную страницу для общего набора.');
+      const imageBlob = await imageResponse.blob();
+      const bitmap = await createImageBitmap(imageBlob);
+      const mime = imageBlob.type === 'image/jpeg' ? 'image/jpeg' : imageBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
+      const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+      const pack = {
+        format: 'manga-ai-annotation-pack', version: 1, exportedAt: new Date().toISOString(),
+        images: [{
+          id: activeSinglePage.id,
+          file_name: `pages/${activeSinglePage.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
+          width: bitmap.width, height: bitmap.height, split_group: activeSeries.id,
+          data_url: await blobToDataUrl(imageBlob),
+        }],
+        annotations: [{
+          id: nextAnnotation.id, image_id: activeSinglePage.id, kind: nextAnnotation.kind,
+          polygon: nextAnnotation.polygon.map(([x, y]) => [x * bitmap.width, y * bitmap.height]),
+          text: nextAnnotation.text, confirmed_by_user: true, source_kind: 'user_annotation',
+          source_reference: 'Manga UI confirmed annotation',
+          speaker: { kind: nextAnnotation.speakerKind, id: nextAnnotation.speakerId || null,
+            status: nextAnnotation.speakerKind === 'unknown' ? 'unknown' : 'confirmed' },
+          person: { id: nextAnnotation.personId || null, status: nextAnnotation.personId ? 'confirmed' : 'unknown', age_category: 'unknown' },
+        }],
+      };
+      bitmap.close();
+      const response = await fetch('/api/manga-ai/training/import-pack', {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
+        body: JSON.stringify(pack),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Не удалось синхронизировать разметку с общим набором.');
+      const status = await fetch('/api/manga-ai/training/status');
+      if (status.ok) setAiTrainingStatus(await status.json());
+      setAnnotationStatus('Разметка сохранена и добавлена в единый набор Manga AI.');
+    } catch (error) {
+      setAnnotationStatus('Разметка сохранена локально, но серверная синхронизация не выполнена: ' +
+        (error instanceof Error ? error.message : 'неизвестная ошибка'));
+    }
   };
 
   const exportManualAnnotations = async () => {
@@ -1288,6 +1322,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         exportedAt: new Date().toISOString(),
         images,
         annotations,
+        agentMemory: loadMangaAiMemory(),
+        ocrCorrections: loadCorrectionsDb(),
+        manualAnnotations,
       };
       const blob = new Blob([JSON.stringify(pack)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1460,6 +1497,30 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
       };
       if (!resp.ok) throw new Error(data.error || 'Не удалось импортировать пакет разметки.');
+      const imported = JSON.parse(await file.text()) as {
+        manualAnnotations?: ManualAnnotation[];
+        agentMemory?: Parameters<typeof loadMangaAiMemory>[0];
+        ocrCorrections?: unknown;
+      };
+      if (Array.isArray(imported.manualAnnotations)) {
+        const merged = new Map(manualAnnotations.map((item) => [item.id, item]));
+        for (const item of imported.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
+        setManualAnnotations([...merged.values()].slice(-5000));
+      }
+      if (imported.agentMemory && typeof imported.agentMemory === 'object') {
+        const current = loadMangaAiMemory();
+        const incoming = imported.agentMemory as ReturnType<typeof loadMangaAiMemory>;
+        saveMangaAiMemory({
+          ...current,
+          dialogues: [...new Map([...current.dialogues, ...incoming.dialogues].map((item) => [item.id, item])).values()],
+          confirmedExamples: [...new Map([...current.confirmedExamples, ...incoming.confirmedExamples].map((item) => [item.id, item])).values()],
+          characters: [...new Map([...current.characters, ...incoming.characters].map((item) => [item.id, item])).values()],
+        });
+      }
+      if (imported.ocrCorrections && typeof imported.ocrCorrections === 'object') {
+        importCorrectionsJsonText(JSON.stringify(imported.ocrCorrections));
+        setCorrectionsDb(loadCorrectionsDb());
+      }
       const statusResp = await fetch('/api/manga-ai/training/status');
       if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
       const rows = data.importer?.rows ?? 0;

@@ -1039,3 +1039,11 @@ Static audit found greedy_ctc_decode silently ignored class indices greater than
 
 Проверки в этом этапе: статическая сверка export UI ↔ importer и добавление CI regression tests. Удалённый GitHub Actions run для нового HEAD должен подтвердить тесты/сборку; пока CI не завершён, не заявлять, что тесты прошли. Следующий шаг — пользователь загружает правильный Manga-AI-annotations-*.json в Colab; затем анализируем реальное число подтверждённых областей и независимых split_group перед обучением.
 
+
+
+## 2026-12-23 — единый пакет Manga AI v1.16.0
+
+- Сохранение подтверждённой области отправляет исходную страницу и полигон в общий training manifest через существующий `/api/manga-ai/training/import-pack`.
+- Подтверждённые текст и говорящий обновляют структурированную память агента.
+- Экспорт включает `images`, `annotations`, `agentMemory`, `ocrCorrections`, `manualAnnotations`; импорт восстанавливает дополнительные данные и объединяет их по ID.
+- CI и Windows installer должны быть проверены на новом commit; без успешного artifact сборка не считается готовой.
