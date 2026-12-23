@@ -1475,90 +1475,24 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setPackImportBusy(true);
     setPackImportMessage('');
     try {
-      const imported = JSON.parse(await file.text()) as {
-        images?: unknown[];
-        annotations?: unknown[];
-        manualAnnotations?: ManualAnnotation[];
-        agentMemory?: Partial<ReturnType<typeof loadMangaAiMemory>>;
-        ocrCorrections?: unknown;
-        agent?: { memory?: Array<{ id?: string; text: string; createdAt?: number }>; conversation?: Array<{ id?: string; role: string; text: string; createdAt?: number }>; agentSettings?: Record<string, unknown>; actionLog?: Array<{ id?: string }>; ocrUndoHistory?: unknown[]; ocrRedoHistory?: unknown[] };
-      };
-      if (!Array.isArray(imported.images) || !Array.isArray(imported.annotations)) {
-        throw new Error('Общий пакет должен содержать images[] и annotations[].');
-      }
-      let data: {
-        mode?: string;
-        addedRows?: number;
-        totalRows?: number;
-        importer?: { rows?: number; confirmed?: number };
-        dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
-      } = {};
-      if (imported.images.length && imported.annotations.length) {
-        const resp = await fetch('/api/manga-ai/training/import-pack', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-Import-Mode': packImportMode,
-          },
-          body: await file.arrayBuffer(),
-        });
-        data = await resp.json();
-        if (!resp.ok) throw new Error((data as { error?: string }).error || 'Не удалось импортировать пакет разметки.');
-      } else if (imported.images.length || imported.annotations.length) {
-        throw new Error('Обучающий пакет должен содержать и исходные изображения, и аннотации.');
-      }
-      if (Array.isArray(imported.manualAnnotations)) {
-        const merged = new Map(manualAnnotations.map((item) => [item.id, item]));
-        for (const item of imported.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
-        setManualAnnotations([...merged.values()].slice(-5000));
-      }
-      if (imported.agentMemory && typeof imported.agentMemory === 'object') {
-        saveMangaAiMemory(mergeMangaAiMemory(loadMangaAiMemory(), imported.agentMemory));
-      }
-      if (imported.ocrCorrections && typeof imported.ocrCorrections === 'object') {
-        importCorrectionsJsonText(JSON.stringify(imported.ocrCorrections));
-        setCorrectionsDb(loadCorrectionsDb());
-      }
-      if (imported.agent) {
-        const mergeStoredById = <T extends { id?: string }>(key: string, incoming: T[], limit: number) => {
-          const current = readStoredJson<T[]>(key, []);
-          const merged = new Map<string, T>();
-          current.forEach((item, index) => merged.set(item.id || `legacy-${index}`, item));
-          incoming.forEach((item, index) => merged.set(item.id || `incoming-${index}`, item));
-          if (!writeMangaAiData(key, [...merged.values()].slice(-limit))) throw new Error('Не удалось сохранить общий набор Manga AI.');
-        };
-        if (Array.isArray(imported.agent.memory)) {
-          const current = readStoredJson<Array<{ text: string }>>('manga-ai-memory-v1', []);
-          const merged = [...current];
-          for (const item of imported.agent.memory) if (item && typeof item.text === 'string' && !merged.some((entry) => entry.text.toLowerCase() === item.text.toLowerCase())) merged.push(item);
-          if (!writeMangaAiData('manga-ai-memory-v1', merged.slice(-500))) throw new Error('Не удалось сохранить память в общем наборе Manga AI.');
-        }
-        if (Array.isArray(imported.agent.conversation)) mergeStoredById('manga-ai-chat-v1', imported.agent.conversation, 80);
-        if (imported.agent.agentSettings) {
-          const current = readStoredJson<Record<string, unknown>>('manga-ai-agent-settings-v1', {});
-          if (!writeMangaAiData('manga-ai-agent-settings-v1', { ...current, ...imported.agent.agentSettings })) throw new Error('Не удалось сохранить настройки в общем наборе Manga AI.');
-        }
-        if (Array.isArray(imported.agent.actionLog)) mergeStoredById('manga-ai-action-log-v1', imported.agent.actionLog, 500);
-        if (Array.isArray(imported.agent.ocrUndoHistory)) mergeStoredById('manga-ai-ocr-undo-v1', imported.agent.ocrUndoHistory as Array<{ id?: string }>, 10);
-        if (Array.isArray(imported.agent.ocrRedoHistory)) mergeStoredById('manga-ai-ocr-redo-v1', imported.agent.ocrRedoHistory as Array<{ id?: string }>, 10);
-      }
-      const statusResp = await fetch('/api/manga-ai/training/status');
-      if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
-      const rows = data.importer?.rows ?? 0;
-      const confirmed = data.importer?.confirmed ?? 0;
-      const totalRows = data.totalRows ?? rows;
-      const groups = data.dataset?.splitGroupCount ?? 0;
-      const minGroups = data.dataset?.minimumSplitGroups ?? 3;
-      const modeLabel =
-        data.mode === 'merge'
-          ? `объединено (всего: ${totalRows}, новых: ${data.addedRows ?? rows})`
-          : `заменено (всего: ${totalRows})`;
-      const readyText = data.dataset?.readyForTraining
+      const result = await importMangaAiAnnotationPack(file, packImportMode);
+      setManualAnnotations(readManualAnnotations());
+      setCorrectionsDb(loadCorrectionsDb());
+      const training = result.training;
+      const rows = training?.importer?.rows ?? 0;
+      const confirmed = training?.importer?.confirmed ?? 0;
+      const totalRows = training?.totalRows ?? rows;
+      const groups = training?.dataset?.splitGroupCount ?? 0;
+      const minGroups = training?.dataset?.minimumSplitGroups ?? 3;
+      const modeLabel = training?.mode === 'merge'
+        ? `объединено (всего: ${totalRows}, новых: ${training?.addedRows ?? rows})`
+        : `заменено (всего: ${totalRows})`;
+      const readyText = training?.dataset?.readyForTraining
         ? 'Набор готов к обучению.'
         : `Нужно минимум ${minGroups} независимых манг (split_group), сейчас: ${groups}.`;
-      setPackImportMessage(imported.images.length && imported.annotations.length
-        ? `Пакет загружен — ${modeLabel}, подтверждено: ${confirmed}. ${readyText}`
-        : 'Локальные данные агента импортированы. Обучающий набор не изменялся: в пакете нет изображений и аннотаций.');
+      setPackImportMessage(training
+        ? `Общий пакет Manga AI загружен — ${modeLabel}, подтверждено: ${confirmed}. ${readyText}`
+        : 'Общий набор данных Manga AI импортирован. Обучающие изображения в пакете отсутствуют.');
     } catch (err) {
       setPackImportMessage(err instanceof Error ? err.message : 'Ошибка импорта пакета разметки.');
     } finally {
