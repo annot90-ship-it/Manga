@@ -31,6 +31,7 @@ import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } fr
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
 import { importCorrectionsJsonText } from '../utils/ocrCorrectionsStore';
 import { readMangaAiData, writeMangaAiData } from '../utils/mangaAiUnifiedStore';
+import { downloadMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
 import {
   VISUAL_SEG_META,
   fetchVisualModelStatus,
@@ -1327,31 +1328,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         ];
       });
       const splitGroupCount = new Set(images.map((item) => item.split_group)).size;
-      const pack = {
-        format: 'manga-ai-annotation-pack',
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        images,
-        annotations,
-        agentMemory: loadMangaAiMemory(),
-        ocrCorrections: loadCorrectionsDb(),
-        manualAnnotations,
-        agent: {
-          memory: readStoredJson('manga-ai-memory-v1', []),
-          conversation: readStoredJson('manga-ai-chat-v1', []),
-          agentSettings: readStoredJson('manga-ai-agent-settings-v1', {}),
-          actionLog: readStoredJson('manga-ai-action-log-v1', []),
-          ocrUndoHistory: readStoredJson('manga-ai-ocr-undo-v1', []),
-          ocrRedoHistory: readStoredJson('manga-ai-ocr-redo-v1', []),
-        },
-      };
-      const blob = new Blob([JSON.stringify(pack)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'Manga-AI-annotations.json';
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      downloadMangaAiAnnotationPack(images, annotations);
       const groupNote =
         splitGroupCount < 3
           ? ` Независимых манг (split_group): ${splitGroupCount} из 3 — добавьте разметку ещё из ${3 - splitGroupCount}.`
