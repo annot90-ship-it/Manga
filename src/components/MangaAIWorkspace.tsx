@@ -644,11 +644,13 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         totalImageBytes += imageBlob.size;
         if (totalImageBytes > 60 * 1024 * 1024) throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельно.');
         const bitmap = await createImageBitmap(imageBlob);
+        const imageWidth = bitmap.width;
+        const imageHeight = bitmap.height;
         let exportBlob = imageBlob;
         if (!['image/png', 'image/jpeg', 'image/webp'].includes(imageBlob.type)) {
           const canvas = document.createElement('canvas');
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
+          canvas.width = imageWidth;
+          canvas.height = imageHeight;
           const context = canvas.getContext('2d');
           if (!context) {
             bitmap.close();
@@ -668,7 +670,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         const mime = exportBlob.type === 'image/jpeg' ? 'image/jpeg' : exportBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
         const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
         images.push({ id: page.id, file_name: `pages/${page.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
-          width: bitmap.width, height: bitmap.height, split_group: pageSeries.id, data_url: await blobToDataUrl(exportBlob) });
+          width: imageWidth, height: imageHeight, split_group: pageSeries.id, data_url: await blobToDataUrl(exportBlob) });
       }
       const imageById = new Map(images.map((image) => [image.id, image]));
       const annotations = manualAnnotations.flatMap((item) => {
@@ -694,7 +696,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'Manga-AI-annotations-' + new Date().toISOString().slice(0, 10) + '.json';
+      link.download = 'Manga-AI-annotations.json';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       setStatusText(`Единый пакет Manga AI создан: ${images.length} исходных страниц, ${annotations.length} подтверждённых областей, память агента и OCR-база включены.`);
