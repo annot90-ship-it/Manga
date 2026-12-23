@@ -118,12 +118,12 @@ function mergeArrayRecords(current: unknown[], incoming: unknown[]): unknown[] {
   const merged = new Map<string, unknown>();
   current.forEach((item, index) => {
     const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
-    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : 'legacy-' + index;
+    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : typeof value.seriesId === 'string' && typeof value.pageId === 'string' ? value.seriesId + '/' + value.pageId : JSON.stringify(item) || 'legacy-' + index;
     merged.set(key, item);
   });
   incoming.forEach((item, index) => {
     const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
-    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : 'incoming-' + index;
+    const key = typeof value.id === 'string' ? value.id : typeof value.text === 'string' ? value.text.toLowerCase() : typeof value.seriesId === 'string' && typeof value.pageId === 'string' ? value.seriesId + '/' + value.pageId : JSON.stringify(item) || 'incoming-' + index;
     merged.set(key, item);
   });
   return [...merged.values()];
@@ -151,6 +151,15 @@ function mergeDataSlot(key: string, current: unknown, incoming: unknown): unknow
       if (Array.isArray(base[field]) && Array.isArray(next[field])) {
         merged[field] = mergeArrayRecords(base[field] as unknown[], next[field] as unknown[]);
       }
+    }
+    if (Array.isArray(base.characters) && Array.isArray(next.characters)) {
+      const characters = new Map<string, unknown>();
+      for (const item of [...base.characters, ...next.characters]) {
+        const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+        const key = typeof value.name === 'string' ? value.name.trim().toLowerCase() : String(value.id || JSON.stringify(item));
+        characters.set(key, item);
+      }
+      merged.characters = [...characters.values()];
     }
   }
   return merged;
