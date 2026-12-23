@@ -8,7 +8,6 @@ import {
   writeMangaAiDataBatch,
 } from '../src/utils/mangaAiUnifiedStore';
 import { createMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../src/utils/mangaAiAnnotationPack';
-// from '../src/utils/mangaAiUnifiedStore';
 
 function installStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
