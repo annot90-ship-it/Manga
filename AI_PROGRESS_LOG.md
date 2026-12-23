@@ -1016,3 +1016,26 @@ Static audit found greedy_ctc_decode silently ignored class indices greater than
 - Микрофонный STT не реализован: локальный движок распознавания речи в текущем исходном коде не найден. Не использовать Web Speech API как «офлайн» замену без отдельного решения и проверки приватности.
 - Следующий шаг: дождаться Windows workflow для v1.14.0; проверить type-check, тесты, создание installer/ZIP, smoke-test модулей в `win-unpacked`, публикацию Release assets. Если CI упадёт — исправлять только причину по логу, затем повторно собрать.
 
+
+
+## 2026-12-23 — v1.15.0: Colab private clone and annotation export mismatch
+
+Пользователь сообщил о двух последовательных проблемах при запуске Colab: Git не мог клонировать приватный Manga без Username prompt, затем importer отверг загруженный ocr-corrections.json с сообщением Input must contain images[] and annotations[].
+
+Проверка исходников установила:
+- ocr-corrections.json экспортируется из src/utils/ocrCorrectionsStore.ts и содержит OCR-справочники, шаблоны рамок, ignored regions и pageSnapshots. Он не хранит исходные изображения страниц и не является supervised annotation pack.
+- Правильный экспорт уже реализован в src/components/BubbleTrainingWorkspace.tsx: **Обучение → Облачка → Экспорт датасета (.json)** создаёт Manga-AI-annotations-YYYY-MM-DD.json, формат manga-ai-annotation-pack, массивы images[] и annotations[]; оригинальные изображения страниц вкладываются в images[].data_url.
+- training/import_human_annotations.py уже поддерживает embedded PNG/JPEG/WebP, проверяет MIME/signature, размеры изображений, безопасные относительные пути и переводит pixel polygons в нормализованные координаты. Не требовалось менять importer data mapping или модель.
+
+Изменения:
+- training/MangaSegNet_Colab.ipynb: исправлена авторизация clone/pull приватного main через runtime hidden input getpass и временный GIT_ASKPASS; токен не хранится в notebook source и очищается после Git операции. Добавлен preflight JSON и точная подсказка, что загружать.
+- training/import_human_annotations.py: добавлено отдельное диагностическое сообщение для ocr-corrections.json и ясная инструкция для прочих неподходящих файлов.
+- tests/test_manga_ai_importer.py: добавлен regression test для legacy OCR corrections backup.
+- tests/manga-ai-colab-notebook.test.mjs: добавлены assertions для GIT_ASKPASS, getpass, правильного формата и распознавания ocr-corrections.
+- Обновлены training/README.md, training/ANNOTATION_FORMAT.md, MANGA_AI_MASTER_PROMPT.md, AI_HANDOFF_PROMPT.md, этот журнал и CHANGELOG.md.
+- Версия приложения 1.14.0 → 1.15.0.
+
+Границы: не менялись production OCR, TTS, ручная разметка UI, schema, trainer, model architecture, segmentation pipeline или ONNX runtime. OCR snapshots и AI predictions не повышаются до confirmed ground truth. Никакая обученная модель не создавалась.
+
+Проверки в этом этапе: статическая сверка export UI ↔ importer и добавление CI regression tests. Удалённый GitHub Actions run для нового HEAD должен подтвердить тесты/сборку; пока CI не завершён, не заявлять, что тесты прошли. Следующий шаг — пользователь загружает правильный Manga-AI-annotations-*.json в Colab; затем анализируем реальное число подтверждённых областей и независимых split_group перед обучением.
+
