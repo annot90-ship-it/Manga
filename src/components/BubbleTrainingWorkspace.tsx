@@ -487,7 +487,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
   const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>(readManualAnnotations);
   const [annotationStatus, setAnnotationStatus] = useState('Поставьте минимум 3 точки по контуру области и сохраните её.');
-  const [knownCharacters] = useState(() => loadMangaAiMemory().characters.filter((character) => character.confirmed));
+  const [knownCharacters, setKnownCharacters] = useState(() => loadMangaAiMemory().characters.filter((character) => character.confirmed));
 
   // Local AI training state
   const [aiTrainingStatus, setAiTrainingStatus] = useState<any>(null);
@@ -598,6 +598,16 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
 
   useEffect(() => {
     return () => scanAbortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    const syncUnifiedData = () => {
+      setManualAnnotations(readManualAnnotations());
+      setCorrectionsDb(loadCorrectionsDb());
+      setKnownCharacters(loadMangaAiMemory().characters.filter((character) => character.confirmed));
+    };
+    window.addEventListener('manga-ai-unified-store-imported', syncUnifiedData);
+    return () => window.removeEventListener('manga-ai-unified-store-imported', syncUnifiedData);
   }, []);
 
   useEffect(() => {
