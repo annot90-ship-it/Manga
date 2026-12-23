@@ -122,6 +122,19 @@ test('same annotation package import restores all shared records and remains ide
   } as File;
   await importMangaAiAnnotationPack(file, 'merge');
   await importMangaAiAnnotationPack(file, 'merge');
+  const secondMemoryFile = {
+    size: 512,
+    text: async () => JSON.stringify({
+      ...source,
+      sharedData: {
+        version: 1,
+        updatedAt: 2,
+        data: { 'manga-ai-memory-v1': [{ id: 'memory-2', text: 'Правило' }] },
+      },
+    }),
+    arrayBuffer: async () => new ArrayBuffer(0),
+  } as File;
+  await importMangaAiAnnotationPack(secondMemoryFile, 'merge');
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-manual-annotations-v1', []).length, 1);
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-memory-v1', []).length, 1);
 });
