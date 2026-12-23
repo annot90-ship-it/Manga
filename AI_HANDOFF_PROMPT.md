@@ -1,3 +1,32 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.15.0: Colab import and private repository access
+
+Репозиторий: annot90-ship-it/Manga, ветка main. Версия: 1.15.0.
+
+### Установленная причина ошибки импорта
+
+Пользователь загрузил ocr-corrections.json и получил Input must contain images[] and annotations[]. Это не обучающий экспорт. Файл содержит textRules, missedBubbles, frameTemplates, ignoredRegions, pageSnapshots; в нём нет исходных изображений страниц и подтверждённых ручных полигонов.
+
+Правильный экспорт уже существует в UI: **Обучение → Облачка → Экспорт датасета (.json)**. Он создаёт Manga-AI-annotations-YYYY-MM-DD.json формата manga-ai-annotation-pack, содержащий images[] (оригинальные изображения в data_url) и annotations[]. Существующий importer уже умеет извлекать embedded PNG/JPEG/WebP, проверять подпись/размер изображения и нормализовать полигоны.
+
+### Изменения v1.15.0
+
+- training/MangaSegNet_Colab.ipynb: шаг 2 теперь авторизует clone/pull приватного main через скрытый getpass + временный GIT_ASKPASS; токен не встраивается в файл и не печатается. Шаг 3 проверяет схему до импорта, объясняет, какой файл выбрать, и отдельно отклоняет ocr-corrections.json.
+- training/import_human_annotations.py: при обнаружении OCR corrections backup выводится конкретное объяснение и правильный путь экспорта; общая ошибка для прочих неподходящих JSON стала понятнее.
+- tests/test_manga_ai_importer.py: добавлен тест неправильного формата.
+- tests/manga-ai-colab-notebook.test.mjs: проверяются подсказки формата, hidden token input и GIT_ASKPASS.
+- training/README.md, training/ANNOTATION_FORMAT.md, MANGA_AI_MASTER_PROMPT.md, CHANGELOG.md, AI_PROGRESS_LOG.md обновлены.
+- package.json: версия 1.14.0 → 1.15.0.
+
+### Что не делалось
+
+Не преобразовывали OCR snapshots в training labels; не меняли схему датасета, trainer, архитектуру модели, production OCR, TTS или UI ручной разметки. Никаких весов ONNX не создано. Точность модели не заявляется.
+
+### Следующий шаг
+
+Пользователь должен открыть актуальный notebook v1.15.0, выполнить шаги 1–3 и загрузить Manga-AI-annotations-*.json, экспортированный из Manga. Затем проверить число подтверждённых строк и split_group. Если меньше трёх независимых групп, обучение должно остановиться до добавления разметки из других серий. После этого выполнить обучение, held-out evaluation и ONNX parity; не выдавать модель за production-ready только по успешному экспорту.
+
+---
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.14.0: запуск чата и автоозвучка
 
 Репозиторий `annot90-ship-it/Manga`, ветка `main`. Версия приложения `1.14.0`.
