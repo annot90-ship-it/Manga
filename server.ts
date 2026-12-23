@@ -1694,10 +1694,10 @@ async function startServer() {
             /* ignore */
           }
         }
-        await fsp.mkdir(path.dirname(MANGA_AI_MANIFEST_PATH), { recursive: true });
-        const tmpFinal = `${MANGA_AI_MANIFEST_PATH}.tmp`;
+        const stagedManifestPath = path.join(tmpImageRoot, 'manifest.jsonl');
+        const tmpFinal = `${stagedManifestPath}.tmp`;
         await fsp.writeFile(tmpFinal, [...mergedRows.values()].join('\n') + '\n', 'utf-8');
-        await fsp.rename(tmpFinal, MANGA_AI_MANIFEST_PATH);
+        await fsp.rename(tmpFinal, stagedManifestPath);
 
         const valRes = await runProcessCapture(
           process.execPath,
