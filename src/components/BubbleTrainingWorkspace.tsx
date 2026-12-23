@@ -1347,7 +1347,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `Manga-AI-annotations-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = 'Manga-AI-annotations.json';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       const groupNote =
