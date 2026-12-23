@@ -44,7 +44,7 @@ def main():
             "Detected ocr-corrections.json (OCR rules/templates/snapshots), not a training annotation pack. "
             "It does not contain the original page images or confirmed manual polygons. "
             "In Manga open Training -> Bubbles -> Export dataset (.json), then upload "
-            "Manga-AI-annotations-YYYY-MM-DD.json to Colab."
+            "Manga-AI-annotations.json to Colab."
         )
     if not isinstance(source.get("images"),list) or not isinstance(source.get("annotations"),list):
         raise SystemExit(
