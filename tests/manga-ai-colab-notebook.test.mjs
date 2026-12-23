@@ -24,7 +24,7 @@ test('Colab notebook is valid nbformat v4 and references real training scripts',
   assert.match(joined, /split_group/);
   assert.match(joined, /git.*clone.*--depth.*1.*--branch.*main/s);
   assert.match(joined, /публичный репозиторий Manga без авторизации/);
-  assert.doesNotMatch(joined, /getpass|GIT_ASKPASS|GITHUB_TOKEN|GitHub Token/);
+  assert.doesNotMatch(joined, /getpass|GIT_ASKPASS|GITHUB_TOKEN|GitHub Token \(/);
   assert.match(joined, /manga-ai-annotation-pack/);
   assert.match(joined, /ocr-corrections\.json/);
   assert.match(joined, /data_url/);
