@@ -1735,12 +1735,31 @@ async function startServer() {
         try {
           await fsp.rename(tmpImageRoot, MANGA_AI_DATASET_ROOT);
         } catch (commitError) {
-          if (hadPreviousDataset) await fsp.rename(backupDatasetRoot, MANGA_AI_DATASET_ROOT).catch(() => {});
+          if (hadPreviousDataset) {
+            try {
+              await fsp.rename(backupDatasetRoot, MANGA_AI_DATASET_ROOT);
+            } catch (rollbackError) {
+              throw new Error(`Не удалось применить новый датасет или восстановить прежний. Резервная копия: ${backupDatasetRoot}. Причина отката: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+            }
+          }
           throw commitError;
         }
-        if (hadPreviousDataset) await fsp.rm(backupDatasetRoot, { recursive: true, force: true });
 
-        const dataset = await inspectDatasetSummary();
+        let dataset: Awaited<ReturnType<typeof inspectDatasetSummary>>;
+        try {
+          dataset = await inspectDatasetSummary();
+        } catch (summaryError) {
+          await fsp.rm(MANGA_AI_DATASET_ROOT, { recursive: true, force: true }).catch(() => {});
+          if (hadPreviousDataset) {
+            try {
+              await fsp.rename(backupDatasetRoot, MANGA_AI_DATASET_ROOT);
+            } catch (rollbackError) {
+              throw new Error(`Не удалось проверить новый датасет и восстановить прежний. Резервная копия: ${backupDatasetRoot}. Причина отката: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+            }
+          }
+          throw summaryError;
+        }
+        if (hadPreviousDataset) await fsp.rm(backupDatasetRoot, { recursive: true, force: true }).catch(() => {});
         res.json({
           ok: true,
           mode: mergeMode ? 'merge' : 'replace',
