@@ -356,23 +356,30 @@ function openDictDb(): Promise<IDBDatabase | null> {
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
   });
 }
 
-async function readCustomDictFromIdb(): Promise<string> {
+async function readCustomDictFromIdb(): Promise<string | null> {
   const db = await openDictDb();
-  if (!db) return '';
+  if (!db) return null;
   return new Promise((resolve) => {
+    const finish = (value: string | null) => {
+      db.close();
+      resolve(value);
+    };
     try {
       const tx = db.transaction(DICT_IDB_STORE, 'readonly');
       const req = tx.objectStore(DICT_IDB_STORE).get(DICT_IDB_KEY);
-      req.onsuccess = () => { const value = typeof req.result === 'string' ? req.result : ''; db.close(); resolve(value); };
-      req.onerror = () => { db.close(); resolve(''); };
+      req.onsuccess = () => finish(typeof req.result === 'string' ? req.result : '');
+      req.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
+      tx.onerror = () => finish(null);
     } catch {
-      resolve('');
+      finish(null);
     }
   });
 }
@@ -522,6 +529,7 @@ export async function loadCustomDictionaryOnce(): Promise<DictionaryStats> {
           } catch { return ''; }
         })(),
       ]);
+      if (idbRaw === null) throw new Error('Не удалось прочитать старый словарь; исходные данные оставлены без изменений.');
       for (const chunk of [idbRaw, serverRaw]) {
         if (!chunk) continue;
         for (const word of parseDictionaryFileText(chunk)) {

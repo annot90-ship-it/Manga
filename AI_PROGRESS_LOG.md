@@ -1,3 +1,15 @@
+## 2026-12-23 — v1.16.9: миграция словаря не удаляет источник при ошибке чтения
+
+- russianMangaDict.ts: readCustomDictFromIdb теперь возвращает null при ошибке открытия/чтения, а пустую строку — только при успешно прочитанном пустом store. Миграция прекращается при null, поэтому старый словарь не удаляется и флаг migrated не ставится при недоступном источнике.
+- Добавлена обработка onblocked для открытия legacy IndexedDB.
+- Версия 1.16.8 → 1.16.9.
+
+CI после commit 604d258707084b0f894bfc9ecad6510822eb8f39:
+- Manga AI Tests run #340, run ID 51341669182, attempt 2, job 158614815596.
+- Windows Installer run #743, run ID 51341669095, attempt 2, job 158614801702.
+- Оба job завершились за несколько секунд до первого шага: runner_id=0, runner_name пустой, steps=[], logs_url отсутствует; artifacts=[].
+- Повторный запуск failed jobs не назначил runner. Нужна проверка GitHub Actions billing/budget и repository Actions policy либо обращение в GitHub Support. Код workflow не менялся, потому что YAML и steps не исполнялись.
+
 ## 2026-12-23 — v1.16.8: единое IndexedDB-хранилище и словарь
 
 - mangaAiUnifiedStore.ts: добавлена инициализация единого IndexedDB root-документа до монтирования React; предыдущий localStorage root и десять legacy-ключей мигрируют в IndexedDB и удаляются только после успешной записи. Синхронные потребители работают с in-memory cache, изменения ставятся в последовательную очередь durable-записи; добавлен flushMangaAiUnifiedStore() для критических операций.

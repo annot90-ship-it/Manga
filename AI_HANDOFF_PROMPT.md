@@ -1,3 +1,25 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.9: словарь защищён от потери при миграции
+
+Репозиторий: annot90-ship-it/Manga, main. Версия: 1.16.9.
+
+Дополнение к v1.16.8:
+- Legacy dictionary IDB read теперь различает пустую базу и ошибку чтения. При ошибке миграция не помечается завершённой и старый IDB key не удаляется.
+- Добавлена обработка blocked IndexedDB open request.
+- Тест round-trip пакета с 350 000 словами добавлен в tests/manga-ai-unified-store.test.ts.
+
+### CI blocker
+Commit v1.16.8: 604d258707084b0f894bfc9ecad6510822eb8f39.
+- AI Tests #340, run ID 51341669182, attempt 2, job ID 158614815596.
+- Windows Installer #743, run ID 51341669095, attempt 2, job ID 158614801702.
+- В обоих job: runner_id=0, runner_name пустой, steps=[], logs отсутствуют, artifacts=[]; повтор failed jobs не помог. Runner не был назначен, исходники не запускались.
+- Проверить GitHub Settings → Billing and plans → Budgets and alerts / Actions usage; Settings → Actions → General. Если ограничений нет, открыть обращение в GitHub Support с run/job IDs и временем UTC. Не переписывать workflow, пока runner не назначен.
+
+### Не закрывать задачу до
+1. Проверить успешный lint, OCR/AI tests, Python importer tests.
+2. Проверить миграцию localStorage + старой dictionary IDB + legacy server GET и round-trip 350 000 слов.
+3. Проверить общий package import/export из Dictionary, Manga AI и Training.
+4. Получить Windows Release с Manga-Ozvuchka-Setup-v1.16.9.exe и Manga-Ozvuchka-v1.16.9-Windows-x64.zip и проверить assets. Пока этого нет — установщик не готов.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.8: словарь включён в единое хранилище
 
 Репозиторий: annot90-ship-it/Manga, ветка main. Версия: 1.16.8.
