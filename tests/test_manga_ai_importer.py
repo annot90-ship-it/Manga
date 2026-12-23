@@ -19,6 +19,19 @@ def write_png(path,size):
     Image.new("RGB",size,"white").save(path,format="PNG")
 
 class ImportHumanAnnotationsTests(unittest.TestCase):
+    def test_ocr_corrections_backup_is_rejected_with_export_instructions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            inp=root/"ocr-corrections.json";out=root/"manifest.jsonl"
+            inp.write_text(json.dumps({
+                "version":2,"textRules":[],"missedBubbles":[],"frameTemplates":[],
+                "ignoredRegions":[],"pageSnapshots":{"page-1":{"blocks":[]}}
+            }),encoding="utf-8")
+            run=subprocess.run([sys.executable,str(SCRIPT),"--input",str(inp),"--output",str(out),"--image-root",str(root)],capture_output=True,text=True)
+            self.assertNotEqual(run.returncode,0)
+            self.assertIn("Detected ocr-corrections.json",run.stderr)
+            self.assertIn("Export dataset",run.stderr)
+
     def test_confirmed_and_teacher_rows_keep_separate_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);write_png(root/"page.png",(100,200))
