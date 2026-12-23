@@ -6,6 +6,7 @@ import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
 import { mergeMangaAiConversation, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus, type MangaAiUndoData } from '../utils/mangaAiActionLog';
+import { readMangaAiData, writeMangaAiData, removeMangaAiData } from '../utils/mangaAiUnifiedStore';
 import { speakSingleBlockAwaitable, stopAllSpeech } from '../utils/ttsEngine';
 import { loadVoiceProfiles } from '../utils/voiceProfiles';
 import {
@@ -76,7 +77,7 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 }
 function readAgentSettings(): MangaAiAgentSettings {
   try {
-    const value = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || '{}') as Partial<MangaAiAgentSettings>;
+    const value = readMangaAiData<Partial<MangaAiAgentSettings>>(AI_SETTINGS_KEY, {});
     return {
       temperature: typeof value.temperature === 'number' ? Math.max(0.05, Math.min(0.8, value.temperature)) : DEFAULT_AI_SETTINGS.temperature,
       maxTokens: typeof value.maxTokens === 'number' ? Math.round(Math.max(120, Math.min(400, value.maxTokens))) : DEFAULT_AI_SETTINGS.maxTokens,
@@ -88,7 +89,7 @@ function readAgentSettings(): MangaAiAgentSettings {
 
 const readList = <T,>(key: string): T[] => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    const parsed = readMangaAiData<unknown>(key, []);
     return Array.isArray(parsed) ? parsed as T[] : [];
   } catch {
     return [];
@@ -97,8 +98,9 @@ const readList = <T,>(key: string): T[] => {
 
 function safeSetLocalStorage(key: string, value: string): boolean {
   try {
-    localStorage.setItem(key, value);
-    return true;
+    let parsed: unknown;
+    try { parsed = JSON.parse(value); } catch { parsed = value; }
+    return writeMangaAiData(key, parsed);
   } catch {
     return false;
   }
@@ -113,7 +115,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const [memory, setMemory] = useState<MemoryItem[]>(() => readList<MemoryItem>(MEMORY_KEY));
   const [structuredMemory, setStructuredMemory] = useState<MangaAiMemoryDatabase>(() => loadMangaAiMemory());
   const [draft, setDraft] = useState('');
-  const [autoSpeak, setAutoSpeak] = useState(() => localStorage.getItem(AUTO_SPEAK_KEY) !== 'false');
+  const [autoSpeak, setAutoSpeak] = useState(() => readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== false && readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== 'false');
   const [memoryDraft, setMemoryDraft] = useState('');
   const [characterNameDraft, setCharacterNameDraft] = useState('');
   const [characterDescriptionDraft, setCharacterDescriptionDraft] = useState('');
@@ -736,7 +738,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           const merged = new Map<string, Record<string, unknown>>();
           for (const item of current) if (typeof item.id === 'string') merged.set(item.id, item);
           for (const item of data.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
-          localStorage.setItem('manga-ai-manual-annotations-v1', JSON.stringify([...merged.values()].slice(-5000)));
+          if (!writeMangaAiData('manga-ai-manual-annotations-v1', [...merged.values()].slice(-5000))) throw new Error('Не удалось сохранить аннотации в общем наборе Manga AI.');
         }
         const agent = data.agent || {};
         if (Array.isArray(agent.memory)) setMemory((current) => [...current, ...agent.memory!.filter((item) => item && typeof item.text === 'string')].slice(-500));
@@ -760,7 +762,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         createdAt: typeof item.createdAt === 'number' ? item.createdAt : 0,
       }));
       const previousCorrections = loadCorrectionsDb();
-      const previousAnnotations = localStorage.getItem('manga-ai-manual-annotations-v1');
+      const previousAnnotations = readMangaAiData<Record<string, unknown>[] | null>('manga-ai-manual-annotations-v1', null);
       try {
         if (data.version === 2 && data.ocrCorrections && typeof data.ocrCorrections === 'object') {
           importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
@@ -770,12 +772,12 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
           const merged = new Map<string, Record<string, unknown>>();
           for (const item of current) if (typeof item.id === 'string') merged.set(item.id, item);
           for (const item of data.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
-          localStorage.setItem('manga-ai-manual-annotations-v1', JSON.stringify([...merged.values()].slice(-5000)));
+          if (!writeMangaAiData('manga-ai-manual-annotations-v1', [...merged.values()].slice(-5000))) throw new Error('Не удалось сохранить аннотации в общем наборе Manga AI.');
         }
       } catch (applyError) {
         try { importCorrectionsJsonText(JSON.stringify(previousCorrections)); } catch { /* best-effort rollback */ }
-        if (previousAnnotations === null) localStorage.removeItem('manga-ai-manual-annotations-v1');
-        else { try { localStorage.setItem('manga-ai-manual-annotations-v1', previousAnnotations); } catch { /* best-effort rollback */ } }
+        if (previousAnnotations === null) removeMangaAiData('manga-ai-manual-annotations-v1');
+        else writeMangaAiData('manga-ai-manual-annotations-v1', previousAnnotations);
         throw applyError;
       }
       setMemory((current) => {
