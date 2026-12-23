@@ -37,8 +37,20 @@ def main():
     ap.add_argument("--image-root",default=".")
     a=ap.parse_args()
     source=json.loads(Path(a.input).read_text(encoding="utf-8"))
+    if not isinstance(source,dict):
+        raise SystemExit("Annotation pack must be a JSON object.")
+    if "pageSnapshots" in source and not isinstance(source.get("images"),list):
+        raise SystemExit(
+            "Detected ocr-corrections.json (OCR rules/templates/snapshots), not a training annotation pack. "
+            "It does not contain the original page images or confirmed manual polygons. "
+            "In Manga open Training -> Bubbles -> Export dataset (.json), then upload "
+            "Manga-AI-annotations-YYYY-MM-DD.json to Colab."
+        )
     if not isinstance(source.get("images"),list) or not isinstance(source.get("annotations"),list):
-        raise SystemExit("Input must contain images[] and annotations[]")
+        raise SystemExit(
+            "Input must contain images[] and annotations[]. Export the training dataset in Manga "
+            "via Training -> Bubbles -> Export dataset (.json); do not upload ocr-corrections.json."
+        )
     root=Path(a.image_root).resolve(); images={}; total_embedded_bytes=0
     for im in source["images"]:
         iid=im.get("id"); name=im.get("file_name"); w=im.get("width"); h=im.get("height"); group=im.get("split_group")
