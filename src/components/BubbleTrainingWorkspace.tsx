@@ -1229,10 +1229,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   };
 
   const exportManualAnnotations = async () => {
-    if (!manualAnnotations.length) {
-      setAnnotationStatus('Пока нет сохранённых ручных областей.');
-      return;
-    }
     try {
       const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
       const images: Array<{
