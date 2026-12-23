@@ -718,8 +718,8 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
         setMessages(readList<ChatMessage>(CHAT_KEY));
         setAiSettings(readAgentSettings());
         setActionLog(loadMangaAiActionLog());
-        setOcrUndoHistory(readList<OcrBubbleSnapshot[]>('manga-ai-ocr-undo-v1').flat());
-        setOcrRedoHistory(readList<OcrBubbleSnapshot[]>('manga-ai-ocr-redo-v1').flat());
+        setOcrUndoHistory(readList<OcrBubbleSnapshot>('manga-ai-ocr-undo-v1'));
+        setOcrRedoHistory(readList<OcrBubbleSnapshot>('manga-ai-ocr-redo-v1'));
         setAutoSpeak(readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== false &&
           readMangaAiData<boolean | string>(AUTO_SPEAK_KEY, true) !== 'false');
         setStatusText(`Общий пакет Manga AI импортирован: ${result.sharedDataKeys} разделов общего хранилища, ${result.imageCount} страниц, ${result.annotationCount} аннотаций.`);
