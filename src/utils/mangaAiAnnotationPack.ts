@@ -16,7 +16,7 @@ export interface MangaAiPackAnnotation {
   id: string;
   image_id: string;
   kind: string;
-  polygon: Array<[number, number]>;
+  polygon: number[][];
   text: string;
   confirmed_by_user: boolean;
   [key: string]: unknown;
