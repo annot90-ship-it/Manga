@@ -5,6 +5,7 @@ import {
   readAllMangaAiData,
   readMangaAiData,
   writeMangaAiData,
+  writeMangaAiDataBatch,
 } from '../src/utils/mangaAiUnifiedStore';
 
 function installStorage(initial: Record<string, string> = {}) {
@@ -57,4 +58,19 @@ test('repeated reads do not duplicate or overwrite migrated data', () => {
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-action-log-v1', []).length, 1);
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-action-log-v1', []).length, 1);
   assert.equal(readAllMangaAiData().data['manga-ai-action-log-v1'] instanceof Array, true);
+});
+
+test('batch import commits all component data in one canonical write', () => {
+  const values = installStorage();
+  assert.equal(writeMangaAiDataBatch({
+    'manga-ai-manual-annotations-v1': [{ id: 'ann-1', text: 'Первая' }],
+    'manga-ai-structured-memory-v1': { characters: [{ id: 'char-1', name: 'Герой' }] },
+    'mangareader_ocr_corrections_v1': { textRules: [{ id: 'rule-1', from: 'а', to: 'я' }] },
+  }, 'replace'), true);
+  const storedKeys = [...values.keys()];
+  assert.deepEqual(storedKeys, [MANGA_AI_UNIFIED_STORE_KEY]);
+  const data = readAllMangaAiData().data;
+  assert.equal((data['manga-ai-manual-annotations-v1'] as unknown[]).length, 1);
+  assert.equal(((data['manga-ai-structured-memory-v1'] as { characters: unknown[] }).characters).length, 1);
+  assert.equal(((data['mangareader_ocr_corrections_v1'] as { textRules: unknown[] }).textRules).length, 1);
 });
