@@ -1,3 +1,16 @@
+## 2026-12-23 — v1.16.2: исправление экспорта и аудит единого хранилища
+
+Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Исправления внесены после проверки HEAD v1.16.1.
+
+Изменения:
+- `src/components/MangaAIWorkspace.tsx`: сохранены `imageWidth` и `imageHeight` до `bitmap.close()`; canvas и exported image metadata используют сохранённые размеры. Это устраняет чтение размеров закрытого ImageBitmap и риск нулевых размеров/координат.
+- `src/components/MangaAIWorkspace.tsx` и `src/components/BubbleTrainingWorkspace.tsx`: оба экспорта сохраняют файл под единым точным именем `Manga-AI-annotations.json`.
+- `package.json`: версия 1.16.1 → 1.16.2.
+
+Важное ограничение аудита: live persistence ещё распределено по существующим ключам localStorage (ручные аннотации, OCR corrections, structured memory, чат/память агента и action log), а training importer материализует обучающую проекцию в серверные `manifest.jsonl` и файлы изображений. Общий пакет объединяет эти данные при экспорте, но это не доказывает, что все подсистемы уже используют одно физическое хранилище. Поэтому три обязательных правила пользователя пока нельзя отмечать как полностью выполненные. Следующий этап — сделать единый canonical store/API и перевести все read/write/import/export пути программы, существующего агента и Manga AI на него с миграцией прежних данных без потерь; manifest/images должны стать производной training projection, а не вторым независимым источником.
+
+Сборка и тесты для v1.16.2 ещё не подтверждены. Не выдавать версию как готовую к пользовательскому тестированию до успешных AI tests, TypeScript и Windows installer workflow, а также проверки EXE/ZIP.
+
 ## 2026-12-23 — исправления общего пакета Manga AI / v1.16.1
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Базовый HEAD: `2a9b3470892b12063596f91da824db3067d71565`.
