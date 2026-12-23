@@ -8,7 +8,12 @@
  * permanently strengthens dictionary verification.
  */
 
+import { flushMangaAiUnifiedStore, readMangaAiData, writeMangaAiData } from './mangaAiUnifiedStore';
+
 export type DetectedFontStyle = 'print' | 'cursive';
+
+const CUSTOM_DICT_DATA_KEY = 'manga-ai-custom-dictionary-v1';
+const CUSTOM_DICT_MIGRATED_KEY = 'manga-ai-custom-dictionary-migrated-v1';
 
 const BASE_DICT_RAW: string[] = [
   // --- Разговорные слова, эмоции и междометия ---
@@ -364,26 +369,25 @@ async function readCustomDictFromIdb(): Promise<string> {
     try {
       const tx = db.transaction(DICT_IDB_STORE, 'readonly');
       const req = tx.objectStore(DICT_IDB_STORE).get(DICT_IDB_KEY);
-      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : '');
-      req.onerror = () => resolve('');
+      req.onsuccess = () => { const value = typeof req.result === 'string' ? req.result : ''; db.close(); resolve(value); };
+      req.onerror = () => { db.close(); resolve(''); };
     } catch {
       resolve('');
     }
   });
 }
 
-async function writeCustomDictToIdb(rawText: string): Promise<void> {
+async function deleteLegacyCustomDictFromIdb(): Promise<void> {
   const db = await openDictDb();
   if (!db) return;
-  return new Promise((resolve) => {
+  await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(DICT_IDB_STORE, 'readwrite');
-      tx.objectStore(DICT_IDB_STORE).put(rawText, DICT_IDB_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
+      tx.objectStore(DICT_IDB_STORE).delete(DICT_IDB_KEY);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); resolve(); };
+    } catch { db.close(); resolve(); }
   });
 }
 
@@ -444,16 +448,9 @@ export async function persistCustomDictionaryToServer(words?: Iterable<string>):
   const source = words ? Array.from(words) : Array.from(customDictWords);
   const sorted = source.sort((a, b) => a.localeCompare(b, 'ru'));
   const textPayload = sorted.join('\n');
-  try {
-    const res = await fetch('/api/dictionary', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      body: textPayload,
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  if (!writeMangaAiData(CUSTOM_DICT_DATA_KEY, textPayload)) return false;
+  if (!writeMangaAiData(CUSTOM_DICT_MIGRATED_KEY, true)) return false;
+  return await flushMangaAiUnifiedStore();
 }
 
 export async function setCustomDictionaryWords(
@@ -486,12 +483,7 @@ export async function setCustomDictionaryWords(
   customDictUpdatedAt = Date.now();
   emitDictionaryChange();
 
-  const textPayload = Array.from(customDictWords).sort((a, b) => a.localeCompare(b, 'ru')).join('\n');
-  await writeCustomDictToIdb(textPayload);
-  const savedToServer =
-    options?.persistToServer === false
-      ? false
-      : await persistCustomDictionaryToServer(customDictWords);
+  const savedToServer = await persistCustomDictionaryToServer(customDictWords);
 
   return {
     added,
@@ -505,7 +497,6 @@ export async function clearCustomDictionary(): Promise<DictionaryStats> {
   rebuildActiveDictSet();
   customDictUpdatedAt = Date.now();
   emitDictionaryChange();
-  await writeCustomDictToIdb('');
   await persistCustomDictionaryToServer([]);
   return getDictionaryStats();
 }
@@ -514,44 +505,59 @@ let customDictLoadedOnce = false;
 
 export async function loadCustomDictionaryOnce(): Promise<DictionaryStats> {
   if (customDictLoadedOnce || typeof window === 'undefined') return getDictionaryStats();
-  customDictLoadedOnce = true;
-
   try {
-    const [idbRaw, serverRaw] = await Promise.all([
-      readCustomDictFromIdb(),
-      (async () => {
-        try {
-          let res = await fetch('/api/dictionary', { cache: 'no-cache' });
-          if (!res.ok) res = await fetch('/custom-dictionary.txt', { cache: 'no-cache' });
-          if (!res.ok) return '';
-          return await res.text();
-        } catch {
-          return '';
-        }
-      })(),
-    ]);
+    const canonicalRaw = readMangaAiData<string>(CUSTOM_DICT_DATA_KEY, '');
+    const migrated = readMangaAiData<boolean>(CUSTOM_DICT_MIGRATED_KEY, false);
+    for (const word of parseDictionaryFileText(canonicalRaw)) {
+      if (!BASE_DICT_SET.has(word)) customDictWords.add(word);
+    }
 
-    let changed = false;
-    for (const chunk of [idbRaw, serverRaw]) {
-      if (!chunk) continue;
-      const parsed = parseDictionaryFileText(chunk);
-      for (const w of parsed) {
-        if (!BASE_DICT_SET.has(w) && !customDictWords.has(w)) {
-          customDictWords.add(w);
-          changed = true;
+    if (!migrated) {
+      const [idbRaw, serverRaw] = await Promise.all([
+        readCustomDictFromIdb(),
+        (async () => {
+          try {
+            const response = await fetch('/api/dictionary?migration=1', { cache: 'no-cache' });
+            return response.ok ? await response.text() : '';
+          } catch { return ''; }
+        })(),
+      ]);
+      for (const chunk of [idbRaw, serverRaw]) {
+        if (!chunk) continue;
+        for (const word of parseDictionaryFileText(chunk)) {
+          if (!BASE_DICT_SET.has(word)) customDictWords.add(word);
           if (customDictWords.size >= MAX_CUSTOM_DICT_WORDS) break;
         }
       }
+      const sorted = Array.from(customDictWords).sort((a, b) => a.localeCompare(b, 'ru'));
+      const saved = writeMangaAiData(CUSTOM_DICT_DATA_KEY, sorted.join('\n')) &&
+        writeMangaAiData(CUSTOM_DICT_MIGRATED_KEY, true) &&
+        await flushMangaAiUnifiedStore();
+      if (saved) await deleteLegacyCustomDictFromIdb();
     }
-    if (changed) {
-      rebuildActiveDictSet();
-      customDictUpdatedAt = Date.now();
-      emitDictionaryChange();
-    }
+
+    rebuildActiveDictSet();
+    customDictUpdatedAt = Date.now();
+    emitDictionaryChange();
+    customDictLoadedOnce = true;
   } catch {
-    // Non-fatal offline load
+    // Keep legacy sources intact and allow retry if durable migration fails.
   }
   return getDictionaryStats();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('manga-ai-unified-store-imported', () => {
+    const raw = readMangaAiData<string>(CUSTOM_DICT_DATA_KEY, '');
+    customDictWords.clear();
+    for (const word of parseDictionaryFileText(raw)) {
+      if (!BASE_DICT_SET.has(word)) customDictWords.add(word);
+      if (customDictWords.size >= MAX_CUSTOM_DICT_WORDS) break;
+    }
+    rebuildActiveDictSet();
+    customDictUpdatedAt = Date.now();
+    emitDictionaryChange();
+  });
 }
 
 function downloadBlobFile(content: string, filename: string, mime: string): void {

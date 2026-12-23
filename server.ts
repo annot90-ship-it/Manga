@@ -688,7 +688,7 @@ async function startServer() {
     });
   });
 
-  // Persistent custom Russian OCR dictionary (supports 40,000 - 200,000+ words in public/custom-dictionary.txt)
+  // Legacy read-only custom dictionary source, used only during one-time migration to unified IndexedDB.
   const customDictFilePath = path.join(MODEL_DATA_DIR, 'custom-dictionary.txt');
   const bundledCustomDictFilePath = path.join(resolveStaticDir('tessdata'), '..', 'custom-dictionary.txt');
   app.get('/api/dictionary', async (_req: Request, res: Response) => {
@@ -705,42 +705,11 @@ async function startServer() {
     }
   });
 
-  app.post(
-    '/api/dictionary',
-    express.text({ type: 'text/plain', limit: '25mb' }),
-    async (req: Request, res: Response) => {
-      try {
-        let rawText = '';
-        if (typeof req.body === 'string') {
-          rawText = req.body;
-        } else if (req.body && typeof req.body === 'object' && Array.isArray((req.body as { words?: unknown }).words)) {
-          rawText = ((req.body as { words: unknown[] }).words)
-            .filter((w): w is string => typeof w === 'string')
-            .join('\n');
-        }
-        const unique = new Set<string>();
-        const wordMatches = rawText.match(/[\p{Script=Cyrillic}]+(?:-[\p{Script=Cyrillic}]+)*/gu) ?? [];
-        for (const w of wordMatches) {
-          const clean = w.toLowerCase();
-          if (clean.length >= 2 && clean.length <= 42) {
-            unique.add(clean);
-            if (unique.size >= 350_000) break;
-          }
-        }
-        const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'ru'));
-        const content = sorted.join('\n');
-        const tmpPath = `${customDictFilePath}.tmp`;
-        await fsp.mkdir(path.dirname(customDictFilePath), { recursive: true });
-        await fsp.writeFile(tmpPath, content, 'utf-8');
-        await fsp.rename(tmpPath, customDictFilePath);
-        res.json({ ok: true, count: sorted.length, updatedAt: Date.now() });
-      } catch (err: unknown) {
-        res.status(500).json({
-          error: err instanceof Error ? err.message : 'Failed to save dictionary',
-        });
-      }
-    }
-  );
+  app.post('/api/dictionary', (_req: Request, res: Response) => {
+    res.status(410).json({
+      error: 'Отдельное серверное хранилище словаря отключено. Используйте общий пакет Manga-AI-annotations.json.',
+    });
+  });
 
   // Persistent dual Male/Female Russian voice rule catalogs (public/gender-rules.json)
   const genderRulesFilePath = path.join(MODEL_DATA_DIR, 'gender-rules.json');

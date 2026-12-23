@@ -139,6 +139,25 @@ test('same annotation package import restores all shared records and remains ide
   assert.equal(readMangaAiData<Array<{ id: string }>>('manga-ai-memory-v1', []).length, 1);
 });
 
+test('large custom dictionary is included in and restored from the shared annotation package', async () => {
+  installStorage();
+  const words = Array.from({ length: 350_000 }, (_, index) => 'слово' + index);
+  const dictionary = words.join('\n');
+  assert.equal(writeMangaAiData('manga-ai-custom-dictionary-v1', dictionary), true);
+  assert.equal(writeMangaAiData('manga-ai-custom-dictionary-migrated-v1', true), true);
+  const pack = createMangaAiAnnotationPack([], []);
+  const exportedWords = pack.sharedData.data['manga-ai-custom-dictionary-v1'] as string;
+  assert.equal(exportedWords.split('\n').length, 350_000);
+  const file = {
+    size: dictionary.length,
+    text: async () => JSON.stringify(pack),
+    arrayBuffer: async () => new ArrayBuffer(0),
+  } as File;
+  await importMangaAiAnnotationPack(file, 'replace');
+  assert.equal((readMangaAiData<string>('manga-ai-custom-dictionary-v1', '')).split('\n').length, 350_000);
+  assert.equal(readMangaAiData('manga-ai-custom-dictionary-migrated-v1', false), true);
+});
+
 test('failed training projection import rolls back the unified store', async () => {
   installStorage();
   writeMangaAiData('manga-ai-memory-v1', [{ id: 'old', text: 'Старые данные' }]);

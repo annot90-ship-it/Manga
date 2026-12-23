@@ -1,4 +1,5 @@
 import {
+  flushMangaAiUnifiedStore,
   readAllMangaAiData,
   writeMangaAiDataBatch,
   type MangaAiUnifiedStore,
@@ -42,6 +43,10 @@ export function createMangaAiAnnotationPack(
     annotations,
     sharedData: readAllMangaAiData(),
   };
+}
+
+export function downloadMangaAiSharedDataPack(): void {
+  downloadMangaAiAnnotationPack([], []);
 }
 
 export function downloadMangaAiAnnotationPack(
@@ -114,9 +119,17 @@ export async function importMangaAiAnnotationPack(
   const incomingData = shared?.data && typeof shared.data === 'object' && !Array.isArray(shared.data)
     ? shared.data
     : legacyDataFromPack(parsed);
+  if (Object.prototype.hasOwnProperty.call(incomingData, 'manga-ai-custom-dictionary-v1')) {
+    incomingData['manga-ai-custom-dictionary-migrated-v1'] = true;
+  } else if (mode === 'replace') {
+    incomingData['manga-ai-custom-dictionary-v1'] = '';
+    incomingData['manga-ai-custom-dictionary-migrated-v1'] = true;
+  }
   const previous = readAllMangaAiData();
-  if (!writeMangaAiDataBatch(incomingData, mode)) {
-    throw new Error('Не удалось сохранить общий набор Manga AI. Старые данные оставлены без изменений.');
+  if (!writeMangaAiDataBatch(incomingData, mode) || !(await flushMangaAiUnifiedStore())) {
+    writeMangaAiDataBatch(previous.data, 'replace');
+    await flushMangaAiUnifiedStore();
+    throw new Error('Не удалось надёжно сохранить общий набор Manga AI. Старые данные оставлены без изменений.');
   }
 
   let training: MangaAiPackImportResult['training'] = null;
@@ -131,7 +144,7 @@ export async function importMangaAiAnnotationPack(
       if (!response.ok) throw new Error(result.error || 'Не удалось импортировать обучающую проекцию.');
       training = result;
     } catch (error) {
-      if (!writeMangaAiDataBatch(previous.data, 'replace')) {
+      if (!writeMangaAiDataBatch(previous.data, 'replace') || !(await flushMangaAiUnifiedStore())) {
         throw new Error('Обучающий импорт завершился ошибкой, а восстановить прежний общий набор не удалось. Сохраните резервную копию и не продолжайте импорт.');
       }
       throw error;

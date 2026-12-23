@@ -1,3 +1,22 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.8: словарь включён в единое хранилище
+
+Репозиторий: annot90-ship-it/Manga, ветка main. Версия: 1.16.8.
+
+### Изменения
+- Единое хранилище теперь IndexedDB database manga-ai-unified-db-v1, object store documents, key root. Инициализация выполняется до React mount. localStorage root и старые AI keys мигрируют и удаляются только после успешной записи в IndexedDB.
+- Custom Russian dictionary slot: manga-ai-custom-dictionary-v1; migration marker: manga-ai-custom-dictionary-migrated-v1. До 350 000 слов сохраняются в том же IndexedDB root, не в localStorage.
+- Legacy dictionary IndexedDB читается только для однократной миграции; ключ удаляется после durable flush. Legacy server GET — read-only migration source; POST /api/dictionary отключён.
+- Dictionary UI export/import использует общий Manga-AI-annotations.json. Legacy TXT/JSON dictionary import оставлен для совместимости.
+- Package import ждёт durable IndexedDB flush; при неудаче training projection восстанавливает прежний общий store.
+- Добавлен round-trip тест для 350 000 слов. Версия package.json: 1.16.8.
+
+### Проверки и следующий шаг
+1. Проверить свежие GitHub Actions runs для commit v1.16.8. Предыдущие AI Tests #339 и Windows Installer #742 падали без шагов/логов/артефактов; это не являлось результатом тестирования исходников.
+2. Если jobs стартуют, исправить конкретные lint/test/build ошибки по логам, не делать рефакторинг.
+3. Проверить миграцию localStorage + legacy dictionary IDB + server GET на тестовом профиле, включая 350 000 слов; подтвердить отсутствие потери и повторного восстановления удалённых слов.
+4. Проверить export/import общего пакета из Dictionary, Manga AI и Training; убедиться, что словарь, OCR, память и аннотации возвращаются в один root.
+5. Убедиться, что Windows workflow создал Manga-Ozvuchka-Setup-v1.16.8.exe и Manga-Ozvuchka-v1.16.8-Windows-x64.zip; проверить Release assets. Пока этого нет — установщик не готов.
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.7: следующий этап — объединить пользовательский словарь
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.7`.

@@ -1,3 +1,15 @@
+## 2026-12-23 — v1.16.8: единое IndexedDB-хранилище и словарь
+
+- mangaAiUnifiedStore.ts: добавлена инициализация единого IndexedDB root-документа до монтирования React; предыдущий localStorage root и десять legacy-ключей мигрируют в IndexedDB и удаляются только после успешной записи. Синхронные потребители работают с in-memory cache, изменения ставятся в последовательную очередь durable-записи; добавлен flushMangaAiUnifiedStore() для критических операций.
+- russianMangaDict.ts: пользовательский словарь сохраняется в общий slot manga-ai-custom-dictionary-v1, включая до 350 000 слов. Старая IndexedDB и legacy server GET читаются только для первой миграции; legacy IDB запись очищается после успешного flush. Запись в отдельный серверный endpoint прекращена.
+- mangaAiAnnotationPack.ts: общий импорт/экспорт включает словарь; импорт ожидает подтверждения записи IndexedDB и откатывает общий store при неудаче training projection. Добавлен экспорт общего пакета без training images.
+- DictionaryAndWindowsModal.tsx: отдельные TXT/JSON экспорты заменены на общий Manga-AI-annotations.json; этот же пакет теперь можно импортировать непосредственно из вкладки словаря. Старые TXT/JSON файлы принимаются только как входной формат совместимости.
+- server.ts: POST /api/dictionary отключён (HTTP 410), GET оставлен только для legacy migration.
+- Добавлен round-trip тест с 350 000 словами.
+- Версия 1.16.7 → 1.16.8.
+
+CI status before these changes: run #339 (AI tests) and #742 (Windows installer) failed before any job steps were created; steps=null, no logs and no artifacts. Это не результат выполнения тестов исходников. Новый commit должен запустить workflows заново; сборка не считается успешной до появления фактических test/build steps и release assets.
+
 ## 2026-12-23 — v1.16.7: аудит выявил отдельное хранилище словаря
 
 После унификации AI annotation/agent/OCR data дополнительно проверен `src/utils/russianMangaDict.ts`. Пользовательский русский словарь остаётся в IndexedDB `mangareader_dictionary_db_v1` и legacy server `custom-dictionary.txt`, а в общий пакет `sharedData` пока не входит. Лимит словаря — до 350 000, поэтому переносить его в текущий localStorage JSON без проверки квоты нельзя.

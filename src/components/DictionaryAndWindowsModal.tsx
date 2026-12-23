@@ -29,12 +29,10 @@ import {
   type FrameTemplateRole,
   type OcrCorrectionsDatabase,
 } from '../utils/ocrCorrectionsStore';
-import { importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
+import { downloadMangaAiSharedDataPack, importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
 import {
   checkWordInDictionary,
   clearCustomDictionary,
-  exportDictionaryJsonFile,
-  exportDictionaryTxtFile,
   getDictionaryStats,
   parseDictionaryFileText,
   setCustomDictionaryWords,
@@ -139,6 +137,17 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
     setDictNotice('Чтение и индексация справочника...');
     try {
       const raw = await file.text();
+      let parsedPackage: { format?: string } | null = null;
+      try { parsedPackage = JSON.parse(raw) as { format?: string }; } catch { /* legacy TXT dictionary import */ }
+      if (parsedPackage?.format === 'manga-ai-annotation-pack') {
+        const result = await importMangaAiAnnotationPack(file, importMode);
+        const stats = getDictionaryStats();
+        setDictStats(stats);
+        const msg = `Общий пакет Manga AI импортирован: ${result.sharedDataKeys} разделов, словарь ${stats.customCount.toLocaleString('ru-RU')} слов.`;
+        setDictNotice(msg);
+        onStatus?.(msg);
+        return;
+      }
       const parsedWords = parseDictionaryFileText(raw);
       if (parsedWords.length === 0) {
         setDictNotice('В файле не найдено русских слов (поддерживаются .txt и .json).');
@@ -151,8 +160,8 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
           ? `Заменён словарь: ${res.stats.customCount.toLocaleString('ru-RU')} своих (всего ${res.stats.totalCount.toLocaleString('ru-RU')})`
           : `Добавлено ${res.added.toLocaleString('ru-RU')} новых слов (всего ${res.stats.totalCount.toLocaleString('ru-RU')})`;
       const serverNote = res.savedToServer
-        ? ' · сохранено в файл программы'
-        : ' · сохранено в память браузера';
+        ? ' · сохранено в общем хранилище Manga AI'
+        : ' · не удалось подтвердить сохранение в общем хранилище';
       setDictNotice(msg + serverNote);
       onStatus?.(msg);
     } catch {
@@ -324,40 +333,27 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
 
               {/* Export */}
               <div className="space-y-2 rounded-xl border border-[#243044] bg-[#161E2E] p-3">
-                <div className="font-semibold text-white">1. Выгрузить справочник для расширения</div>
+                <div className="font-semibold text-white">1. Экспорт общего набора Manga AI</div>
                 <p className="text-[11px] leading-snug text-[#94A3B8]">
-                  Скачайте текущий словарь, добавьте в него нужное количество слов (хоть 40 000+ строк — по одному слову на строку в TXT или массивом в JSON) и загрузите обратно ниже.
+                  Один файл Manga-AI-annotations.json содержит пользовательский словарь, OCR-правки, память агента, настройки, аннотации и обучающие данные. Отдельные TXT/JSON-копии больше не создаются.
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const count = exportDictionaryTxtFile('all');
-                      setDictNotice(`Скачан russian-manga-dictionary.txt (${count.toLocaleString('ru-RU')} слов).`);
-                    }}
-                    className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 font-semibold text-white hover:bg-[#1D4ED8]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Скачать TXT (удобно править)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const count = exportDictionaryJsonFile('all');
-                      setDictNotice(`Скачан russian-manga-dictionary.json (${count.toLocaleString('ru-RU')} слов).`);
-                    }}
-                    className="flex items-center gap-1.5 rounded-lg border border-[#334155] bg-[#0B0F17] px-3 py-1.5 font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Скачать JSON</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadMangaAiSharedDataPack();
+                    setDictNotice('Экспортирован общий пакет Manga-AI-annotations.json.');
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 font-semibold text-white hover:bg-[#1D4ED8]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Скачать общий пакет Manga-AI-annotations.json</span>
+                </button>
               </div>
 
               {/* Import */}
               <div className="space-y-2.5 rounded-xl border border-[#243044] bg-[#161E2E] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-white">2. Загрузить расширенный справочник (.txt / .json)</span>
+                  <span className="font-semibold text-white">2. Импорт общего пакета Manga AI (TXT/JSON — только для совместимости)</span>
                   <div className="flex items-center gap-1 rounded-lg border border-[#243044] bg-[#0B0F17] p-0.5 text-[10.5px]">
                     <button
                       type="button"

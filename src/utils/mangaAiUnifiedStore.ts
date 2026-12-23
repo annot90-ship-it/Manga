@@ -6,6 +6,13 @@ export interface MangaAiUnifiedStore {
 }
 
 export const MANGA_AI_UNIFIED_STORE_KEY = 'manga-ai-unified-data-v1';
+export const MANGA_AI_UNIFIED_DB_NAME = 'manga-ai-unified-db-v1';
+const MANGA_AI_UNIFIED_DB_STORE = 'documents';
+const MANGA_AI_UNIFIED_DB_KEY = 'root';
+let unifiedDb: IDBDatabase | null = null;
+let unifiedDbPromise: Promise<IDBDatabase | null> | null = null;
+let cachedStore: MangaAiUnifiedStore | null = null;
+let persistQueue: Promise<boolean> = Promise.resolve(true);
 
 const LEGACY_KEYS = [
   'manga-ai-manual-annotations-v1',
@@ -46,38 +53,127 @@ function parseStore(raw: string | null): MangaAiUnifiedStore {
  * Reads the one canonical data document. Legacy keys are copied into it before
  * they are removed; a failed write leaves every legacy key untouched.
  */
-function loadStore(): MangaAiUnifiedStore {
+function openUnifiedDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
+  if (unifiedDb) return Promise.resolve(unifiedDb);
+  if (unifiedDbPromise) return unifiedDbPromise;
+  unifiedDbPromise = new Promise((resolve) => {
+    try {
+      const request = window.indexedDB.open(MANGA_AI_UNIFIED_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(MANGA_AI_UNIFIED_DB_STORE)) db.createObjectStore(MANGA_AI_UNIFIED_DB_STORE);
+      };
+      request.onsuccess = () => {
+        unifiedDb = request.result;
+        unifiedDb.onversionchange = () => { unifiedDb?.close(); unifiedDb = null; unifiedDbPromise = null; };
+        resolve(unifiedDb);
+      };
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return unifiedDbPromise;
+}
+
+function readUnifiedDbStore(db: IDBDatabase): Promise<MangaAiUnifiedStore | null> {
+  return new Promise((resolve) => {
+    try {
+      const request = db.transaction(MANGA_AI_UNIFIED_DB_STORE, 'readonly').objectStore(MANGA_AI_UNIFIED_DB_STORE).get(MANGA_AI_UNIFIED_DB_KEY);
+      request.onsuccess = () => {
+        const value = request.result;
+        if (!value) return resolve(null);
+        try { resolve(parseStore(typeof value === 'string' ? value : JSON.stringify(value))); }
+        catch { resolve(null); }
+      };
+      request.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+function writeUnifiedDbStore(db: IDBDatabase, store: MangaAiUnifiedStore): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(MANGA_AI_UNIFIED_DB_STORE, 'readwrite');
+      tx.objectStore(MANGA_AI_UNIFIED_DB_STORE).put(store, MANGA_AI_UNIFIED_DB_KEY);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+
+function readLegacyLocalStore(): MangaAiUnifiedStore {
   if (typeof window === 'undefined') return emptyStore();
   const storage = window.localStorage;
-  const rawStore = storage.getItem(MANGA_AI_UNIFIED_STORE_KEY);
-  const store = parseStore(rawStore);
-  let hasLegacy = false;
-  let changed = false;
-
+  const store = parseStore(storage.getItem(MANGA_AI_UNIFIED_STORE_KEY));
   for (const key of LEGACY_KEYS) {
     const raw = storage.getItem(key);
-    if (raw === null) continue;
-    hasLegacy = true;
-    if (!Object.prototype.hasOwnProperty.call(store.data, key)) {
-      try {
-        store.data[key] = JSON.parse(raw) as unknown;
-      } catch {
-        store.data[key] = raw;
-      }
-      changed = true;
-    }
+    if (raw === null || Object.prototype.hasOwnProperty.call(store.data, key)) continue;
+    try { store.data[key] = JSON.parse(raw) as unknown; }
+    catch { store.data[key] = raw; }
   }
+  return store;
+}
 
-  if (hasLegacy || changed || !rawStore && Object.keys(store.recovery || {}).length > 0) {
+export async function initializeMangaAiUnifiedStore(): Promise<boolean> {
+  if (typeof window === 'undefined') return true;
+  const db = await openUnifiedDb();
+  if (!db) { cachedStore = null; loadStore(); return true; }
+  const persisted = await readUnifiedDbStore(db);
+  const legacy = readLegacyLocalStore();
+  const store = persisted || legacy;
+  if (persisted) {
+    for (const [key, value] of Object.entries(legacy.data)) {
+      store.data[key] = Object.prototype.hasOwnProperty.call(store.data, key)
+        ? mergeDataSlot(key, store.data[key], value)
+        : value;
+    }
+    store.updatedAt = Math.max(store.updatedAt, legacy.updatedAt);
+  }
+  const saved = await writeUnifiedDbStore(db, store);
+  cachedStore = store;
+  if (!saved) return false;
+  try {
+    window.localStorage.removeItem(MANGA_AI_UNIFIED_STORE_KEY);
+    for (const key of LEGACY_KEYS) window.localStorage.removeItem(key);
+  } catch { /* Keep legacy data if cleanup is blocked. */ }
+  return true;
+}
+
+function loadStore(): MangaAiUnifiedStore {
+  if (unifiedDb && cachedStore) return cachedStore;
+  if (typeof window === 'undefined') return emptyStore();
+  const storage = window.localStorage;
+  const store = readLegacyLocalStore();
+  const hasLegacy = LEGACY_KEYS.some((key) => storage.getItem(key) !== null);
+  const rawStore = storage.getItem(MANGA_AI_UNIFIED_STORE_KEY);
+  if (hasLegacy || !rawStore) {
     store.updatedAt = Date.now();
     try {
       storage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(store));
       for (const key of LEGACY_KEYS) storage.removeItem(key);
-    } catch {
-      // Keep the old keys until the canonical document is safely persisted.
-    }
+    } catch { /* Keep legacy keys until the canonical document is persisted. */ }
   }
   return store;
+}
+
+function queueUnifiedStoreWrite(store: MangaAiUnifiedStore): boolean {
+  if (typeof window === 'undefined') return false;
+  const snapshot: MangaAiUnifiedStore = {
+    version: 1, updatedAt: store.updatedAt, data: { ...store.data },
+    ...(store.recovery ? { recovery: { ...store.recovery } } : {}),
+  };
+  if (unifiedDb) {
+    persistQueue = persistQueue.then(() => writeUnifiedDbStore(unifiedDb!, snapshot)).catch(() => false);
+    return true;
+  }
+  try { window.localStorage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(snapshot)); return true; }
+  catch { return false; }
+}
+
+export async function flushMangaAiUnifiedStore(): Promise<boolean> {
+  return await persistQueue;
 }
 
 export function readMangaAiData<T>(key: string, fallback: T): T {
@@ -92,8 +188,7 @@ export function writeMangaAiData<T>(key: string, value: T): boolean {
   store.data[key] = value;
   store.updatedAt = Date.now();
   try {
-    window.localStorage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(store));
-    return true;
+    return queueUnifiedStoreWrite(store);
   } catch {
     return false;
   }
@@ -106,8 +201,7 @@ export function removeMangaAiData(key: string): boolean {
   delete store.data[key];
   store.updatedAt = Date.now();
   try {
-    window.localStorage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(store));
-    return true;
+    return queueUnifiedStoreWrite(store);
   } catch {
     return false;
   }
@@ -179,7 +273,7 @@ export function writeMangaAiDataBatch(values: Record<string, unknown>, mode: 'me
   store.data = data;
   store.updatedAt = Date.now();
   try {
-    window.localStorage.setItem(MANGA_AI_UNIFIED_STORE_KEY, JSON.stringify(store));
+    if (!queueUnifiedStoreWrite(store)) return false;
     if (typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event('manga-ai-unified-store-imported'));
     }
