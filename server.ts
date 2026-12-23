@@ -667,7 +667,7 @@ async function startServer() {
     res.status(404).end();
   });
 
-  // Persistent OCR training & corrections database (stored locally in public/ocr-corrections.json)
+  // Legacy OCR corrections are read-only migration input; active user data lives in the unified Manga AI store.
   const correctionsFilePath = path.join(MODEL_DATA_DIR, 'ocr-corrections.json');
   const bundledCorrectionsFilePath = path.join(resolveStaticDir('tessdata'), '..', 'ocr-corrections.json');
   app.get('/api/corrections', async (_req: Request, res: Response) => {
@@ -682,35 +682,10 @@ async function startServer() {
     }
   });
 
-  app.post('/api/corrections', async (req: Request, res: Response) => {
-    try {
-      const body = req.body as Record<string, unknown> | null;
-      if (!body || typeof body !== 'object') {
-        res.status(400).json({ error: 'Invalid JSON payload' });
-        return;
-      }
-      const safe = {
-        version: 2,
-        updatedAt: Date.now(),
-        textRules: Array.isArray(body.textRules) ? body.textRules.slice(0, 2000) : [],
-        missedBubbles: Array.isArray(body.missedBubbles) ? body.missedBubbles.slice(0, 1000) : [],
-        frameTemplates: Array.isArray(body.frameTemplates) ? body.frameTemplates.slice(0, 500) : [],
-        ignoredRegions: Array.isArray(body.ignoredRegions) ? body.ignoredRegions.slice(0, 1000) : [],
-        pageSnapshots:
-          body.pageSnapshots && typeof body.pageSnapshots === 'object'
-            ? body.pageSnapshots
-            : {},
-      };
-      const tmpPath = `${correctionsFilePath}.tmp`;
-      await fsp.mkdir(path.dirname(correctionsFilePath), { recursive: true });
-      await fsp.writeFile(tmpPath, JSON.stringify(safe, null, 2), 'utf-8');
-      await fsp.rename(tmpPath, correctionsFilePath);
-      res.json({ ok: true, updatedAt: safe.updatedAt });
-    } catch (err: unknown) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to save corrections',
-      });
-    }
+  app.post('/api/corrections', (_req: Request, res: Response) => {
+    res.status(410).json({
+      error: 'Отдельное хранилище OCR-коррекций отключено. Сохраняйте и переносите данные через общий Manga-AI-annotations.json.',
+    });
   });
 
   // Persistent custom Russian OCR dictionary (supports 40,000 - 200,000+ words in public/custom-dictionary.txt)
