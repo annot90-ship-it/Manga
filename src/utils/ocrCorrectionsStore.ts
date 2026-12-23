@@ -1040,7 +1040,7 @@ export async function loadBundledCorrectionsOnce(): Promise<void> {
   if (bundledLoaded || typeof window === 'undefined') return;
   bundledLoaded = true;
   try {
-    // Prefer live server file (/api/corrections) with fallback to static /ocr-corrections.json
+    // One-time import of legacy server corrections or bundled seed into the canonical shared store.
     let res = await fetch('/api/corrections', { cache: 'no-cache' });
     if (!res.ok) {
       res = await fetch('/ocr-corrections.json', { cache: 'no-cache' });
@@ -1057,16 +1057,7 @@ export async function loadBundledCorrectionsOnce(): Promise<void> {
 export async function persistCorrectionsToServer(db?: OcrCorrectionsDatabase): Promise<boolean> {
   const payload = db ?? loadCorrectionsDb();
   saveCorrectionsDb(payload);
-  try {
-    const res = await fetch('/api/corrections', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  return true;
 }
 
 export function normalizePageTitle(pageTitle: string | undefined): string {
