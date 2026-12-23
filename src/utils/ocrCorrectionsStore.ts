@@ -1,4 +1,5 @@
-import { readMangaAiData, writeMangaAiData } from './mangaAiUnifiedStore';
+import { readMangaAiData, writeMangaAiData, writeMangaAiDataBatch } from './mangaAiUnifiedStore';
+import { downloadMangaAiAnnotationPack } from './mangaAiAnnotationPack';
 import {
   analyzeDialogueLine,
   collapseOcrRepetitionLoops,
@@ -1974,21 +1975,20 @@ export function resolveRoleForTemplate(
 
 export function exportCorrectionsJsonFile(): void {
   if (typeof window === 'undefined') return;
-  const db = loadCorrectionsDb();
-  const payload = JSON.stringify(db, null, 2);
-  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'ocr-corrections.json';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  downloadMangaAiAnnotationPack([], []);
 }
 
 export function importCorrectionsJsonText(rawJson: string): OcrCorrectionsDatabase {
-  const parsed = JSON.parse(rawJson) as Partial<OcrCorrectionsDatabase>;
+  const parsed = JSON.parse(rawJson) as Partial<OcrCorrectionsDatabase> & {
+    format?: string;
+    sharedData?: { data?: Record<string, unknown> };
+  };
+  if (parsed.format === 'manga-ai-annotation-pack' && parsed.sharedData?.data) {
+    if (!writeMangaAiDataBatch(parsed.sharedData.data, 'merge')) {
+      throw new Error('Не удалось импортировать общий набор Manga AI.');
+    }
+    return loadCorrectionsDb();
+  }
   const merged = mergeDbs(loadCorrectionsDb(), parsed, { preferIncoming: true });
   saveCorrectionsDb(merged);
   return merged;
@@ -1997,32 +1997,8 @@ export function importCorrectionsJsonText(rawJson: string): OcrCorrectionsDataba
 export function exportWindowCatalogJsonFile(): number {
   if (typeof window === 'undefined') return 0;
   const db = loadCorrectionsDb();
-  const customIds = new Set(db.frameTemplates.map((t) => t.id));
-  const combined = [
-    ...db.frameTemplates,
-    ...BUILTIN_WINDOW_CATALOG.filter((b) => !customIds.has(b.id)),
-  ];
-  const payload = JSON.stringify(
-    {
-      format: 'mangareader-windows',
-      version: 1,
-      updatedAt: Date.now(),
-      count: combined.length,
-      frameTemplates: combined,
-    },
-    null,
-    2
-  );
-  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'window-catalog.json';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  return combined.length;
+  downloadMangaAiAnnotationPack([], []);
+  return db.frameTemplates.length;
 }
 
 export function importWindowCatalogJsonText(rawJson: string): {
@@ -2030,6 +2006,11 @@ export function importWindowCatalogJsonText(rawJson: string): {
   imported: number;
 } {
   const parsed = JSON.parse(rawJson) as unknown;
+  if (parsed && typeof parsed === 'object' &&
+      (parsed as Record<string, unknown>).format === 'manga-ai-annotation-pack') {
+    const db = importCorrectionsJsonText(rawJson);
+    return { db, imported: db.frameTemplates.length };
+  }
   let incoming: unknown[] = [];
   if (Array.isArray(parsed)) incoming = parsed;
   else if (parsed && typeof parsed === 'object') {
