@@ -1,3 +1,10 @@
+## v1.16.6 — отключено отдельное хранилище OCR
+
+- OCR corrections больше не записываются в отдельный серверный `MODEL_DATA_DIR/ocr-corrections.json`. `persistCorrectionsToServer` сохраняет данные только в общий Manga AI store.
+- Старый серверный corrections-файл и встроенный `public/ocr-corrections.json` остаются только read-only источниками миграции/seed; POST `/api/corrections` отключён с HTTP 410.
+- Импорт/экспорт из «Справочника окон» переведён на общий `Manga-AI-annotations.json`; старый каталог окон по-прежнему принимается как формат обратной совместимости.
+- Версия повышена с 1.16.5 до 1.16.6.
+
 ## v1.16.5 — единое имя пакета в Colab и документации
 
 - Colab notebook и Python importer теперь указывают точное имя общего файла `Manga-AI-annotations.json`, без датированных вариантов.
