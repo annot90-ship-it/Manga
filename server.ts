@@ -1610,19 +1610,28 @@ async function startServer() {
       }
 
       const python = process.env.MANGAREADER_PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
-      const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'manga-ai-pack-'));
+      await fsp.mkdir(MANGA_AI_TRAINING_ROOT, { recursive: true });
+      const tmpDir = await fsp.mkdtemp(path.join(MANGA_AI_TRAINING_ROOT, '.manga-ai-pack-'));
       const tmpPackPath = path.join(tmpDir, 'pack.json');
       const tmpManifestPath = path.join(tmpDir, 'imported.jsonl');
+      const tmpImageRoot = path.join(tmpDir, 'dataset');
       try {
         await fsp.writeFile(tmpPackPath, rawText, 'utf-8');
-        await fsp.mkdir(MANGA_AI_DATASET_ROOT, { recursive: true });
+        await fsp.mkdir(tmpImageRoot, { recursive: true });
+        if (mergeMode) {
+          try {
+            await fsp.cp(MANGA_AI_DATASET_ROOT, tmpImageRoot, { recursive: true, force: true });
+          } catch (copyError) {
+            if ((copyError as NodeJS.ErrnoException).code !== 'ENOENT') throw copyError;
+          }
+        }
         const importRes = await runProcessCapture(
           python,
           [
             path.join(currentDirname, 'training', 'import_human_annotations.py'),
             '--input', tmpPackPath,
             '--output', tmpManifestPath,
-            '--image-root', MANGA_AI_DATASET_ROOT,
+            '--image-root', tmpImageRoot,
           ],
           180000
         );
@@ -1694,8 +1703,8 @@ async function startServer() {
           process.execPath,
           [
             path.join(currentDirname, 'scripts', 'validate-manga-ai-dataset.mjs'),
-            MANGA_AI_MANIFEST_PATH,
-            MANGA_AI_DATASET_ROOT,
+            stagedManifestPath,
+            tmpImageRoot,
           ],
           60000
         );
@@ -1714,6 +1723,22 @@ async function startServer() {
           });
           return;
         }
+
+        const backupDatasetRoot = `${MANGA_AI_DATASET_ROOT}.backup-${Date.now()}`;
+        let hadPreviousDataset = false;
+        try {
+          await fsp.rename(MANGA_AI_DATASET_ROOT, backupDatasetRoot);
+          hadPreviousDataset = true;
+        } catch (renameError) {
+          if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') throw renameError;
+        }
+        try {
+          await fsp.rename(tmpImageRoot, MANGA_AI_DATASET_ROOT);
+        } catch (commitError) {
+          if (hadPreviousDataset) await fsp.rename(backupDatasetRoot, MANGA_AI_DATASET_ROOT).catch(() => {});
+          throw commitError;
+        }
+        if (hadPreviousDataset) await fsp.rm(backupDatasetRoot, { recursive: true, force: true });
 
         const dataset = await inspectDatasetSummary();
         res.json({
