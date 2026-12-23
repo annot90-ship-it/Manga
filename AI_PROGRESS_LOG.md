@@ -1,3 +1,12 @@
+## 2026-12-23 — v1.16.4: транзакционный импорт датасета
+
+- `server.ts`: обучающие изображения и manifest теперь собираются в staging directory под `MANGA_AI_TRAINING_ROOT`. В режиме merge старый датасет копируется в staging; в replace создаётся новый набор. Python importer и валидатор работают только со staging. Активная папка заменяется только после успешной проверки; при ошибке commit/summary прежняя папка восстанавливается из backup.
+- `mangaAiUnifiedStore.ts`: повторный импорт OCR textRules объединяется по исходному слову, заметки агента — по нормализованному тексту; undo snapshots — по series/page при отсутствии ID.
+- `tests/manga-ai-unified-store.test.ts`: проверяется дедупликация заметок с разными ID, но одинаковым текстом.
+- Версия 1.16.3 → 1.16.4.
+
+CI после этих изменений ещё не подтвердил выполнение шагов: последние GitHub jobs снова завершались/ожидали с пустым списком steps и без runner logs. Нужен новый успешный запуск, затем проверка npm run lint, AI/OCR tests, Python importer tests и Windows installer.
+
 ## 2026-12-23 — v1.16.3: единый источник данных Manga AI
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`.
