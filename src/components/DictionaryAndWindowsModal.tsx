@@ -18,6 +18,7 @@ import {
   FRAME_SHAPE_LABELS,
   exportWindowCatalogJsonFile,
   importWindowCatalogJsonText,
+  loadCorrectionsDb,
   persistCorrectionsToServer,
   recordFrameTemplate,
   removeFrameTemplate,
@@ -28,6 +29,7 @@ import {
   type FrameTemplateRole,
   type OcrCorrectionsDatabase,
 } from '../utils/ocrCorrectionsStore';
+import { importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
 import {
   checkWordInDictionary,
   clearCustomDictionary,
@@ -543,12 +545,12 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                     type="button"
                     onClick={() => {
                       const count = exportWindowCatalogJsonFile();
-                      setWindowNotice(`Скачан window-catalog.json (${count} окон).`);
+                      setWindowNotice(`Скачан Manga-AI-annotations.json; в общей базе ${count} окон.`);
                     }}
                     className="flex items-center gap-1 rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Экспорт окон</span>
+                    <span>Экспорт общего пакета</span>
                   </button>
                   <button
                     type="button"
@@ -556,7 +558,7 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                     className="flex items-center gap-1 rounded-lg border border-[#334155] bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-[#E2E8F0] hover:bg-[#1E293B]"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Импорт окон</span>
+                    <span>Импорт общего пакета</span>
                   </button>
                   <input
                     ref={windowFileRef}
@@ -566,8 +568,16 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      void file.text().then((raw) => {
+                      void file.text().then(async (raw) => {
                         try {
+                          const parsed = JSON.parse(raw) as { format?: string };
+                          if (parsed.format === 'manga-ai-annotation-pack') {
+                            const result = await importMangaAiAnnotationPack(file, 'merge');
+                            const db = loadCorrectionsDb();
+                            onUpdateCorrectionsDb(db);
+                            setWindowNotice(`Общий пакет Manga AI импортирован: ${result.sharedDataKeys} разделов, ${result.imageCount} страниц, ${result.annotationCount} аннотаций.`);
+                            return;
+                          }
                           const res = importWindowCatalogJsonText(raw);
                           onUpdateCorrectionsDb(res.db);
                           void persistCorrectionsToServer(res.db).then((saved) => {
@@ -577,9 +587,8 @@ export const DictionaryAndWindowsModal: React.FC<DictionaryAndWindowsModalProps>
                                 : `Импортировано окон: ${res.imported} (локально).`
                             );
                           });
-                          setWindowNotice(`Импортировано окон: ${res.imported}...`);
                         } catch {
-                          setWindowNotice('Ошибка чтения файла window-catalog.json.');
+                          setWindowNotice('Ошибка импорта общего пакета Manga AI или старого каталога окон.');
                         }
                       });
                       e.target.value = '';
