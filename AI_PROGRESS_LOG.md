@@ -1,3 +1,10 @@
+## 2026-12-23 — v1.16.5: Colab и документация используют единый пакет
+
+- `training/import_human_annotations.py` и `training/MangaSegNet_Colab.ipynb` обновлены на точное имя `Manga-AI-annotations.json`.
+- Colab инструкции говорят загрузить один общий пакет, а не набор датированных отдельных файлов.
+- `README.md` описывает canonical store и единый пакет; встроенный `public/ocr-corrections.json` обозначен seed-данными.
+- Версия 1.16.4 → 1.16.5.
+
 ## 2026-12-23 — v1.16.4: транзакционный импорт датасета
 
 - `server.ts`: обучающие изображения и manifest теперь собираются в staging directory под `MANGA_AI_TRAINING_ROOT`. В режиме merge старый датасет копируется в staging; в replace создаётся новый набор. Python importer и валидатор работают только со staging. Активная папка заменяется только после успешной проверки; при ошибке commit/summary прежняя папка восстанавливается из backup.
