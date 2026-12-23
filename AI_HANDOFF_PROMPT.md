@@ -1,3 +1,31 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.3: общий store и пакет реализованы, CI проверка обязательна
+
+Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.3`.
+
+### Реализовано
+- Единый документ `manga-ai-unified-data-v1` в `src/utils/mangaAiUnifiedStore.ts`.
+- Однократная миграция десяти legacy ключей: manual annotations, structured memory, OCR corrections, chat, agent memory, agent settings, auto-speak, action log, OCR undo, OCR redo. Старые ключи удаляются только после успешной записи canonical document.
+- Все основные store wrappers и оба рабочих пространства читают/пишут через unified store.
+- Единый формат `Manga-AI-annotations.json` формируется через `src/utils/mangaAiAnnotationPack.ts`; внутри только обучающие `images[]`, `annotations[]` и один полный `sharedData` (не дублировать legacy поля).
+- Общий import handler сначала атомарно записывает unified data batch, затем импортирует training projection; при ошибке серверного импорта восстанавливает прежний canonical store.
+- OCR/window-catalog exports используют общий пакет.
+- Добавлены тесты `tests/manga-ai-unified-store.test.ts`.
+
+### Следующие обязательные шаги
+1. Проверить актуальный HEAD и свежие GitHub Actions runs для AI Tests и Windows Installer.
+2. Получить реальные логи. Не путать runner_id=0/steps пусто с ошибкой исходников.
+3. Исправить только подтверждённые TS/test/build ошибки. Выполнить TypeScript, все AI tests и Windows installer.
+4. Проверить миграцию на реальном старом профиле: все десять legacy ключей должны перейти в один canonical document, legacy удаляются только после успешной записи.
+5. Проверить export/import round-trip: из Manga AI, из Training и из OCR settings. Пакет должен быть строго `Manga-AI-annotations.json`; после импорта все компоненты читают одни и те же данные.
+6. Сверить training manifest/images как производную проекцию canonical store; повторный импорт не должен создавать дубли.
+7. Проверить лимиты localStorage на реальном объёме. Если единый JSON документ превышает квоту, не удалять legacy данные и не вводить новые отдельные хранилища; оценить перенос того же единого API на IndexedDB или один серверный data file.
+8. Только после успешного CI и проверки EXE + ZIP считать сборку готовой.
+
+### Границы
+Только `annot90-ship-it/Manga`, ветка `main`. Не менять OCR/TTS/модельную логику. Не терять существующие данные. Версии, CHANGELOG, AI_PROGRESS_LOG и этот handoff обновлять на каждом этапе. В финале каждого этапа показывать точный diff.
+
+---
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.2: исправление экспорта; единое хранилище ещё не завершено
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.2`.
