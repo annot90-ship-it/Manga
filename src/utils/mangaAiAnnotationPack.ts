@@ -135,7 +135,9 @@ export async function importMangaAiAnnotationPack(
       if (!response.ok) throw new Error(result.error || 'Не удалось импортировать обучающую проекцию.');
       training = result;
     } catch (error) {
-      writeMangaAiDataBatch(previous.data, 'replace');
+      if (!writeMangaAiDataBatch(previous.data, 'replace')) {
+        throw new Error('Обучающий импорт завершился ошибкой, а восстановить прежний общий набор не удалось. Сохраните резервную копию и не продолжайте импорт.');
+      }
       throw error;
     }
   }
