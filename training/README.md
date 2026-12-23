@@ -13,6 +13,14 @@ node scripts/validate-manga-ai-dataset.mjs training/dataset/manifest.jsonl train
 
 The importer converts pixel polygons to normalized coordinates. Only explicitly user-confirmed manual/imported labels become confirmed. Teacher proposals remain predictions even if a source file mistakenly marks them confirmed. Unconfirmed labels remain review-only.
 
+## Export from the Manga application and Google Colab
+
+For the Colab notebook, use **Training → Bubbles → Export dataset (.json)** in Manga. The downloaded file is named **Manga-AI-annotations-YYYY-MM-DD.json** and has the manga-ai-annotation-pack format with images[] (original page images embedded as data_url) and annotations[] (user-confirmed polygons and labels).
+
+Do **not** upload ocr-corrections.json from the Dictionary/Window Catalog. That file stores OCR correction rules, frame templates, ignored regions and OCR page snapshots; it does not contain the original page images or the manual training polygons. The importer now detects this backup and prints the correct export path.
+
+The Colab notebook requests a GitHub token at runtime through a hidden input when cloning the private annot90-ship-it/Manga repository. Use a fine-grained token restricted to this repository with **Contents: Read-only**. Never paste the token into notebook source or commit it to GitHub.
+
 ## Validation and training
 
 Each JSONL row describes one labeled region. See schemas/manga-ai-sample.schema.json. All pages from one book/chapter group must share one split_group. Supervised OCR uses only transcript.status=confirmed and source.confirmed_by_user=true.
