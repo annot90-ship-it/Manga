@@ -1,3 +1,14 @@
+## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.6: OCR storage также унифицирован
+
+Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.6`.
+
+Дополнительно к v1.16.5:
+- OCR corrections не записываются в отдельный серверный файл. POST `/api/corrections` отключён; GET оставлен только для миграции старого файла/seed в canonical store.
+- «Справочник окон» теперь экспортирует/импортирует общий `Manga-AI-annotations.json` тем же pack helper, что Training и Manga AI. Legacy window catalog JSON поддержан как импорт совместимости.
+- Следующий шаг: проверить CI на доступном runner; все прошлые jobs завершались без steps/logs. Затем тестировать migration/round-trip/Colab/Windows installer. Не выдавать сборку как готовую до успешного CI и EXE+ZIP.
+
+---
+
 ## АКТУАЛЬНАЯ ПЕРЕДАЧА — v1.16.5: единое хранилище, пакет и Colab имя согласованы
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия: `1.16.5`.
