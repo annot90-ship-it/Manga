@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } from '../types/manga';
-import { loadMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
+import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
 import { importCorrectionsJsonText } from '../utils/ocrCorrectionsStore';
 import {
   VISUAL_SEG_META,
@@ -1499,7 +1499,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       if (!resp.ok) throw new Error(data.error || 'Не удалось импортировать пакет разметки.');
       const imported = JSON.parse(await file.text()) as {
         manualAnnotations?: ManualAnnotation[];
-        agentMemory?: Parameters<typeof loadMangaAiMemory>[0];
+        agentMemory?: Partial<ReturnType<typeof loadMangaAiMemory>>;
         ocrCorrections?: unknown;
       };
       if (Array.isArray(imported.manualAnnotations)) {
@@ -1508,14 +1508,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         setManualAnnotations([...merged.values()].slice(-5000));
       }
       if (imported.agentMemory && typeof imported.agentMemory === 'object') {
-        const current = loadMangaAiMemory();
-        const incoming = imported.agentMemory as ReturnType<typeof loadMangaAiMemory>;
-        saveMangaAiMemory({
-          ...current,
-          dialogues: [...new Map([...current.dialogues, ...incoming.dialogues].map((item) => [item.id, item])).values()],
-          confirmedExamples: [...new Map([...current.confirmedExamples, ...incoming.confirmedExamples].map((item) => [item.id, item])).values()],
-          characters: [...new Map([...current.characters, ...incoming.characters].map((item) => [item.id, item])).values()],
-        });
+        saveMangaAiMemory(mergeMangaAiMemory(loadMangaAiMemory(), imported.agentMemory));
       }
       if (imported.ocrCorrections && typeof imported.ocrCorrections === 'object') {
         importCorrectionsJsonText(JSON.stringify(imported.ocrCorrections));

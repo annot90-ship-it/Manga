@@ -4,7 +4,7 @@ import { getUserLearnedWordSet, importCorrectionsJsonText, loadCorrectionsDb, re
 import { renderPageToTiles } from '../utils/canvasCompositor';
 import { runComicOcr } from '../utils/ocrEngine';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory, type MangaAiMemoryDatabase } from '../utils/mangaAiMemoryStore';
-import { createMangaAiArchive, mergeMangaAiConversation, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
+import { mergeMangaAiConversation, validateMangaAiArchivePayload, verifyMangaAiArchive } from '../utils/mangaAiArchive';
 import { appendMangaAiActionLog, loadMangaAiActionLog, mergeMangaAiActionLog, saveMangaAiActionLog, type MangaAiActionLogEntry, type MangaAiActionStatus, type MangaAiUndoData } from '../utils/mangaAiActionLog';
 import { speakSingleBlockAwaitable, stopAllSpeech } from '../utils/ttsEngine';
 import { loadVoiceProfiles } from '../utils/voiceProfiles';
@@ -60,7 +60,6 @@ type ModelStatus = {
 };
 const CHAT_KEY = 'manga-ai-chat-v1';
 const MEMORY_KEY = 'manga-ai-memory-v1';
-const BACKUP_FORMAT = 'manga-ai-memory';
 const MODEL_BYTES = 429 * 1024 * 1024;
 const AI_SETTINGS_KEY = 'manga-ai-agent-settings-v1';
 const AUTO_SPEAK_KEY = 'manga-ai-auto-speak-v1';
@@ -687,7 +686,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
   const importMemory = async (file?: File) => {
     if (!file) return;
     try {
-      if (file.size > 25 * 1024 * 1024) throw new Error('Файл памяти больше допустимых 25 МБ.');
+      if (file.size > 150 * 1024 * 1024) throw new Error('Общий пакет больше допустимых 150 МБ.');
       const data = JSON.parse(await file.text()) as {
         format?: string; version?: number; memory?: MemoryItem[]; conversation?: ChatMessage[];
         structuredMemory?: Partial<MangaAiMemoryDatabase>; agentMemory?: Partial<MangaAiMemoryDatabase>;
