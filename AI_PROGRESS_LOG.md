@@ -1,3 +1,10 @@
+## 2026-12-23 — v1.16.6: OCR больше не пишет в отдельный серверный store
+
+- `persistCorrectionsToServer` теперь сохраняет только через `mangaAiUnifiedStore`; POST `/api/corrections` возвращает HTTP 410 и больше не создаёт пользовательскую копию OCR базы на сервере.
+- GET `/api/corrections` сохранён только как read-only источник миграции старых профилей; `public/ocr-corrections.json` — seed. Данные с legacy endpoint объединяются в canonical store.
+- `DictionaryAndWindowsModal.tsx`: экспорт окон теперь подписан как общий пакет; импорт общего пакета проходит через тот же `importMangaAiAnnotationPack`, включая training projection. Старый window-catalog JSON остаётся только для совместимости.
+- Версия 1.16.5 → 1.16.6.
+
 ## 2026-12-23 — v1.16.5: Colab и документация используют единый пакет
 
 - `training/import_human_annotations.py` и `training/MangaSegNet_Colab.ipynb` обновлены на точное имя `Manga-AI-annotations.json`.
