@@ -66,6 +66,15 @@ const AI_SETTINGS_KEY = 'manga-ai-agent-settings-v1';
 const AUTO_SPEAK_KEY = 'manga-ai-auto-speak-v1';
 type MangaAiAgentSettings = { temperature: number; maxTokens: number; maxToolCalls: number; memoryItems: number };
 const DEFAULT_AI_SETTINGS: MangaAiAgentSettings = { temperature: 0.15, maxTokens: 300, maxToolCalls: 3, memoryItems: 12 };
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Не удалось прочитать изображение.'));
+    reader.onerror = () => reject(new Error('Ошибка чтения изображения.'));
+    reader.readAsDataURL(blob);
+  });
+}
 function readAgentSettings(): MangaAiAgentSettings {
   try {
     const value = JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || '{}') as Partial<MangaAiAgentSettings>;
@@ -622,32 +631,56 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
 
   const exportMemory = async () => {
     try {
+      const manualAnnotations = readList<Record<string, unknown>>('manga-ai-manual-annotations-v1');
+      const pageIds = [...new Set(manualAnnotations.map((item) => typeof item.pageId === 'string' ? item.pageId : '').filter(Boolean))];
+      const images: Array<{ id: string; file_name: string; width: number; height: number; split_group: string; data_url: string }> = [];
+      let totalImageBytes = 0;
+      for (const pageId of pageIds) {
+        const pageSeries = seriesList.find((series) => series.pages.some((page) => page.id === pageId));
+        const page = pageSeries?.pages.find((item) => item.id === pageId);
+        if (!page || !pageSeries) continue;
+        const response = await fetch(page.imageSrc);
+        if (!response.ok) throw new Error('Не удалось загрузить исходную страницу ' + page.title);
+        const imageBlob = await response.blob();
+        totalImageBytes += imageBlob.size;
+        if (totalImageBytes > 60 * 1024 * 1024) throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельно.');
+        const bitmap = await createImageBitmap(imageBlob);
+        const mime = imageBlob.type === 'image/jpeg' ? 'image/jpeg' : imageBlob.type === 'image/webp' ? 'image/webp' : 'image/png';
+        const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+        images.push({ id: page.id, file_name: `pages/${page.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.${extension}`,
+          width: bitmap.width, height: bitmap.height, split_group: pageSeries.id, data_url: await blobToDataUrl(imageBlob) });
+        bitmap.close();
+      }
+      const imageById = new Map(images.map((image) => [image.id, image]));
+      const annotations = manualAnnotations.flatMap((item) => {
+        const image = imageById.get(String(item.pageId));
+        if (!image || !Array.isArray(item.polygon)) return [];
+        return [{
+          id: String(item.id || crypto.randomUUID()), image_id: String(item.pageId), kind: String(item.kind || 'unknown'),
+          polygon: (item.polygon as Array<[number, number]>).map(([x, y]) => [x * image.width, y * image.height]),
+          text: typeof item.text === 'string' ? item.text : '', confirmed_by_user: true,
+          source_kind: 'user_annotation', source_reference: 'Manga AI unified export',
+          speaker: { kind: String(item.speakerKind || 'unknown'), id: typeof item.speakerId === 'string' && item.speakerId ? item.speakerId : null,
+            status: item.speakerKind === 'unknown' ? 'unknown' : 'confirmed' },
+          person: { id: typeof item.personId === 'string' && item.personId ? item.personId : null,
+            status: item.personId ? 'confirmed' : 'unknown', age_category: 'unknown' },
+        }];
+      });
       const payload = {
-        format: BACKUP_FORMAT,
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        model: 'Qwen2.5-0.5B-Instruct-Q4_0',
-        memory,
-        conversation: messages,
-        structuredMemory,
-        ocrCorrections: loadCorrectionsDb(),
-        manualAnnotations: readList<Record<string, unknown>>('manga-ai-manual-annotations-v1'),
-        agentSettings: aiSettings,
-        actionLog,
-        ocrUndoHistory,
-        ocrRedoHistory,
+        format: 'manga-ai-annotation-pack', version: 1, exportedAt: new Date().toISOString(),
+        images, annotations, agentMemory: structuredMemory, ocrCorrections: loadCorrectionsDb(), manualAnnotations,
+        agent: { memory, conversation: messages, agentSettings: aiSettings, actionLog, ocrUndoHistory, ocrRedoHistory },
       };
-      const backup = await createMangaAiArchive(payload);
-      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'Manga-AI-memory-' + new Date().toISOString().slice(0, 10) + '.mangaai';
+      link.download = 'Manga-AI-annotations-' + new Date().toISOString().slice(0, 10) + '.json';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-      setStatusText('Архив .mangaai v2 создан: память, персонажи, реплики, ручные полигоны, OCR-правила, журнал действий, история отмены OCR и диалог включены. Исходные изображения и веса моделей не включены.');
+      setStatusText(`Единый пакет Manga AI создан: ${images.length} исходных страниц, ${annotations.length} подтверждённых областей, память агента и OCR-база включены.`);
     } catch (error) {
-      setStatusText(error instanceof Error ? error.message : 'Не удалось создать архив .mangaai.');
+      setStatusText(error instanceof Error ? error.message : 'Не удалось создать единый пакет Manga AI.');
     }
   };
 
@@ -657,10 +690,43 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
       if (file.size > 25 * 1024 * 1024) throw new Error('Файл памяти больше допустимых 25 МБ.');
       const data = JSON.parse(await file.text()) as {
         format?: string; version?: number; memory?: MemoryItem[]; conversation?: ChatMessage[];
-        structuredMemory?: Partial<MangaAiMemoryDatabase>; ocrCorrections?: unknown; manualAnnotations?: Array<Record<string, unknown>>; agentSettings?: Partial<MangaAiAgentSettings>;
+        structuredMemory?: Partial<MangaAiMemoryDatabase>; agentMemory?: Partial<MangaAiMemoryDatabase>;
+        ocrCorrections?: unknown; manualAnnotations?: Array<Record<string, unknown>>;
+        agent?: { memory?: MemoryItem[]; conversation?: ChatMessage[]; agentSettings?: Partial<MangaAiAgentSettings>; actionLog?: MangaAiActionLogEntry[]; ocrUndoHistory?: OcrBubbleSnapshot[]; ocrRedoHistory?: OcrBubbleSnapshot[] };
+        images?: unknown[]; annotations?: unknown[];
+        agentSettings?: Partial<MangaAiAgentSettings>;
         actionLog?: MangaAiActionLogEntry[]; ocrUndoHistory?: OcrBubbleSnapshot[]; ocrRedoHistory?: OcrBubbleSnapshot[];
         integrity?: { algorithm?: string; checksum?: string };
       };
+      if (data.format === 'manga-ai-annotation-pack') {
+        if (!Array.isArray(data.images) || !Array.isArray(data.annotations)) throw new Error('Общий пакет должен содержать images[] и annotations[].');
+        if (data.images.length && data.annotations.length) {
+          const response = await fetch('/api/manga-ai/training/import-pack', {
+            method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
+            body: await file.arrayBuffer(),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Не удалось импортировать общий обучающий пакет.');
+        }
+        if (data.agentMemory) setStructuredMemory((current) => mergeMangaAiMemory(current, data.agentMemory!));
+        if (data.ocrCorrections) importCorrectionsJsonText(JSON.stringify(data.ocrCorrections));
+        if (Array.isArray(data.manualAnnotations)) {
+          const current = readList<Record<string, unknown>>('manga-ai-manual-annotations-v1');
+          const merged = new Map<string, Record<string, unknown>>();
+          for (const item of current) if (typeof item.id === 'string') merged.set(item.id, item);
+          for (const item of data.manualAnnotations) if (item && typeof item.id === 'string') merged.set(item.id, item);
+          localStorage.setItem('manga-ai-manual-annotations-v1', JSON.stringify([...merged.values()].slice(-5000)));
+        }
+        const agent = data.agent || {};
+        if (Array.isArray(agent.memory)) setMemory((current) => [...current, ...agent.memory!.filter((item) => item && typeof item.text === 'string')].slice(-500));
+        if (Array.isArray(agent.conversation)) setMessages((current) => mergeMangaAiConversation(current, agent.conversation!));
+        if (agent.agentSettings) setAiSettings((current) => ({ ...current, ...agent.agentSettings }));
+        if (Array.isArray(agent.actionLog)) setActionLog((current) => mergeMangaAiActionLog(current, agent.actionLog!));
+        if (Array.isArray(agent.ocrUndoHistory)) setOcrUndoHistory((current) => [...current, ...agent.ocrUndoHistory!].slice(-10));
+        if (Array.isArray(agent.ocrRedoHistory)) setOcrRedoHistory((current) => [...current, ...agent.ocrRedoHistory!].slice(-10));
+        setStatusText('Единый пакет Manga AI импортирован. Обучающий набор, память агента и OCR-база объединены.');
+        return;
+      }
       if (!validateMangaAiArchivePayload(data)) throw new Error('Структура архива повреждена или не поддерживается. Импорт отменён.');
       if (!(await verifyMangaAiArchive(data))) throw new Error('Контрольная сумма архива не совпадает или формат повреждён. Импорт отменён.');
       const importedMemory = (data.memory || []).filter((item) => item && typeof item.text === 'string' && item.text.trim()).slice(0, 500);
@@ -959,7 +1025,7 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
             </div>
             <p className="mt-2 text-[10px] leading-relaxed text-[#94A3B8]">Сюда сохраняются подтверждённые правила, сведения о персонажах и ваши указания. Архив переносит знания и диалоги, но не изменяет веса нейросети.</p>
             <div className="mt-3 flex gap-2">
-              <button type="button" onClick={exportMemory} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Download className="h-3.5 w-3.5" /> Экспорт .mangaai</button>
+              <button type="button" onClick={exportMemory} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Download className="h-3.5 w-3.5" /> Экспорт общего пакета .json</button>
               <button type="button" onClick={() => importRef.current?.click()} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#334155] px-2 py-2 text-[10px] text-[#CBD5E1] hover:bg-[#1E293B]"><Upload className="h-3.5 w-3.5" /> Импорт</button>
             </div>
             {showMemory && (
