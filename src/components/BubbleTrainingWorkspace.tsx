@@ -30,6 +30,7 @@ import {
 import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } from '../types/manga';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
 import { importCorrectionsJsonText } from '../utils/ocrCorrectionsStore';
+import { readMangaAiData, writeMangaAiData } from '../utils/mangaAiUnifiedStore';
 import {
   VISUAL_SEG_META,
   fetchVisualModelStatus,
@@ -132,8 +133,7 @@ const ANNOTATION_KIND_LABELS: Record<ManualAnnotationKind, string> = {
 
 function readStoredJson<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    return readMangaAiData<T>(key, fallback);
   } catch {
     return fallback;
   }
@@ -141,7 +141,7 @@ function readStoredJson<T>(key: string, fallback: T): T {
 
 function readManualAnnotations(): ManualAnnotation[] {
   try {
-    const value = JSON.parse(localStorage.getItem(MANUAL_ANNOTATIONS_KEY) || '[]');
+    const value = readMangaAiData<unknown>(MANUAL_ANNOTATIONS_KEY, []);
     return Array.isArray(value) ? (value as ManualAnnotation[]) : [];
   } catch {
     return [];
@@ -150,7 +150,9 @@ function readManualAnnotations(): ManualAnnotation[] {
 
 function safeSaveManualAnnotations(items: ManualAnnotation[]): string | null {
   try {
-    localStorage.setItem(MANUAL_ANNOTATIONS_KEY, JSON.stringify(items.slice(-5000)));
+    if (!writeMangaAiData(MANUAL_ANNOTATIONS_KEY, items.slice(-5000))) {
+      return 'Недостаточно памяти для сохранения общего набора Manga AI. Экспортируйте Manga-AI-annotations.json.';
+    }
     return null;
   } catch {
     return 'Недостаточно памяти браузера для сохранения разметки. Экспортируйте набор (.json) и удалите лишние записи.';
@@ -1546,18 +1548,18 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
           const merged = new Map<string, T>();
           current.forEach((item, index) => merged.set(item.id || `legacy-${index}`, item));
           incoming.forEach((item, index) => merged.set(item.id || `incoming-${index}`, item));
-          localStorage.setItem(key, JSON.stringify([...merged.values()].slice(-limit)));
+          if (!writeMangaAiData(key, [...merged.values()].slice(-limit))) throw new Error('Не удалось сохранить общий набор Manga AI.');
         };
         if (Array.isArray(imported.agent.memory)) {
           const current = readStoredJson<Array<{ text: string }>>('manga-ai-memory-v1', []);
           const merged = [...current];
           for (const item of imported.agent.memory) if (item && typeof item.text === 'string' && !merged.some((entry) => entry.text.toLowerCase() === item.text.toLowerCase())) merged.push(item);
-          localStorage.setItem('manga-ai-memory-v1', JSON.stringify(merged.slice(-500)));
+          if (!writeMangaAiData('manga-ai-memory-v1', merged.slice(-500))) throw new Error('Не удалось сохранить память в общем наборе Manga AI.');
         }
         if (Array.isArray(imported.agent.conversation)) mergeStoredById('manga-ai-chat-v1', imported.agent.conversation, 80);
         if (imported.agent.agentSettings) {
           const current = readStoredJson<Record<string, unknown>>('manga-ai-agent-settings-v1', {});
-          localStorage.setItem('manga-ai-agent-settings-v1', JSON.stringify({ ...current, ...imported.agent.agentSettings }));
+          if (!writeMangaAiData('manga-ai-agent-settings-v1', { ...current, ...imported.agent.agentSettings })) throw new Error('Не удалось сохранить настройки в общем наборе Manga AI.');
         }
         if (Array.isArray(imported.agent.actionLog)) mergeStoredById('manga-ai-action-log-v1', imported.agent.actionLog, 500);
         if (Array.isArray(imported.agent.ocrUndoHistory)) mergeStoredById('manga-ai-ocr-undo-v1', imported.agent.ocrUndoHistory as Array<{ id?: string }>, 10);
