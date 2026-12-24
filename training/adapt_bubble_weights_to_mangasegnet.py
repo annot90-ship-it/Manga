@@ -13,7 +13,7 @@ try:
 except ModuleNotFoundError:
     from training.train_shared_model import MangaSegNet, SEG_CLASSES
 
-TEACHER = "mayocream/manga109-segmentation-bubble"
+TEACHER = "https://huggingface.co/huyvux3005/manga109-segmentation-bubble/resolve/main/best.pt"
 
 class PseudoBubbleDataset(Dataset):
     def __init__(self, paths, masks, size): self.paths, self.masks, self.size = paths, masks, size
