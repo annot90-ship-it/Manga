@@ -1173,6 +1173,114 @@ async function startServer() {
     }
   });
 
+  app.post('/api/manga-ai/semantic-check', async (req: Request, res: Response) => {
+    const body = req.body as {
+      blocks?: Array<{ id?: unknown; text?: unknown; frameKind?: unknown; gender?: unknown }>;
+    };
+    const rawBlocks = Array.isArray(body?.blocks) ? body.blocks.slice(0, 15) : [];
+    const blocks = rawBlocks
+      .filter((b) => b && typeof b.id === 'number' && typeof b.text === 'string' && b.text.trim().length > 0)
+      .map((b) => ({
+        id: b.id as number,
+        text: (b.text as string).replace(/\s+/g, ' ').trim().slice(0, 260),
+        frameKind: typeof b.frameKind === 'string' ? b.frameKind.slice(0, 32) : 'speech',
+        gender: typeof b.gender === 'string' ? b.gender.slice(0, 16) : 'male',
+      }));
+    if (blocks.length === 0) {
+      res.json({ ok: true, suggestions: [] });
+      return;
+    }
+    if (mangaAiChatBusy) {
+      res.status(409).json({ error: 'Локальный ИИ сейчас занят другим запросом.' });
+      return;
+    }
+    const existingPath = await resolveMangaAiModelPath();
+    if (!existingPath) {
+      res.status(409).json({
+        modelMissing: true,
+        error: 'Локальная ИИ-модель не установлена.',
+      });
+      return;
+    }
+
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on('close', onClose);
+    mangaAiChatBusy = true;
+    mangaAiActiveChatController = abortController;
+    try {
+      const model = await getMangaAiModel();
+      if (abortController.signal.aborted) {
+        if (!res.writableEnded) res.status(200).json({ ok: false, aborted: true, suggestions: [] });
+        return;
+      }
+      const context = await model.createContext({ contextSize: 2048, batchSize: 128, threads: 2 });
+      try {
+        const { LlamaChatSession } = await import('node-llama-cpp');
+        const session = new LlamaChatSession({
+          contextSequence: context.getSequence(),
+          systemPrompt: [
+            'Ты корректор русских реплик манги/манхвы перед озвучкой.',
+            'Проверь список реплик по смыслу предложения и верни ТОЛЬКО JSON-массив без пояснений:',
+            '[{"id":number,"suggestedText":string,"issues":["typo"|"truncated"|"sfx_or_noise"|"watermark"|"repetition"|"role_mismatch"],"skipRecommended":boolean,"suggestedRole":"character"|"narrator"|"system"|null,"reason":string}]',
+            'Включай в массив ТОЛЬКО реплики с реальной проблемой (опечатка OCR, оборванная фраза, звук/шум/SFX, водяной знак, неверная роль озвучки). Если реплика нормальная — не добавляй её.',
+            'Не выдумывай сюжет, меняй минимум букв при исправлении OCR-ошибок.',
+          ].join('\n'),
+        });
+        const promptLines = blocks.map((b) => `#${b.id} [${b.frameKind}|${b.gender}]: ${b.text}`).join('\n');
+        const rawReply = await session.prompt(
+          `Проверь реплики и верни только JSON-массив:\n${promptLines}`,
+          {
+            temperature: 0.1,
+            maxTokens: 380,
+            signal: abortController.signal,
+          }
+        );
+        const startIdx = rawReply.indexOf('[');
+        const endIdx = rawReply.lastIndexOf(']');
+        let parsed: unknown[] = [];
+        if (startIdx >= 0 && endIdx > startIdx) {
+          try {
+            const candidate = JSON.parse(rawReply.slice(startIdx, endIdx + 1));
+            if (Array.isArray(candidate)) parsed = candidate;
+          } catch {
+            parsed = [];
+          }
+        }
+        const allowedIds = new Set(blocks.map((b) => b.id));
+        const suggestions = parsed
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+          .filter((item) => typeof item.id === 'number' && allowedIds.has(item.id))
+          .map((item) => ({
+            id: item.id as number,
+            suggestedText: typeof item.suggestedText === 'string' ? item.suggestedText.trim().slice(0, 320) : '',
+            issues: Array.isArray(item.issues) ? item.issues.filter((k) => typeof k === 'string') : [],
+            skipRecommended: Boolean(item.skipRecommended),
+            suggestedRole: typeof item.suggestedRole === 'string' ? item.suggestedRole : undefined,
+            reason: typeof item.reason === 'string' ? item.reason.trim().slice(0, 180) : '',
+          }));
+        if (!res.writableEnded) {
+          res.json({ ok: true, suggestions });
+        }
+      } finally {
+        await context.dispose().catch(() => {});
+      }
+    } catch (error) {
+      if (!res.writableEnded) {
+        const message = error instanceof Error ? error.message : 'Ошибка смысловой проверки.';
+        res.status(500).json({ error: message });
+      }
+    } finally {
+      res.off('close', onClose);
+      if (mangaAiActiveChatController === abortController) {
+        mangaAiActiveChatController = null;
+      }
+      mangaAiChatBusy = false;
+    }
+  });
+
   const VISUAL_MODELS_DIR = path.join(MANGA_AI_DIR, 'visual-models');
   const VISUAL_MODEL_FILE = path.join(VISUAL_MODELS_DIR, 'visual-model.onnx');
   const VISUAL_MODEL_META = path.join(VISUAL_MODELS_DIR, 'visual-model.meta.json');

@@ -1,3 +1,18 @@
+## АКТУАЛЬНОЕ ДОПОЛНЕНИЕ (ВЫПОЛНЕНО) — 2026-12-24 / v1.17.0: улучшение обучения MangaSegNet-v1 + смысловая проверка фраз
+
+**Реализовано (архитектура `MangaSegNet-v1`, 10 классов `SEG_CLASSES` и формат `Manga-AI-annotations.json` НЕ менялись):**
+1. **Обучение / дообучение `MangaSegNet-v1`:**
+   - `training/train_shared_model.py`: добавлен `_load_init_checkpoint` и флаг `--init-checkpoint` для безопасного дообучения с `.pt` чекпоинта в `segmentation`-режиме.
+   - `training/adapt_bubble_weights_to_mangasegnet.py`: добавлен тайлинг длинных страниц (`overlap_ratio=0.25`), `train/val` split + сохранение лучшей эпохи по `val_loss` + `speech_bubble` IoU, `BatchNorm2d` eval-guard для `batch_size == 1`, кэширование teacher-весов с SHA-256 и `--teacher-weights`.
+   - `обучающий материал для нового ИИ/АДАПТАЦИЯ_ВЕСОВ_MangaSegNet.md`: обновлён (без лишнего `safetensors`, добавлен пример `--init-checkpoint`).
+2. **Смысловая проверка фразы перед озвучкой (Читалка):**
+   - `src/utils/semanticPhraseCheck.ts` + `POST /api/manga-ai/semantic-check` (`server.ts`) + кнопка **«Смысл»** и встроенные подсказки в `src/components/ReaderWorkspace.tsx`.
+   - Переиспользует уже загружаемую локальную `Qwen2.5-0.5B-Instruct-Q4_0`; если LLM не установлена или занята — автоматически выполняет быструю офлайн-проверку (словарь, обрезанные фразы, SFX/шум, водяные знаки, роль).
+3. **Не затронуты:** архитектура `MangaSegNet-v1`, 10 классов `SEG_CLASSES`, `visualModelInference.ts`, формат `Manga-AI-annotations.json`, старый детектор.
+4. **Следующий шаг для пользователя:** при готовности прогнать обновлённый `adapt_bubble_weights_to_mangasegnet.py` и `train_shared_model.py --init-checkpoint` в Colab с GPU.
+
+---
+
 ## АКТУАЛЬНОЕ ДОПОЛНЕНИЕ — v1.16.9: Colab без GitHub Token
 
 Репозиторий: `annot90-ship-it/Manga`, ветка `main`. Версия приложения остаётся `1.16.9`.

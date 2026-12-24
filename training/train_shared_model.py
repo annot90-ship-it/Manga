@@ -506,6 +506,51 @@ def compute_multiclass_iou(logits: torch.Tensor, targets: torch.Tensor, num_clas
     return {"mean_foreground_iou": mean_iou, "per_class_iou": ious}
 
 
+def _load_init_checkpoint(model: nn.Module, checkpoint_path: str, device: str) -> dict:
+    path = Path(checkpoint_path)
+    if not path.is_file():
+        raise SystemExit(f"--init-checkpoint file not found: {path}")
+    ckpt = torch.load(path, map_location=device, weights_only=False)
+    if isinstance(ckpt, dict):
+        arch = ckpt.get("architecture")
+        if arch and arch != "MangaSegNet-v1":
+            raise SystemExit(f"Incompatible --init-checkpoint architecture: {arch!r} (expected 'MangaSegNet-v1')")
+        class_labels = ckpt.get("class_labels")
+        if class_labels is not None and list(class_labels) != list(SEG_CLASSES):
+            raise SystemExit(
+                f"Incompatible --init-checkpoint class_labels: {class_labels!r} (expected {list(SEG_CLASSES)!r})"
+            )
+        state = ckpt.get("state_dict")
+    else:
+        raise SystemExit("--init-checkpoint must be a dict containing 'state_dict'")
+    if not isinstance(state, dict) or not state:
+        raise SystemExit("--init-checkpoint does not contain a valid 'state_dict'")
+    model_state = model.state_dict()
+    compatible = {}
+    skipped = []
+    for k, v in state.items():
+        if k in model_state and tuple(model_state[k].shape) == tuple(v.shape):
+            compatible[k] = v
+        else:
+            skipped.append(k)
+    if not compatible:
+        raise SystemExit("--init-checkpoint has no layers matching MangaSegNet-v1 shapes")
+    model_state.update(compatible)
+    model.load_state_dict(model_state)
+    info = {
+        "path": str(path),
+        "loaded_tensors": len(compatible),
+        "skipped_tensors": len(skipped),
+        "source_transfer": ckpt.get("transfer"),
+        "source_epoch": ckpt.get("epoch"),
+    }
+    print(
+        f"Loaded init checkpoint: {path} "
+        f"(loaded={len(compatible)}, skipped={len(skipped)})"
+    )
+    return info
+
+
 def train_segmentation(args, rows):
     parts = split(rows, args.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -531,6 +576,7 @@ def train_segmentation(args, rows):
         for k, ds in datasets.items()
     }
     model = MangaSegNet(num_classes=len(SEG_CLASSES)).to(device)
+    init_info = _load_init_checkpoint(model, args.init_checkpoint, device) if args.init_checkpoint else None
     opt = torch.optim.AdamW(model.parameters(), lr=5e-4, weight_decay=1e-4)
     # Slightly downweight dominant background class so small text/bubbles learn fast
     class_weights = torch.ones(len(SEG_CLASSES), device=device)
@@ -637,6 +683,7 @@ def train_segmentation(args, rows):
         "held_out_test_loss": test_loss,
         "held_out_test_tiles": test_count,
         "held_out_metrics": iou_report,
+        "init_checkpoint": init_info,
         "checkpoint": str(ckpt_path),
         "test_status": "EVALUATED_SEGMENTATION_IOU",
     }
@@ -656,6 +703,11 @@ def main():
     a.add_argument("--batch-size", type=int, default=4)
     a.add_argument("--size", type=int, default=256)
     a.add_argument("--seed", type=int, default=42)
+    a.add_argument(
+        "--init-checkpoint",
+        default="",
+        help="Optional MangaSegNet-v1 .pt checkpoint to initialize/fine-tune from (segmentation mode)",
+    )
     args = a.parse_args()
 
     if args.size < 16 or args.size % 16:

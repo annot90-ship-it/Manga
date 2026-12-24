@@ -16,6 +16,7 @@ import {
   Film,
   GraduationCap,
   Library,
+  Loader2,
   Maximize2,
   Mic,
   Minimize2,
@@ -28,6 +29,7 @@ import {
   ScanText,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Type,
@@ -163,6 +165,13 @@ import {
   type CatalogModalTab,
 } from './DictionaryAndWindowsModal';
 import { importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
+import {
+  runSemanticCheck,
+  semanticIssueLabel,
+  semanticRoleLabel,
+  semanticRoleToGender,
+  type SemanticBlockSuggestion,
+} from '../utils/semanticPhraseCheck';
 import { WindowShapePreview } from './WindowShapePreview';
 import {
   analyzeDialogueLine,
@@ -547,6 +556,24 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
     currentBbox: { x0: number; y0: number; x1: number; y1: number };
     didMove: boolean;
   } | null>(null);
+
+  const [semanticBusy, setSemanticBusy] = useState(false);
+  const [semanticMeta, setSemanticMeta] = useState<{
+    mode: 'llm' | 'offline';
+    fallbackReason?: string;
+    checkedCount: number;
+  } | null>(null);
+  const [semanticSuggestions, setSemanticSuggestions] = useState<
+    Record<number, SemanticBlockSuggestion>
+  >({});
+  const semanticAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    semanticAbortRef.current?.abort();
+    setSemanticBusy(false);
+    setSemanticMeta(null);
+    setSemanticSuggestions({});
+  }, [activePage?.id]);
 
   useEffect(() => subscribeCorrections(() => setCorrectionsDb(loadCorrectionsDb())), []);
   useEffect(() => {
@@ -2404,6 +2431,80 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
       }
       return nextResult;
     });
+  };
+
+  const handleDismissSemanticSuggestion = (blockId: number) => {
+    setSemanticSuggestions((prev) => {
+      if (!(blockId in prev)) return prev;
+      const next = { ...prev };
+      delete next[blockId];
+      return next;
+    });
+  };
+
+  const handleRunSemanticCheck = async () => {
+    const blocks = ocrResultRef.current?.groupedBlocks ?? [];
+    if (blocks.length === 0 || semanticBusy) return;
+    semanticAbortRef.current?.abort();
+    const controller = new AbortController();
+    semanticAbortRef.current = controller;
+    setSemanticBusy(true);
+    try {
+      const result = await runSemanticCheck(blocks, controller.signal);
+      const map: Record<number, SemanticBlockSuggestion> = {};
+      for (const s of result.suggestions) {
+        map[s.blockId] = s;
+      }
+      setSemanticSuggestions(map);
+      setSemanticMeta({
+        mode: result.mode,
+        fallbackReason: result.fallbackReason,
+        checkedCount: result.checkedCount,
+      });
+    } catch (err) {
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        setSemanticMeta({
+          mode: 'offline',
+          fallbackReason: 'Не удалось выполнить смысловую проверку.',
+          checkedCount: blocks.length,
+        });
+      }
+    } finally {
+      if (semanticAbortRef.current === controller) {
+        semanticAbortRef.current = null;
+      }
+      setSemanticBusy(false);
+    }
+  };
+
+  const handleApplySemanticText = (suggestion: SemanticBlockSuggestion) => {
+    const prevRes = ocrResultRef.current;
+    if (!prevRes) return;
+    const nextText = suggestion.suggestedText.trim();
+    if (!nextText) return;
+    const nextBlocks = prevRes.groupedBlocks.map((b) =>
+      b.id === suggestion.blockId ? { ...b, text: nextText } : b
+    );
+    const nextResult: OcrRunResult = { ...prevRes, groupedBlocks: nextBlocks };
+    persistOcrResultNow(nextResult);
+    syncActivePageSnapshot(nextBlocks);
+    handleDismissSemanticSuggestion(suggestion.blockId);
+  };
+
+  const handleApplySemanticRole = (suggestion: SemanticBlockSuggestion) => {
+    if (!suggestion.suggestedRole) return;
+    handleOverrideBlockGender(
+      suggestion.blockId,
+      semanticRoleToGender(suggestion.suggestedRole)
+    );
+    handleDismissSemanticSuggestion(suggestion.blockId);
+  };
+
+  const handleSkipSemanticBlock = (blockId: number) => {
+    handleRemoveQueueBlock(blockId);
+    // Queue IDs shift after deletion, so clear pending stale suggestion badges.
+    setSemanticSuggestions({});
+    setSemanticMeta(null);
   };
 
   const persistOcrResultNow = (nextResult: OcrRunResult) => {
@@ -4572,6 +4673,20 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleRunSemanticCheck()}
+              disabled={!ocrResult?.groupedBlocks.length || semanticBusy}
+              title="Проверить смысл фраз, опечатки, обрезанный текст и шумы перед озвучкой"
+              className="flex items-center gap-1 rounded border border-[#A855F7]/50 bg-[#A855F7]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#D8B4FE] hover:bg-[#A855F7]/30 disabled:opacity-40"
+            >
+              {semanticBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              <span>Смысл</span>
+            </button>
             {isTrainingMode && (
               <button
                 type="button"
@@ -4603,6 +4718,35 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
             </button>
           </div>
         </div>
+
+        {semanticMeta && (
+          <div className="mt-2 flex shrink-0 items-start justify-between gap-2 rounded-lg border border-[#A855F7]/30 bg-[#A855F7]/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-[#E9D5FF]">
+            <div className="min-w-0">
+              <div className="font-semibold">
+                {semanticMeta.mode === 'llm' ? 'Смысловая проверка (ИИ)' : 'Быстрая проверка (офлайн)'}:{' '}
+                {Object.keys(semanticSuggestions).length > 0
+                  ? `замечаний ${Object.keys(semanticSuggestions).length} из ${semanticMeta.checkedCount}`
+                  : `всё выглядит чисто (${semanticMeta.checkedCount})`}
+              </div>
+              {semanticMeta.fallbackReason && (
+                <div className="mt-0.5 text-[10px] text-[#C4B5FD]/90">
+                  {semanticMeta.fallbackReason}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSemanticMeta(null);
+                setSemanticSuggestions({});
+              }}
+              aria-label="Скрыть результаты смысловой проверки"
+              className="shrink-0 rounded p-0.5 text-[#C4B5FD] hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div ref={queueContainerRef} className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
           {!ocrResult || ocrResult.groupedBlocks.length === 0 ? (
@@ -4734,8 +4878,8 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               }
 
               return (
+                <React.Fragment key={block.id}>
                 <div
-                  key={block.id}
                   ref={(el) => {
                     if (el) queueItemRefs.current.set(block.id, el);
                     else queueItemRefs.current.delete(block.id);
@@ -4854,6 +4998,74 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {semanticSuggestions[block.id] && (() => {
+                  const s = semanticSuggestions[block.id];
+                  const hasTextFix = s.suggestedText.trim() !== block.text.trim();
+                  return (
+                    <div
+                      className="ml-6 space-y-1 rounded-b-lg border border-t-0 border-[#A855F7]/30 bg-[#151326] px-2.5 py-1.5 text-[10.5px] text-[#E2E8F0]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {s.issues.map((issue) => (
+                            <span
+                              key={issue}
+                              className="rounded bg-[#A855F7]/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#D8B4FE]"
+                            >
+                              {semanticIssueLabel(issue)}
+                            </span>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDismissSemanticSuggestion(block.id)}
+                          aria-label="Скрыть подсказку"
+                          className="rounded p-0.5 text-[#94A3B8] hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                      {s.reason && (
+                        <div className="text-[10px] leading-snug text-[#94A3B8]">{s.reason}</div>
+                      )}
+                      {hasTextFix && (
+                        <div className="rounded border border-[#243044] bg-[#0B0F17] px-2 py-1 text-[10.5px] text-[#86EFAC]">
+                          {s.suggestedText}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {hasTextFix && (
+                          <button
+                            type="button"
+                            onClick={() => handleApplySemanticText(s)}
+                            className="rounded bg-[#10B981]/20 px-2 py-0.5 text-[10px] font-semibold text-[#6EE7B7] hover:bg-[#10B981]/35"
+                          >
+                            Применить правку
+                          </button>
+                        )}
+                        {s.suggestedRole && (
+                          <button
+                            type="button"
+                            onClick={() => handleApplySemanticRole(s)}
+                            className="rounded bg-[#38BDF8]/20 px-2 py-0.5 text-[10px] font-semibold text-[#7DD3FC] hover:bg-[#38BDF8]/35"
+                          >
+                            Роль: {semanticRoleLabel(s.suggestedRole)}
+                          </button>
+                        )}
+                        {s.skipRecommended && (
+                          <button
+                            type="button"
+                            onClick={() => handleSkipSemanticBlock(block.id)}
+                            className="rounded bg-[#EF4444]/20 px-2 py-0.5 text-[10px] font-semibold text-[#FCA5A5] hover:bg-[#EF4444]/35"
+                          >
+                            Пропустить
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+                </React.Fragment>
               );
             })
           )}
