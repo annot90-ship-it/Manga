@@ -4,8 +4,10 @@ import {
   BookOpen,
   BrainCircuit,
   CheckCircle2,
+  CircleHelp,
   Film,
   HardDrive,
+  Keyboard,
   RefreshCw,
   ScanText,
   Trash2,
@@ -323,34 +325,89 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
             <h2 className="text-base font-semibold text-white">Чтение и отображение</h2>
-            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <p className="mt-1 text-xs text-[#94A3B8]">
+              Управляют отображением субтитров, подсветки и автопрокрутки во время чтения.
+            </p>
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
-                <span>Автопрокрутка при озвучке</span>
+                <span>
+                  <span className="block font-medium">Автопрокрутка при озвучке</span>
+                  <span className="text-[10px] text-[#94A3B8]">Плавно переносит экран к следующей озвучиваемой реплике</span>
+                </span>
                 <input
                   type="checkbox"
                   checked={settings.autoScrollEnabled}
                   onChange={(e) => update('autoScrollEnabled', e.target.checked)}
-                  className="h-4 w-4 accent-[#2563EB]"
+                  className="h-4 w-4 shrink-0 accent-[#2563EB]"
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
-                <span>Показывать субтитры</span>
+                <span>
+                  <span className="block font-medium">Показывать субтитры</span>
+                  <span className="text-[10px] text-[#94A3B8]">Отображает текст текущей реплики внизу экрана</span>
+                </span>
                 <input
                   type="checkbox"
                   checked={settings.showSubtitles}
                   onChange={(e) => update('showSubtitles', e.target.checked)}
-                  className="h-4 w-4 accent-[#2563EB]"
+                  className="h-4 w-4 shrink-0 accent-[#2563EB]"
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
-                <span>Подсвечивать активную реплику</span>
+                <span>
+                  <span className="block font-medium">Подсвечивать активную реплику</span>
+                  <span className="text-[10px] text-[#94A3B8]">Если выключено, автопереход не окрашивает окно в синий цвет</span>
+                </span>
                 <input
                   type="checkbox"
                   checked={settings.highlightCurrentLine}
                   onChange={(e) => update('highlightCurrentLine', e.target.checked)}
-                  className="h-4 w-4 accent-[#2563EB]"
+                  className="h-4 w-4 shrink-0 accent-[#2563EB]"
                 />
               </label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#243044] bg-[#0B0F17] px-3.5 py-3 text-xs text-[#E2E8F0]">
+                <span>
+                  <span className="block font-medium">Автосохранение захваченных снимков</span>
+                  <span className="text-[10px] text-[#94A3B8]">Автоматически добавляет снимки из читалки в раздел «Сохранённое»</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoSaveCapturedImages}
+                  onChange={(e) => update('autoSaveCapturedImages', e.target.checked)}
+                  className="h-4 w-4 shrink-0 accent-[#2563EB]"
+                />
+              </label>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[#243044] bg-[#161E2E] p-5">
+            <div className="flex items-center gap-2 text-base font-semibold text-white">
+              <Keyboard className="h-4 w-4 text-[#60A5FA]" />
+              <h2>Горячие клавиши и управление</h2>
+            </div>
+            <div className="mt-3 space-y-2 text-xs text-[#CBD5E1]">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <span>Запуск / пауза выбранной реплики из очереди</span>
+                <kbd className="shrink-0 rounded border border-[#334155] bg-[#161E2E] px-2 py-1 font-mono text-[10.5px]">
+                  Enter / Space
+                </kbd>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <span>Изменение масштаба страницы</span>
+                <kbd className="shrink-0 rounded border border-[#334155] bg-[#161E2E] px-2 py-1 font-mono text-[10.5px]">
+                  Ctrl + колесо мыши
+                </kbd>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <span>Офлайн голосовой набор в чате Manga AI</span>
+                <kbd className="shrink-0 rounded border border-[#334155] bg-[#161E2E] px-2 py-1 font-mono text-[10.5px]">
+                  Значок микрофона
+                </kbd>
+              </div>
+              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3 text-[11px] leading-relaxed text-[#94A3B8]">
+                <CircleHelp className="mr-1.5 inline h-3.5 w-3.5 text-[#60A5FA]" />
+                Это встроенные сочетания интерфейса — здесь они приведены как справка.
+              </div>
             </div>
           </section>
 

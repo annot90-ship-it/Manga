@@ -15,7 +15,6 @@ import {
   fetchOfflineSttStatus,
   getOfflineSttModelState,
   onOfflineSttModelStateChange,
-  preloadOfflineSttModel,
   requestInstallOfflineSttModel,
   startOfflineDictation,
   type OfflineDictationSession,
@@ -318,9 +317,6 @@ export const MangaAIWorkspace: React.FC<MangaAIWorkspaceProps> = ({
     try {
       const next = await fetchOfflineSttStatus();
       setSttStatus(next);
-      if ((next.installed || next.cachedInBrowser) && !next.downloading && !next.extracting) {
-        void preloadOfflineSttModel();
-      }
       return next;
     } catch {
       return null;

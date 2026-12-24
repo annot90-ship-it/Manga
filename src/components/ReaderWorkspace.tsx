@@ -4554,49 +4554,6 @@ export const ReaderWorkspace: React.FC<ReaderWorkspaceProps> = ({
               </span>
             </div>
           </div>
-
-          <div className="pt-0.5">
-            <div className="text-[11px] text-[#94A3B8]">Размер шрифта:</div>
-            <div className="mt-1 flex items-center gap-2.5">
-              <input
-                type="range"
-                aria-label="Размер шрифта субтитров"
-                min="12"
-                max="32"
-                step="1"
-                value={settings.subtitleFontSize}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    ...settings,
-                    subtitleFontSize: parseInt(e.target.value, 10),
-                  })
-                }
-                className="min-w-0 flex-1 accent-[#2563EB]"
-              />
-              <span className="font-mono-tabular w-10 text-right text-xs font-semibold text-white">
-                {settings.subtitleFontSize}px
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-0.5">
-            <span className="text-[11px] text-[#94A3B8]">Цвет текста:</span>
-            <label className="relative flex h-6 w-12 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-[#334155] shadow-xs">
-              <span
-                className="h-full w-full"
-                style={{ backgroundColor: settings.subtitleColor }}
-              />
-              <input
-                type="color"
-                aria-label="Цвет текста субтитров"
-                value={settings.subtitleColor}
-                onChange={(e) =>
-                  onUpdateSettings({ ...settings, subtitleColor: e.target.value })
-                }
-                className="absolute inset-0 cursor-pointer opacity-0"
-              />
-            </label>
-          </div>
         </div>
       </div>
       )}

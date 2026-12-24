@@ -5,33 +5,28 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CircleHelp,
   Download,
   FolderSearch,
   Gauge,
   HelpCircle,
-  Keyboard,
   Layers3,
-  Mic,
   PenTool,
   RefreshCw,
   Save,
   ScanLine,
   ScanText,
-  Settings2,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   Upload,
-  Volume2,
   X,
 } from 'lucide-react';
 import type { AppSettings, ComicSeries, ModelReadinessItem, OcrGroupedBlock } from '../types/manga';
 import { loadMangaAiMemory, mergeMangaAiMemory, saveMangaAiMemory } from '../utils/mangaAiMemoryStore';
 import { importCorrectionsJsonText } from '../utils/ocrCorrectionsStore';
 import { flushMangaAiUnifiedStore, readMangaAiData, writeMangaAiData } from '../utils/mangaAiUnifiedStore';
-import { createMangaAiAnnotationPack, downloadMangaAiAnnotationPack, importMangaAiAnnotationPack } from '../utils/mangaAiAnnotationPack';
+import { createMangaAiAnnotationPack, downloadMangaAiAnnotationPack, importMangaAiAnnotationPack, type MangaAiPackAnnotation } from '../utils/mangaAiAnnotationPack';
 import {
   VISUAL_SEG_META,
   fetchVisualModelStatus,
@@ -47,11 +42,14 @@ import {
 } from '../utils/canvasCompositor';
 import {
   applyFrameGeometryMargins,
+  buildPageSnapshotKey,
   extractFrameFingerprintFromCanvas,
+  findPageSnapshot,
   FRAME_SHAPE_LABELS,
   getUserLearnedWordSet,
   loadCorrectionsDb,
   matchStrictBehaviorTemplate,
+  normalizePageTitle,
   recordFrameTemplate,
   persistCorrectionsToServer,
   recordTextCorrection,
@@ -63,6 +61,7 @@ import {
   DEFAULT_MIN_NEIGHBOR_GAP_PX,
   type FrameShape,
   type FrameTemplateRole,
+  type OcrCorrectionsDatabase,
 } from '../utils/ocrCorrectionsStore';
 import {
   expandBboxToEnclosingFrame,
@@ -82,11 +81,7 @@ interface BubbleTrainingWorkspaceProps {
 type WorkspaceSection =
   | 'clouds'
   | 'frames'
-  | 'ocr'
   | 'dictionaries'
-  | 'voice'
-  | 'hotkeys'
-  | 'extras'
   | 'training';
 
 type CloudSubMode = 'scanner' | 'manual' | 'examples';
@@ -261,13 +256,98 @@ const WINDOW_TYPES: {
 const SECTIONS: { id: WorkspaceSection; label: string; icon: React.ReactNode }[] = [
   { id: 'clouds', label: 'Облачка', icon: <ScanLine className="h-3.5 w-3.5" /> },
   { id: 'frames', label: 'Рамки', icon: <Square className="h-3.5 w-3.5" /> },
-  { id: 'ocr', label: 'OCR', icon: <ScanText className="h-3.5 w-3.5" /> },
   { id: 'dictionaries', label: 'Словари', icon: <BookOpen className="h-3.5 w-3.5" /> },
-  { id: 'voice', label: 'Озвучка', icon: <Volume2 className="h-3.5 w-3.5" /> },
-  { id: 'hotkeys', label: 'Горячие клавиши', icon: <Keyboard className="h-3.5 w-3.5" /> },
-  { id: 'extras', label: 'Дополнения', icon: <Settings2 className="h-3.5 w-3.5" /> },
   { id: 'training', label: 'Модель ИИ', icon: <Gauge className="h-3.5 w-3.5" /> },
 ];
+
+function mapFrameKindToTrainingKind(frameKind?: OcrGroupedBlock['frameKind']): ManualAnnotationKind {
+  switch (frameKind) {
+    case 'spiky':
+      return 'spiky_bubble';
+    case 'rect_box':
+    case 'dark_box':
+      return 'narrator_panel';
+    case 'title_banner':
+      return 'system_panel';
+    case 'floating_caption':
+      return 'free_text';
+    case 'speech':
+    default:
+      return 'speech_bubble';
+  }
+}
+
+function getBoxFromPoly(poly: Array<[number, number]>) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of poly) {
+    if (x < x0) x0 = x;
+    if (y < y0) y0 = y;
+    if (x > x1) x1 = x;
+    if (y > y1) y1 = y;
+  }
+  return { x0, y0, x1, y1 };
+}
+
+function boxesOverlapRatio(
+  a: { x0: number; y0: number; x1: number; y1: number },
+  b: { x0: number; y0: number; x1: number; y1: number }
+): number {
+  const ix0 = Math.max(a.x0, b.x0);
+  const iy0 = Math.max(a.y0, b.y0);
+  const ix1 = Math.min(a.x1, b.x1);
+  const iy1 = Math.min(a.y1, b.y1);
+  if (ix1 <= ix0 || iy1 <= iy0) return 0;
+  const inter = (ix1 - ix0) * (iy1 - iy0);
+  const areaA = Math.max(1, (a.x1 - a.x0) * (a.y1 - a.y0));
+  const areaB = Math.max(1, (b.x1 - b.x0) * (b.y1 - b.y0));
+  return inter / Math.min(areaA, areaB);
+}
+
+function isTrainableSnapshotBlock(block: OcrGroupedBlock): boolean {
+  if (!block.text || !block.text.trim()) return false;
+  if (Array.isArray(block.contourPolygon) && block.contourPolygon.length >= 3) return true;
+  if (block.bbox && block.bbox.x1 > block.bbox.x0 + 2 && block.bbox.y1 > block.bbox.y0 + 2) return true;
+  return false;
+}
+
+function countValidSnapshotBlocks(db: OcrCorrectionsDatabase): number {
+  let count = 0;
+  for (const snap of Object.values(db.pageSnapshots)) {
+    if (!snap || !Array.isArray(snap.blocks)) continue;
+    for (const block of snap.blocks) {
+      if (isTrainableSnapshotBlock(block)) count += 1;
+    }
+  }
+  return count;
+}
+
+function getSnapshotDimsLabel(pageKey: string): string {
+  const sep = pageKey.lastIndexOf('::');
+  return sep >= 0 ? pageKey.slice(sep + 2) : '';
+}
+
+function inferSplitGroupFromFilename(fileName: string): string {
+  const base = normalizePageTitle(fileName);
+  const stripped = base
+    .replace(/\b(стр|страница|page|ch|chapter|глава|гл)\s*\d+\b/gi, '')
+    .replace(/\s+\d+$/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  return `uploaded-${stripped || base.replace(/\s+/g, '-') || 'manga'}`;
+}
+
+interface UploadedSnapshotFile {
+  id: string;
+  fileName: string;
+  title: string;
+  size: number;
+  splitGroup: string;
+  objectUrl: string;
+}
 
 function clampBox(
   box: { x0: number; y0: number; x1: number; y1: number },
@@ -507,6 +587,9 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [visualTestResult, setVisualTestResult] = useState<VisualSegmentationResult | null>(null);
   const onnxFileInputRef = useRef<HTMLInputElement | null>(null);
   const packFileInputRef = useRef<HTMLInputElement | null>(null);
+  const snapshotImagesInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadedSnapshotFiles, setUploadedSnapshotFiles] = useState<UploadedSnapshotFile[]>([]);
+  const uploadedSnapshotUrlsRef = useRef<string[]>([]);
   const [packImportBusy, setPackImportBusy] = useState(false);
   const [packImportMode, setPackImportMode] = useState<'merge' | 'replace'>('merge');
   const [packImportMessage, setPackImportMessage] = useState('');
@@ -514,6 +597,42 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
   const [exportOnnxBusy, setExportOnnxBusy] = useState(false);
   const [exportOnnxMessage, setExportOnnxMessage] = useState('');
   const [showGuide, setShowGuide] = useState(true);
+
+  useEffect(() => {
+    return () => {
+      for (const url of uploadedSnapshotUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      uploadedSnapshotUrlsRef.current = [];
+    };
+  }, []);
+
+  const allAvailableSeries = useMemo<ComicSeries[]>(() => {
+    if (!uploadedSnapshotFiles.length) return seriesList;
+    const byGroup = new Map<string, UploadedSnapshotFile[]>();
+    for (const item of uploadedSnapshotFiles) {
+      const list = byGroup.get(item.splitGroup) ?? [];
+      list.push(item);
+      byGroup.set(item.splitGroup, list);
+    }
+    const extra: ComicSeries[] = [...byGroup.entries()].map(([groupId, items]) => ({
+      id: groupId,
+      title: groupId.replace(/^uploaded-/, '') || 'Загруженные страницы',
+      nativeTitle: '',
+      origin: 'custom',
+      originLabel: 'Загружено для обучения',
+      direction: 'vertical',
+      defaultLang: 'rus',
+      description: '',
+      pages: items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        imageSrc: item.objectUrl,
+        caption: item.fileName,
+      })),
+    }));
+    return [...seriesList, ...extra];
+  }, [seriesList, uploadedSnapshotFiles]);
 
   const scanAbortRef = useRef<AbortController | null>(null);
   const selectedSourceRef = useRef<{ pageId: string; source: CanvasTileSet } | null>(null);
@@ -600,19 +719,60 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         });
       }
     }
+    const ocrSnapshotBlocksCount = countValidSnapshotBlocks(correctionsDb);
+    const availablePageTitlesMap = new Map<string, string[]>();
+    for (const s of allAvailableSeries) {
+      for (const p of s.pages) {
+        const norm = normalizePageTitle(p.title);
+        const list = availablePageTitlesMap.get(norm) ?? [];
+        list.push(s.id);
+        availablePageTitlesMap.set(norm, list);
+      }
+    }
+    const matchedSnapshotSeriesIds = new Set<string>();
+    const snapshotItems = Object.values(correctionsDb.pageSnapshots)
+      .filter((snap) => snap && Array.isArray(snap.blocks))
+      .map((snap) => {
+        const rawTitle = snap.pageTitle || snap.pageKey.split('::')[0] || 'page';
+        const norm = normalizePageTitle(rawTitle);
+        const matchedSeries = availablePageTitlesMap.get(norm) ?? [];
+        const matched = matchedSeries.length > 0;
+        const blockCount = snap.blocks.filter(isTrainableSnapshotBlock).length;
+        if (matched && blockCount > 0) {
+          for (const sid of matchedSeries) matchedSnapshotSeriesIds.add(sid);
+        }
+        return {
+          pageKey: snap.pageKey,
+          pageTitle: rawTitle,
+          dims: getSnapshotDimsLabel(snap.pageKey),
+          blockCount,
+          matched,
+        };
+      })
+      .sort((a, b) => a.pageTitle.localeCompare(b.pageTitle, 'ru'));
+
+    const matchedSnapshotPagesCount = snapshotItems.filter((item) => item.matched && item.blockCount > 0).length;
+    const missingSnapshotPagesCount = snapshotItems.filter((item) => !item.matched && item.blockCount > 0).length;
     const groups = [...groupMap.values()].sort((a, b) => b.count - a.count);
+    const totalSeriesIds = new Set([...groupMap.keys(), ...matchedSnapshotSeriesIds]);
     return {
       groups,
       groupCount: groups.length,
+      combinedGroupCount: totalSeriesIds.size,
       pagesCount: pages.size,
       totalAnnotations: manualAnnotations.length,
       exportableCount,
-      ocrSnapshotsCount: Object.keys(correctionsDb.pageSnapshots).length,
+      ocrSnapshotsCount: snapshotItems.length,
+      ocrSnapshotBlocksCount,
+      matchedSnapshotPagesCount,
+      missingSnapshotPagesCount,
+      snapshotItems,
+      totalTrainableCount: manualAnnotations.length + ocrSnapshotBlocksCount,
       ocrRulesCount: correctionsDb.textRules.length,
       templatesCount: learnedTemplates.length,
       ignoredCount: correctionsDb.ignoredRegions.length,
     };
-  }, [manualAnnotations, seriesList, correctionsDb, learnedTemplates.length]);
+  }, [manualAnnotations, allAvailableSeries, correctionsDb, learnedTemplates.length]);
 
   // Reset scope when series changes
   useEffect(() => {
@@ -1308,8 +1468,35 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     }
   };
 
-  const buildManualAnnotationPackPayload = async () => {
-    const pageIds = [...new Set(manualAnnotations.map((item) => item.pageId))];
+  const buildManualAnnotationPackPayload = async (options?: {
+    manualList?: ManualAnnotation[];
+    corrections?: OcrCorrectionsDatabase;
+    includeSnapshots?: boolean;
+    onlySnapshots?: boolean;
+    extraSeries?: ComicSeries[];
+  }) => {
+    const activeManualList = options?.onlySnapshots ? [] : (options?.manualList ?? manualAnnotations);
+    const activeCorrections = options?.corrections ?? correctionsDb;
+    const includeSnapshots = options?.includeSnapshots !== false;
+    const sourceSeries = options?.extraSeries ?? allAvailableSeries;
+
+    const candidatePageIds = new Set<string>(activeManualList.map((item) => item.pageId));
+    if (includeSnapshots && Object.keys(activeCorrections.pageSnapshots).length > 0) {
+      const normalizedSnapTitles = new Set(
+        Object.values(activeCorrections.pageSnapshots)
+          .filter((snap) => snap?.blocks?.some(isTrainableSnapshotBlock))
+          .map((snap) => normalizePageTitle(snap.pageTitle || snap.pageKey.split('::')[0]))
+      );
+      for (const s of sourceSeries) {
+        for (const p of s.pages) {
+          if (normalizedSnapTitles.has(normalizePageTitle(p.title))) {
+            candidatePageIds.add(p.id);
+          }
+        }
+      }
+    }
+
+    const manualPageIdSet = new Set(activeManualList.map((item) => item.pageId));
     const images: Array<{
       id: string;
       file_name: string;
@@ -1318,23 +1505,98 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       split_group: string;
       data_url: string;
     }> = [];
+    const snapshotAnnotations: MangaAiPackAnnotation[] = [];
     let totalImageBytes = 0;
-    for (const pageId of pageIds) {
-      const pageSeries = seriesList.find((series) =>
+
+    for (const pageId of candidatePageIds) {
+      const pageSeries = sourceSeries.find((series) =>
         series.pages.some((item) => item.id === pageId)
       );
       const page = pageSeries?.pages.find((item) => item.id === pageId);
       if (!page || !pageSeries) continue;
       const response = await fetch(page.imageSrc);
-      if (!response.ok) throw new Error(`Не удалось загрузить страницу ${page.title}`);
+      if (!response.ok) {
+        if (manualPageIdSet.has(pageId)) {
+          throw new Error(`Не удалось загрузить страницу ${page.title}`);
+        }
+        continue;
+      }
       const blob = await response.blob();
-      totalImageBytes += blob.size;
-      if (totalImageBytes > 60 * 1024 * 1024) {
-        throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельными файлами.');
+      if (totalImageBytes + blob.size > 60 * 1024 * 1024) {
+        if (manualPageIdSet.has(pageId)) {
+          throw new Error('Пакет изображений превышает 60 МБ. Экспортируйте главы отдельными файлами.');
+        }
+        break;
       }
       const bitmap = await createImageBitmap(blob);
       const width = bitmap.width;
       const height = bitmap.height;
+
+      const pageSnapAnnotations: MangaAiPackAnnotation[] = [];
+      if (includeSnapshots) {
+        const snap = findPageSnapshot(
+          activeCorrections,
+          buildPageSnapshotKey(page.title, width, height)
+        );
+        if (snap && Array.isArray(snap.blocks) && snap.blocks.length > 0) {
+          const manualBoxes = activeManualList
+            .filter((item) => item.pageId === page.id)
+            .map((item) =>
+              getBoxFromPoly(
+                item.polygon.map(([x, y]) => [
+                  Math.max(0, Math.min(width, x * width)),
+                  Math.max(0, Math.min(height, y * height)),
+                ])
+              )
+            );
+          const safePageId = page.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+          for (let i = 0; i < snap.blocks.length; i += 1) {
+            const block = snap.blocks[i];
+            if (!isTrainableSnapshotBlock(block)) continue;
+            const rawPoly: Array<[number, number]> =
+              Array.isArray(block.contourPolygon) && block.contourPolygon.length >= 3
+                ? block.contourPolygon.map((pt) => [
+                    Math.max(0, Math.min(width, pt.x)),
+                    Math.max(0, Math.min(height, pt.y)),
+                  ])
+                : block.bbox
+                  ? [
+                      [Math.max(0, Math.min(width, block.bbox.x0)), Math.max(0, Math.min(height, block.bbox.y0))],
+                      [Math.max(0, Math.min(width, block.bbox.x1)), Math.max(0, Math.min(height, block.bbox.y0))],
+                      [Math.max(0, Math.min(width, block.bbox.x1)), Math.max(0, Math.min(height, block.bbox.y1))],
+                      [Math.max(0, Math.min(width, block.bbox.x0)), Math.max(0, Math.min(height, block.bbox.y1))],
+                    ]
+                  : [];
+            if (rawPoly.length < 3) continue;
+            const box = getBoxFromPoly(rawPoly);
+            if (box.x1 <= box.x0 + 2 || box.y1 <= box.y0 + 2) continue;
+            if (manualBoxes.some((mb) => boxesOverlapRatio(mb, box) >= 0.45)) continue;
+            const blockId = Number.isFinite(block.id) ? block.id : i + 1;
+            pageSnapAnnotations.push({
+              id: `ocr-snap-${safePageId}-${blockId}`,
+              image_id: page.id,
+              kind: mapFrameKindToTrainingKind(block.frameKind),
+              polygon: rawPoly,
+              text: block.text.trim(),
+              confirmed_by_user: true,
+              source_kind: 'user_correction',
+              source_reference: `OCR snapshot (${snap.pageKey})`,
+              speaker:
+                block.gender === 'neutral'
+                  ? { kind: 'narrator', id: null, status: 'confirmed' }
+                  : { kind: 'unknown', id: null, status: 'unknown' },
+              person: { id: null, status: 'unknown', age_category: 'unknown' },
+            });
+          }
+        }
+      }
+
+      if (!manualPageIdSet.has(pageId) && pageSnapAnnotations.length === 0) {
+        bitmap.close();
+        continue;
+      }
+
+      totalImageBytes += blob.size;
       let imageBlob = blob;
       if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) {
         const canvas = document.createElement('canvas');
@@ -1370,9 +1632,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         split_group: pageSeries.id,
         data_url: await blobToDataUrl(imageBlob),
       });
+      snapshotAnnotations.push(...pageSnapAnnotations);
     }
+
     const imageById = new Map(images.map((item) => [item.id, item]));
-    const annotations = manualAnnotations.flatMap((item) => {
+    const manualPackAnnotations = activeManualList.flatMap((item) => {
       const image = imageById.get(item.pageId);
       if (!image) return [];
       return [
@@ -1405,27 +1669,33 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         },
       ];
     });
+    const annotations = [...manualPackAnnotations, ...snapshotAnnotations];
     return {
       images,
       annotations,
+      manualCount: manualPackAnnotations.length,
+      snapshotCount: snapshotAnnotations.length,
       splitGroupCount: new Set(images.map((item) => item.split_group)).size,
     };
   };
 
   const syncAllManualAnnotationsToDataset = async () => {
-    if (!manualAnnotations.length) {
-      setPackImportMessage('Пока нет ручных полигонов. Сначала разметьте области во вкладке «Облачка → Ручная разметка».');
-      setAnnotationStatus('Сначала добавьте хотя бы одну ручную область на странице.');
+    if (!manualAnnotations.length && !localDatasetStats.ocrSnapshotBlocksCount) {
+      setPackImportMessage('Пока нет ни ручных полигонов, ни снимков OCR с блоками. Просканируйте страницу или разметьте области во вкладке «Облачка → Ручная разметка».');
+      setAnnotationStatus('Сначала добавьте хотя бы одну ручную область или сохраните снимок OCR.');
       return;
     }
     setSyncDatasetBusy(true);
-    setPackImportMessage('Отправка всей подтверждённой разметки в датасет нейросети (объединение без потери старых)…');
-    setAnnotationStatus('Синхронизация всех областей с датасетом нейросети…');
+    setPackImportMessage('Отправка ручной разметки и снимков OCR в датасет нейросети (объединение без потери старых)…');
+    setAnnotationStatus('Синхронизация разметки и снимков OCR с датасетом нейросети…');
     try {
       await flushMangaAiUnifiedStore();
-      const { images, annotations, splitGroupCount } = await buildManualAnnotationPackPayload();
+      const { images, annotations, manualCount, snapshotCount, splitGroupCount } =
+        await buildManualAnnotationPackPayload({ includeSnapshots: true });
       if (!images.length || !annotations.length) {
-        throw new Error('Исходные страницы для разметки не найдены в текущей библиотеке. Откройте эти серии в библиотеке и повторите отправку.');
+        throw new Error(
+          'Исходные картинки для снимков OCR пока не добавлены. Нажмите «Добавить исходные страницы» прямо здесь и выберите нужные файлы.'
+        );
       }
       const pack = createMangaAiAnnotationPack(images, annotations);
       const response = await fetch('/api/manga-ai/training/import-pack', {
@@ -1449,7 +1719,7 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
       const readyNote = result.dataset?.readyForTraining
         ? 'Датасет готов к обучению!'
         : `Нужно ещё ${Math.max(0, minGroups - groupsNow)} разных серий (сейчас ${groupsNow}/${minGroups}).`;
-      const msg = `В датасет отправлено (объединено, старые данные сохранены): всего ${result.totalRows ?? annotations.length} областей (+${result.addedRows ?? 0} новых), серий: ${groupsNow}/${minGroups}. ${readyNote}`;
+      const msg = `В датасет отправлено (ручных: ${manualCount}, из снимков OCR: ${snapshotCount}): всего ${result.totalRows ?? annotations.length} областей (+${result.addedRows ?? 0} новых), серий: ${groupsNow}/${minGroups}. ${readyNote}`;
       setPackImportMessage(msg);
       setAnnotationStatus(msg);
     } catch (error) {
@@ -1463,17 +1733,18 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
 
   const exportManualAnnotations = async () => {
     try {
-      const { images, annotations, splitGroupCount } = await buildManualAnnotationPackPayload();
+      const { images, annotations, manualCount, snapshotCount, splitGroupCount } =
+        await buildManualAnnotationPackPayload({ includeSnapshots: true });
       if (!images.length || !annotations.length) {
-        throw new Error('Исходные страницы для разметки не найдены в текущей библиотеке.');
+        throw new Error('Исходные страницы для разметки и снимков OCR не найдены в текущей библиотеке.');
       }
       downloadMangaAiAnnotationPack(images, annotations);
       const groupNote =
         splitGroupCount < 3
-          ? ` Независимых манг (split_group): ${splitGroupCount} из 3 — добавьте разметку ещё из ${3 - splitGroupCount}.`
+          ? ` Независимых манг (split_group): ${splitGroupCount} из 3 — добавьте данные ещё из ${3 - splitGroupCount}.`
           : ` Независимых манг (split_group): ${splitGroupCount} — достаточно для обучения.`;
       setAnnotationStatus(
-        `Экспортировано: ${images.length} стр. и ${annotations.length} областей.${groupNote}`
+        `Экспортировано: ${images.length} стр. и ${annotations.length} областей (ручных: ${manualCount}, из снимков OCR: ${snapshotCount}).${groupNote}`
       );
     } catch (error) {
       setAnnotationStatus(error instanceof Error ? error.message : 'Не удалось экспортировать аннотации.');
@@ -1615,27 +1886,168 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
     setPackImportMessage('');
     try {
       const result = await importMangaAiAnnotationPack(file, packImportMode);
-      setManualAnnotations(readManualAnnotations());
-      setCorrectionsDb(loadCorrectionsDb());
-      const training = result.training;
-      const rows = training?.importer?.rows ?? 0;
-      const confirmed = training?.importer?.confirmed ?? 0;
+      const nextManual = readManualAnnotations();
+      const nextCorrections = loadCorrectionsDb();
+      setManualAnnotations(nextManual);
+      setCorrectionsDb(nextCorrections);
+
+      let snapshotTraining: { addedRows?: number; totalRows?: number; dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean } } | null = null;
+      let syncedSnapshotBlocks = 0;
+      const snapshotBlocksTotal = countValidSnapshotBlocks(nextCorrections);
+      if (snapshotBlocksTotal > 0) {
+        try {
+          const snapPayload = await buildManualAnnotationPackPayload({
+            manualList: nextManual,
+            corrections: nextCorrections,
+            includeSnapshots: true,
+            onlySnapshots: true,
+          });
+          if (snapPayload.images.length > 0 && snapPayload.snapshotCount > 0) {
+            const snapPack = createMangaAiAnnotationPack(snapPayload.images, snapPayload.annotations);
+            const snapResp = await fetch('/api/manga-ai/training/import-pack', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
+              body: JSON.stringify(snapPack),
+            });
+            if (snapResp.ok) {
+              snapshotTraining = await snapResp.json();
+              syncedSnapshotBlocks = snapPayload.snapshotCount;
+            }
+          }
+        } catch {
+          // Non-fatal: snapshots are already saved locally and can be synced after loading matching pages
+        }
+      }
+
+      const statusResp = await fetch('/api/manga-ai/training/status');
+      if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
+
+      const training = snapshotTraining ?? result.training;
+      const rows = result.training?.importer?.rows ?? 0;
+      const confirmed = result.training?.importer?.confirmed ?? 0;
       const totalRows = training?.totalRows ?? rows;
       const groups = training?.dataset?.splitGroupCount ?? 0;
       const minGroups = training?.dataset?.minimumSplitGroups ?? 3;
-      const modeLabel = training?.mode === 'merge'
-        ? `объединено (всего: ${totalRows}, новых: ${training?.addedRows ?? rows})`
-        : `заменено (всего: ${totalRows})`;
-      const readyText = training?.dataset?.readyForTraining
-        ? 'Набор готов к обучению.'
-        : `Нужно минимум ${minGroups} независимых манг (split_group), сейчас: ${groups}.`;
-      setPackImportMessage(training
-        ? `Общий пакет Manga AI загружен — ${modeLabel}, подтверждено: ${confirmed}. ${readyText}`
-        : 'Общий набор данных Manga AI импортирован. Обучающие изображения в пакете отсутствуют.');
+      const snapNote = syncedSnapshotBlocks > 0
+        ? ` Из снимков OCR в обучение .onnx добавлено блоков: ${syncedSnapshotBlocks}.`
+        : snapshotBlocksTotal > 0
+          ? ` Найдены снимки OCR (блоков: ${snapshotBlocksTotal}) — нажмите кнопку «Добавить исходные страницы» ниже и выберите файлы страниц, указанные в списке.`
+          : '';
+      if (training) {
+        const modeLabel = result.training?.mode === 'merge' || snapshotTraining
+          ? `объединено (всего: ${totalRows}, новых: ${(result.training?.addedRows ?? 0) + (snapshotTraining?.addedRows ?? 0)})`
+          : `заменено (всего: ${totalRows})`;
+        const readyText = training.dataset?.readyForTraining
+          ? 'Набор готов к обучению.'
+          : `Нужно минимум ${minGroups} независимых манг (split_group), сейчас: ${groups}.`;
+        setPackImportMessage(
+          `Общий пакет Manga AI загружен — ${modeLabel}, подтверждено: ${confirmed + syncedSnapshotBlocks}.${snapNote} ${readyText}`
+        );
+      } else {
+        setPackImportMessage(
+          `Общий набор данных Manga AI импортирован.${snapNote || ' Обучающие изображения в пакете отсутствуют.'}`
+        );
+      }
     } catch (err) {
       setPackImportMessage(err instanceof Error ? err.message : 'Ошибка импорта пакета разметки.');
     } finally {
       setPackImportBusy(false);
+    }
+  };
+
+  const handleUploadSnapshotSourceImages = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (!files.length) return;
+    setSyncDatasetBusy(true);
+    setPackImportMessage('Подбор исходных страниц для снимков OCR и отправка в датасет…');
+    try {
+      const nextItems: UploadedSnapshotFile[] = [...uploadedSnapshotFiles];
+      for (const file of files) {
+        const already = nextItems.some(
+          (item) => item.fileName === file.name && item.size === file.size
+        );
+        if (already) continue;
+        const objectUrl = URL.createObjectURL(file);
+        uploadedSnapshotUrlsRef.current.push(objectUrl);
+        nextItems.push({
+          id: `snap-src-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: file.name,
+          title: file.name.replace(/\.[^.]+$/, ''),
+          size: file.size,
+          splitGroup: inferSplitGroupFromFilename(file.name),
+          objectUrl,
+        });
+      }
+      setUploadedSnapshotFiles(nextItems);
+
+      const byGroup = new Map<string, UploadedSnapshotFile[]>();
+      for (const item of nextItems) {
+        const list = byGroup.get(item.splitGroup) ?? [];
+        list.push(item);
+        byGroup.set(item.splitGroup, list);
+      }
+      const mergedSeries: ComicSeries[] = [
+        ...seriesList,
+        ...[...byGroup.entries()].map(([groupId, items]) => ({
+          id: groupId,
+          title: groupId.replace(/^uploaded-/, '') || 'Загруженные страницы',
+          nativeTitle: '',
+          origin: 'custom' as const,
+          originLabel: 'Загружено для обучения',
+          direction: 'vertical' as const,
+          defaultLang: 'rus' as const,
+          description: '',
+          pages: items.map((item) => ({
+            id: item.id,
+            title: item.title,
+            imageSrc: item.objectUrl,
+            caption: item.fileName,
+          })),
+        })),
+      ];
+
+      const payload = await buildManualAnnotationPackPayload({
+        includeSnapshots: true,
+        extraSeries: mergedSeries,
+      });
+      if (!payload.images.length || !payload.annotations.length) {
+        setPackImportMessage(
+          `Файлы добавлены (${files.length}), но их имена/размеры не совпали ни с одним снимком OCR. Сверьте названия в списке снимков ниже.`
+        );
+        return;
+      }
+      const pack = createMangaAiAnnotationPack(payload.images, payload.annotations);
+      const response = await fetch('/api/manga-ai/training/import-pack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Mode': 'merge' },
+        body: JSON.stringify(pack),
+      });
+      const result = (await response.json()) as {
+        error?: string;
+        addedRows?: number;
+        totalRows?: number;
+        dataset?: { splitGroupCount?: number; minimumSplitGroups?: number; readyForTraining?: boolean };
+      };
+      if (!response.ok) {
+        throw new Error(result.error || 'Не удалось загрузить страницы в датасет нейросети.');
+      }
+      const statusResp = await fetch('/api/manga-ai/training/status');
+      if (statusResp.ok) setAiTrainingStatus(await statusResp.json());
+      const groupsNow = result.dataset?.splitGroupCount ?? payload.splitGroupCount;
+      const minGroups = result.dataset?.minimumSplitGroups ?? 3;
+      const readyNote = result.dataset?.readyForTraining
+        ? 'Датасет готов к обучению!'
+        : `Нужно ещё ${Math.max(0, minGroups - groupsNow)} разных серий (сейчас ${groupsNow}/${minGroups}).`;
+      setPackImportMessage(
+        `Исходные страницы добавлены (${payload.images.length} стр.): в датасет отправлено блоков из снимков OCR: ${payload.snapshotCount}, ручных: ${payload.manualCount} (всего в датасете: ${result.totalRows ?? payload.annotations.length}). ${readyNote}`
+      );
+    } catch (err) {
+      setPackImportMessage(
+        err instanceof Error ? err.message : 'Ошибка добавления исходных страниц.'
+      );
+    } finally {
+      setSyncDatasetBusy(false);
     }
   };
 
@@ -2479,13 +2891,13 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 <div className="mt-1.5 text-[#94A3B8]">
                   Страниц с полигонами: <strong className="text-white">{localDatasetStats.pagesCount}</strong> · Обл.: <strong className="text-white">{localDatasetStats.totalAnnotations}</strong>
                   {localDatasetStats.ocrSnapshotsCount > 0 && (
-                    <span className="block text-[#64748B]">
-                      OCR-снимков: {localDatasetStats.ocrSnapshotsCount} (правила OCR — это не полигоны нейросети).
+                    <span className="block text-[#6EE7B7]">
+                      Снимков OCR: {localDatasetStats.ocrSnapshotsCount} (блоков: {localDatasetStats.ocrSnapshotBlocksCount} — участвуют в обучении .onnx).
                     </span>
                   )}
-                  {localDatasetStats.groupCount > 0 && localDatasetStats.groupCount < 3 && (
+                  {localDatasetStats.combinedGroupCount > 0 && localDatasetStats.combinedGroupCount < 3 && (
                     <span className="mt-0.5 block text-[#FCD34D]">
-                      Нужно ещё {3 - localDatasetStats.groupCount} разные серии/манги (несколько страниц в одной серии = 1 группа).
+                      Нужно ещё {3 - localDatasetStats.combinedGroupCount} разные серии/манги (несколько страниц в одной серии = 1 группа).
                     </span>
                   )}
                 </div>
@@ -2494,11 +2906,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => void syncAllManualAnnotationsToDataset()}
-                disabled={!manualAnnotations.length || syncDatasetBusy}
+                disabled={localDatasetStats.totalTrainableCount === 0 || syncDatasetBusy}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-2 text-[11px] font-semibold text-white hover:bg-[#166534] disabled:opacity-40"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {syncDatasetBusy ? 'Отправка…' : `Отправить в датасет нейросети (${manualAnnotations.length})`}
+                {syncDatasetBusy ? 'Отправка…' : `Отправить в датасет нейросети (${localDatasetStats.totalTrainableCount})`}
               </button>
 
               <button
@@ -2965,16 +3377,35 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               className="hidden"
               onChange={(e) => void handleImportAnnotationPack(e)}
             />
+            <input
+              ref={snapshotImagesInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => void handleUploadSnapshotSourceImages(e)}
+            />
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={syncDatasetBusy || aiTrainingStatus?.running || !manualAnnotations.length}
+                disabled={syncDatasetBusy || aiTrainingStatus?.running || localDatasetStats.totalTrainableCount === 0}
                 onClick={() => void syncAllManualAnnotationsToDataset()}
                 className="flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-40"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {syncDatasetBusy ? 'Отправка…' : `Отправить разметку из программы (${manualAnnotations.length})`}
+                {syncDatasetBusy ? 'Отправка…' : `Отправить разметку из программы (${localDatasetStats.totalTrainableCount})`}
+              </button>
+              <button
+                type="button"
+                disabled={syncDatasetBusy || aiTrainingStatus?.running}
+                onClick={() => snapshotImagesInputRef.current?.click()}
+                className="flex items-center gap-1.5 rounded-lg border border-[#3B82F6]/60 bg-[#1E3A8A]/25 px-3 py-2 text-xs font-semibold text-[#BFDBFE] hover:bg-[#1E3A8A]/45 disabled:opacity-40"
+              >
+                <FolderSearch className="h-3.5 w-3.5" />
+                {localDatasetStats.missingSnapshotPagesCount > 0
+                  ? `Добавить исходные страницы (нужно: ${localDatasetStats.missingSnapshotPagesCount})`
+                  : 'Добавить исходные страницы'}
               </button>
               <select
                 value={packImportMode}
@@ -2996,6 +3427,11 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               </button>
               <button
                 type="button"
+                title={
+                  !aiTrainingStatus?.manifestExists || aiTrainingStatus?.dataset?.readyForTraining === false
+                    ? 'Кнопка активируется, когда в серверном датасете будет ≥ 3 разных серий с исходными страницами'
+                    : 'Запустить обучение модели по собранному датасету'
+                }
                 disabled={
                   aiTrainingBusy ||
                   aiTrainingStatus?.running ||
@@ -3028,6 +3464,12 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               </button>
             </div>
 
+            {(!aiTrainingStatus?.manifestExists || aiTrainingStatus?.dataset?.readyForTraining === false) && (
+              <p className="mt-2 text-[10.5px] text-[#94A3B8]">
+                Кнопка <strong className="text-[#CBD5E1]">«Начать обучение»</strong> запускает обучение нейросети по серверному датасету — она станет активной, когда в датасет попадут изображения и разметка минимум из <strong className="text-white">3 разных серий</strong> (сейчас: {aiTrainingStatus?.dataset?.splitGroupCount ?? 0}/3).
+              </p>
+            )}
+
             {packImportMessage && <p className="mt-2 text-[11px] text-[#99F6E4]">{packImportMessage}</p>}
             {exportOnnxMessage && <p className="mt-2 text-[11px] text-[#6EE7B7]">{exportOnnxMessage}</p>}
             {aiTrainingMessage && <p className="mt-2 text-[11px] text-[#93C5FD]">{aiTrainingMessage}</p>}
@@ -3059,15 +3501,59 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 </div>
               </div>
               <div className="rounded-lg border border-[#1E293B] bg-[#0B0F17] p-2.5 text-[10.5px]">
-                <div className="font-semibold text-[#FCD34D]">Мгновенные правила OCR</div>
+                <div className="font-semibold text-[#FCD34D]">Снимки и правила OCR</div>
                 <div className="mt-1 font-mono text-xs text-white">
                   Правил: {localDatasetStats.ocrRulesCount} · Окон: {localDatasetStats.templatesCount}
                 </div>
-                <div className="mt-0.5 text-[10px] text-[#64748B]">
-                  Снимков OCR: {localDatasetStats.ocrSnapshotsCount} (действуют сразу, но не учат веса .onnx)
+                <div className="mt-0.5 text-[10px] text-[#6EE7B7]">
+                  Снимков OCR: {localDatasetStats.ocrSnapshotsCount} (блоков: {localDatasetStats.ocrSnapshotBlocksCount} — участвуют в обучении .onnx)
                 </div>
               </div>
             </div>
+
+            {localDatasetStats.snapshotItems.length > 0 && (
+              <div className="mt-3 rounded-lg border border-[#243044] bg-[#0B0F17] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-[#E2E8F0]">
+                    Исходные страницы для снимков OCR ({localDatasetStats.matchedSnapshotPagesCount} из {localDatasetStats.snapshotItems.filter((i) => i.blockCount > 0).length} найдено)
+                  </span>
+                  {localDatasetStats.missingSnapshotPagesCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={syncDatasetBusy || aiTrainingStatus?.running}
+                      onClick={() => snapshotImagesInputRef.current?.click()}
+                      className="rounded border border-[#3B82F6]/50 bg-[#1E3A8A]/25 px-2 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#1E3A8A]/45 disabled:opacity-40"
+                    >
+                      Выбрать недостающие файлы
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {localDatasetStats.snapshotItems.map((snap) => (
+                    <div
+                      key={snap.pageKey}
+                      className="flex items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#111722] px-2.5 py-1.5 text-[10.5px]"
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="font-medium text-[#E2E8F0]">{snap.pageTitle}</span>
+                        <span className="ml-1.5 font-mono text-[9.5px] text-[#64748B]">
+                          {snap.dims ? `${snap.dims} · ` : ''}{snap.blockCount} обл.
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                          snap.matched
+                            ? 'bg-[#10B981]/15 text-[#6EE7B7]'
+                            : 'bg-[#F59E0B]/15 text-[#FCD34D]'
+                        }`}
+                      >
+                        {snap.matched ? 'Найдена' : 'Нужен файл'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {localDatasetStats.groups.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
@@ -3123,10 +3609,10 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
                 </div>
               ) : (
                 <div>
-                  Датасет нейросети ещё пуст. Нажмите <strong>«Отправить разметку из программы»</strong> (если вы уже обвели области во вкладке <strong>«Облачка → Ручная разметка»</strong>) или загрузите файл <span className="font-mono">Manga-AI-annotations.json</span>.
+                  Датасет нейросети ещё пуст. Нажмите <strong>«Добавить исходные страницы»</strong> (чтобы прикрепить картинки к снимкам OCR) или загрузите полный файл <span className="font-mono">Manga-AI-annotations.json</span>.
                   {localDatasetStats.totalAnnotations === 0 && localDatasetStats.ocrSnapshotsCount > 0 && (
-                    <span className="mt-1 block text-[#FCD34D]">
-                      Сейчас у вас есть {localDatasetStats.ocrSnapshotsCount} OCR-снимков из сканера, но 0 ручных полигонов. Сканер сохраняет правила OCR, а для обучения нейросети обведите облачка в «Облачка → Ручная разметка» минимум в 3 разных сериях.
+                    <span className="mt-1 block text-[#6EE7B7]">
+                      Найдено {localDatasetStats.ocrSnapshotsCount} снимков OCR (блоков: {localDatasetStats.ocrSnapshotBlocksCount}). Выберите их картинки кнопкой <strong>«Добавить исходные страницы»</strong> выше, чтобы сразу отправить их в обучение весов <span className="font-mono">.onnx</span>.
                     </span>
                   )}
                 </div>
@@ -3349,13 +3835,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               Выбор страниц, геометрия выделения, ручная разметка, словари и визуальная модель ИИ.
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onOpenClassicTraining}
-            className="rounded-lg border border-[#334155] bg-[#161E2E] px-3 py-2 text-[11px] font-semibold text-[#CBD5E1] hover:border-[#3B82F6] hover:text-white"
-          >
-            Обычное обучение текста
-          </button>
         </div>
 
         <div className="flex gap-1.5 overflow-x-auto pb-0.5">
@@ -3515,61 +3994,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
         </div>
       )}
 
-      {section === 'ocr' && (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 lg:p-5">
-          <div className="mx-auto max-w-3xl space-y-3">
-            <div className="rounded-xl border border-[#243044] bg-[#111722] p-4">
-              <h2 className="text-sm font-semibold text-white">Параметры OCR</h2>
-              <p className="mt-1 text-xs text-[#94A3B8]">
-                Эти настройки одновременно применяются и в сканере окон, и при чтении страниц в «Читалке».
-              </p>
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-[11px] text-[#94A3B8]">
-                  Режим поиска окон
-                  <select
-                    value={settings.ocrSelectionMode}
-                    onChange={(event) =>
-                      onUpdateSettings({
-                        ...settings,
-                        ocrSelectionMode: event.target.value as AppSettings['ocrSelectionMode'],
-                      })
-                    }
-                    className="mt-1 w-full rounded-lg border border-[#334155] bg-[#161E2E] px-2.5 py-2 text-xs text-white"
-                  >
-                    <option value="combined">Облачка и рамки</option>
-                    <option value="bubbles">Только облачка</option>
-                    <option value="rectangles">Только прямоугольные окна</option>
-                  </select>
-                </label>
-                <label className="text-[11px] text-[#94A3B8]">
-                  Обработка контраста страницы
-                  <select
-                    value={settings.contrastMode}
-                    onChange={(event) =>
-                      onUpdateSettings({
-                        ...settings,
-                        contrastMode: event.target.value as AppSettings['contrastMode'],
-                      })
-                    }
-                    className="mt-1 w-full rounded-lg border border-[#334155] bg-[#161E2E] px-2.5 py-2 text-xs text-white"
-                  >
-                    <option value="normal">Обычная</option>
-                    <option value="adaptive">Адаптивный контраст</option>
-                    <option value="legacy178">Порог 178</option>
-                  </select>
-                </label>
-              </div>
-              <div className="mt-4 flex items-start gap-2 rounded-lg bg-[#0B0F17] p-3 text-[11px] leading-relaxed text-[#94A3B8]">
-                <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#60A5FA]" />
-                <span>
-                  Сохранённые правила геометрии применяются только к окнам, похожим на ваш шаблон. Все остальные области распознаются стандартными фильтрами.
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {section === 'dictionaries' && (
         <div className="min-h-0 flex-1 overflow-y-auto p-3 lg:p-5">
           <div className="mx-auto max-w-3xl space-y-3">
@@ -3623,176 +4047,6 @@ export const BubbleTrainingWorkspace: React.FC<BubbleTrainingWorkspaceProps> = (
               >
                 Открыть редактор словарей и правил текста
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {section === 'voice' && (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 lg:p-5">
-          <div className="mx-auto max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
-            <h2 className="text-sm font-semibold text-white">Параметры озвучки</h2>
-            <p className="mt-1 text-xs text-[#94A3B8]">
-              Быстрые настройки синтеза речи, синхронизированные с «Читалкой» и разделом «Настройки».
-            </p>
-            <div className="mt-4 space-y-4">
-              <label className="block text-xs text-[#CBD5E1]">
-                Скорость речи: <span className="font-mono font-semibold text-white">{settings.speechRate.toFixed(2)}×</span>
-                <input
-                  type="range"
-                  min="0.75"
-                  max="1.4"
-                  step="0.05"
-                  value={settings.speechRate}
-                  onChange={(event) =>
-                    onUpdateSettings({ ...settings, speechRate: Number(event.target.value) })
-                  }
-                  className="mt-2 w-full accent-[#3B82F6]"
-                />
-              </label>
-              <label className="block text-xs text-[#CBD5E1]">
-                Предпочитаемый голос
-                <select
-                  value={settings.voiceMode}
-                  onChange={(event) =>
-                    onUpdateSettings({
-                      ...settings,
-                      voiceMode: event.target.value as AppSettings['voiceMode'],
-                    })
-                  }
-                  className="mt-1.5 w-full rounded-lg border border-[#334155] bg-[#161E2E] px-2.5 py-2 text-xs text-white"
-                >
-                  <option value="auto">Автоматически по персонажу</option>
-                  <option value="female">Женский</option>
-                  <option value="male">Мужской</option>
-                </select>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#CBD5E1]">
-                <input
-                  type="checkbox"
-                  checked={settings.expressiveMode}
-                  onChange={(event) =>
-                    onUpdateSettings({ ...settings, expressiveMode: event.target.checked })
-                  }
-                  className="accent-[#2563EB]"
-                />
-                Выразительная озвучка (эмоциональная интонация)
-              </label>
-              <div className="flex items-start gap-2 rounded-lg bg-[#0B0F17] p-3 text-[11px] text-[#94A3B8]">
-                <Mic className="mt-0.5 h-4 w-4 shrink-0 text-[#60A5FA]" />
-                <span>
-                  Используется встроенный офлайн-движок речи. Выбор конкретных дикторов и Silero TTS доступен в главном разделе «Настройки».
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {section === 'hotkeys' && (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 lg:p-5">
-          <div className="mx-auto max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
-            <h2 className="text-sm font-semibold text-white">Горячие клавиши и управление</h2>
-            <div className="mt-3 space-y-2 text-xs text-[#CBD5E1]">
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0F17] p-3">
-                <span>Запуск / пауза выбранной реплики из очереди</span>
-                <kbd className="shrink-0 rounded border border-[#334155] bg-[#161E2E] px-2 py-1 font-mono text-[10.5px]">
-                  Enter / Space
-                </kbd>
-              </div>
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0F17] p-3">
-                <span>Изменение масштаба страницы</span>
-                <kbd className="shrink-0 rounded border border-[#334155] bg-[#161E2E] px-2 py-1 font-mono text-[10.5px]">
-                  Ctrl + колесо мыши
-                </kbd>
-              </div>
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0F17] p-3">
-                <span>Офлайн голосовой набор в чате Manga AI</span>
-                <kbd className="shrink-0 rounded border border-[#334155] bg-[#161E2E] px-2 py-1 font-mono text-[10.5px]">
-                  Значок микрофона
-                </kbd>
-              </div>
-              <div className="rounded-lg border border-[#243044] bg-[#0B0F17] p-3 text-[11px] leading-relaxed text-[#94A3B8]">
-                <CircleHelp className="mr-1.5 inline h-3.5 w-3.5 text-[#60A5FA]" />
-                Это встроенные сочетания интерфейса — здесь они приведены как справка.
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {section === 'extras' && (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 lg:p-5">
-          <div className="mx-auto max-w-3xl rounded-xl border border-[#243044] bg-[#111722] p-4">
-            <h2 className="text-sm font-semibold text-white">Дополнительные параметры читалки</h2>
-            <p className="mt-1 text-xs text-[#94A3B8]">
-              Управляют отображением субтитров, подсветки и автопрокрутки во время чтения.
-            </p>
-            <div className="mt-4 space-y-2.5 text-xs text-[#CBD5E1]">
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-[#0B0F17] p-3">
-                <input
-                  type="checkbox"
-                  checked={settings.autoScrollEnabled}
-                  onChange={(event) =>
-                    onUpdateSettings({ ...settings, autoScrollEnabled: event.target.checked })
-                  }
-                  className="mt-0.5 accent-[#2563EB]"
-                />
-                <span>
-                  <strong className="block text-white">Автоматическая прокрутка</strong>
-                  <span className="text-[11px] text-[#94A3B8]">
-                    Плавно переносит экран к следующей озвучиваемой реплике.
-                  </span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-[#0B0F17] p-3">
-                <input
-                  type="checkbox"
-                  checked={settings.showSubtitles}
-                  onChange={(event) =>
-                    onUpdateSettings({ ...settings, showSubtitles: event.target.checked })
-                  }
-                  className="mt-0.5 accent-[#2563EB]"
-                />
-                <span>
-                  <strong className="block text-white">Показывать субтитры</strong>
-                  <span className="text-[11px] text-[#94A3B8]">
-                    Отображает текст текущей реплики внизу экрана.
-                  </span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-[#0B0F17] p-3">
-                <input
-                  type="checkbox"
-                  checked={settings.highlightCurrentLine}
-                  onChange={(event) =>
-                    onUpdateSettings({ ...settings, highlightCurrentLine: event.target.checked })
-                  }
-                  className="mt-0.5 accent-[#2563EB]"
-                />
-                <span>
-                  <strong className="block text-white">Подсвечивать текущую реплику на странице</strong>
-                  <span className="text-[11px] text-[#94A3B8]">
-                    Если выключено, автопереход между репликами не окрашивает окно в синий цвет.
-                  </span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-[#0B0F17] p-3">
-                <input
-                  type="checkbox"
-                  checked={settings.autoSaveCapturedImages}
-                  onChange={(event) =>
-                    onUpdateSettings({ ...settings, autoSaveCapturedImages: event.target.checked })
-                  }
-                  className="mt-0.5 accent-[#2563EB]"
-                />
-                <span>
-                  <strong className="block text-white">Автосохранение захваченных снимков</strong>
-                  <span className="text-[11px] text-[#94A3B8]">
-                    Автоматически добавляет сделанные в «Читалке» снимки в раздел «Сохранённое».
-                  </span>
-                </span>
-              </label>
             </div>
           </div>
         </div>
