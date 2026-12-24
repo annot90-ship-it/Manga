@@ -2,7 +2,7 @@
 
 Задача: перенести знание о форме манга-облачков из pretrained YOLO11n в нашу U-Net MangaSegNet-v1 через distillation.
 
-Источник teacher: https://huggingface.co/mayocream/manga109-segmentation-bubble (Apache-2.0, YOLO11n instance segmentation, один класс balloon).
+Источник teacher: https://huggingface.co/huyvux3005/manga109-segmentation-bubble (YOLO11n instance segmentation, один класс balloon). У исходного checkpoint и датасетов действуют их собственные лицензии; исходная карточка указывает CC-BY-NC-4.0, проверьте условия перед коммерческим использованием.
 
 Teacher используется только во время обучения. Итоговый checkpoint содержит только MangaSegNet-v1 и не требует teacher при inference.
 
